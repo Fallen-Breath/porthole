@@ -1,0 +1,6 @@
+# Binaries
+/porthole
+/porthole.exe
+
+# Build artifacts
+/dist/
