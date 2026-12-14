@@ -1,0 +1,17 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="256" height="256" viewBox="0 0 100 100" role="img" aria-label="Porthole">
+  <view id="light" viewBox="0 0 100 100"/>
+  <view id="dark" viewBox="0 0 100 100"/>
+  <style>
+    @media (prefers-color-scheme: dark) {
+      .porthole-rim { fill: #8EC1FF; }
+      .porthole-slash { fill: #36D6E4; }
+    }
+    #light:target ~ .porthole-rim { fill: #155CC0; }
+    #light:target ~ .porthole-slash { fill: #0EAAC5; }
+    #dark:target ~ .porthole-rim { fill: #8EC1FF; }
+    #dark:target ~ .porthole-slash { fill: #36D6E4; }
+  </style>
+  <path class="porthole-rim" fill="#155CC0" fill-rule="evenodd"
+        d="M37 5A47 47 0 0 0 37 95L43 79A30 30 0 0 1 43 21Z M63 5A47 47 0 0 1 63 95L57 79A30 30 0 0 0 57 21Z"/>
+  <path class="porthole-slash" fill="#0EAAC5" d="M51 29H65L49 71H35Z"/>
+</svg>
