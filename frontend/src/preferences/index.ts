@@ -1,0 +1,67 @@
+import { computed, ref, shallowRef, watchEffect } from 'vue'
+import { createI18n } from 'vue-i18n'
+
+import { messages } from './messages'
+
+const languages = { en: 'English', 'zh-CN': '简体中文' } satisfies Record<keyof typeof messages, string>
+type Locale = keyof typeof languages
+export type Language = 'auto' | Locale
+export type Theme = 'system' | 'light' | 'dark'
+
+export const locales = Object.keys(languages) as Locale[]
+export const languageNames = languages
+
+function browserLocale(): Locale {
+  for (const tag of navigator.languages) {
+    const primary = tag.split('-')[0]?.toLowerCase()
+    const match = locales.find(code => code === tag || code.split('-')[0] === primary)
+    if (match) return match
+  }
+  return 'en'
+}
+
+function preference<T extends string>(key: string, options: T[], fallback: T) {
+  const value = shallowRef<T>(fallback)
+  function load() {
+    try {
+      const saved = localStorage.getItem(key)
+      value.value = options.find(option => option === saved) ?? fallback
+    } catch {
+      // A browser may block storage. Keep the current tab's preference.
+    }
+  }
+  load()
+  window.addEventListener('storage', event => {
+    if (event.key === key || event.key === null) load()
+  })
+  return computed<T>({
+    get: () => value.value,
+    set(next: T) {
+      value.value = next
+      try {
+        localStorage.setItem(key, next)
+      } catch {
+        // The selection still applies to this tab.
+      }
+    },
+  })
+}
+
+export const language = preference<Language>('porthole.language', ['auto', ...locales], 'auto')
+export const theme = preference<Theme>('porthole.theme', ['system', 'light', 'dark'], 'system')
+
+const preferred = ref(browserLocale())
+window.addEventListener('languagechange', () => { preferred.value = browserLocale() })
+
+export const currentLocale = computed(() => language.value === 'auto' ? preferred.value : language.value)
+export const i18n = createI18n({ legacy: false, messages, locale: preferred.value, fallbackLocale: 'en' })
+watchEffect(() => {
+  i18n.global.locale.value = currentLocale.value
+  document.documentElement.lang = currentLocale.value
+})
+
+const system = window.matchMedia('(prefers-color-scheme: dark)')
+const dark = ref(system.matches)
+system.addEventListener('change', event => { dark.value = event.matches })
+export const appearance = computed(() => theme.value === 'system' ? (dark.value ? 'dark' : 'light') : theme.value)
+watchEffect(() => { document.documentElement.dataset.theme = appearance.value })
