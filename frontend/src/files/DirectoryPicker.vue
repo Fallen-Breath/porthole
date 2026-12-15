@@ -1,34 +1,52 @@
 <script setup lang="ts">
 import { ArrowRight, FolderOpen, X } from '@lucide/vue'
 import { DialogClose, DialogContent, DialogOverlay, DialogPortal, DialogTitle } from 'reka-ui'
-import { computed, ref, useTemplateRef, watch } from 'vue'
+import { computed, ref, shallowRef, useTemplateRef, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
 
+import { useNotices } from '../notices'
+import NoticeStack from '../notices/NoticeStack.vue'
 import DirectoryList from './DirectoryList.vue'
 import PathBar from './PathBar.vue'
-import { absolutePath, displayPath, rootLocation, useDirectory, type Directory, type Location } from './directory'
+import {
+  absolutePath, childOnReturn, directoryNotice, displayPath, rootLocation, useDirectoryReader,
+  type Directory, type Location,
+} from './directory'
 
-const props = defineProps<{ root: string }>()
+const props = defineProps<{ root?: string }>()
 const emit = defineEmits<{ open: [directory: Directory] }>()
 const { t } = useI18n()
 const input = useTemplateRef('input')
-const draft = ref(props.root)
-const { directory, pending, failure, read, retry, cancel } = useDirectory(dir => emit('open', dir))
-const current = computed(() => directory.value ?? rootLocation(draft.value.startsWith('/') ? draft.value : props.root))
+const draft = ref(props.root ?? '')
+const notices = useNotices()
+const cursor = ref('')
+const directory = shallowRef<Directory>()
+const { pending, reading, failure, read, retry, cancel } = useDirectoryReader((dir, action) => {
+  if (action === 'open') emit('open', dir)
+  else {
+    if (action !== 'refresh') cursor.value = childOnReturn(directory.value, dir)
+    directory.value = dir
+    draft.value = absolutePath(dir)
+  }
+})
+const current = computed(() => directory.value ?? rootLocation(draft.value.startsWith('/') ? draft.value : props.root ?? ''))
 
 // Reveal the chosen name on long paths without moving the cursor during manual edits.
 watch([input, draft], ([field]) => {
   if (field && field !== document.activeElement) field.scrollLeft = field.scrollWidth
 }, { flush: 'post' })
 
-watch(directory, loaded => {
-  if (loaded) draft.value = absolutePath(loaded)
-})
-
 // Keep the list mounted while a typed path is pending, so cancelling preserves its position.
 watch(failure, failed => {
-  if (!failed || !directory.value || (failed.action !== 'input' && failed.action !== 'open')) return
-  if (absolutePath(failed.target) !== absolutePath(directory.value)) directory.value = undefined
+  notices.close('directory')
+  if (!failed) return
+  if (failed.action === 'initial') draft.value = failed.target.root
+  if (!directory.value) return
+  if ((failed.action === 'input' || failed.action === 'open') && absolutePath(failed.target) !== absolutePath(directory.value)) {
+    directory.value = undefined
+    return
+  }
+  notices.show('directory', { ...directoryNotice(failed), retry })
 })
 
 function edit(value: string) {
@@ -37,13 +55,14 @@ function edit(value: string) {
 }
 
 function go() {
+  if (!draft.value) return
   input.value?.blur()
   read(rootLocation(draft.value), 'input')
 }
 
 function navigate(target: Location, action?: 'up' | 'refresh') {
   draft.value = absolutePath(target)
-  read(target, action)
+  read(target, target.root ? action : 'initial')
 }
 
 function stop() {
@@ -59,7 +78,7 @@ function focusPath(event: Event) {
   }
 }
 
-read(current.value)
+read(current.value, props.root ? 'navigate' : 'initial')
 </script>
 
 <template>
@@ -80,8 +99,11 @@ read(current.value)
         </button>
       </form>
       <PathBar :location="current" absolute :busy="!!pending" @navigate="navigate" @cancel="stop" />
-      <DirectoryList v-if="directory" :directory="directory" :pending="pending?.target" :failure="failure"
-                     selecting @navigate="navigate" @retry="retry" />
+      <div v-if="directory" class="relative flex min-h-0 flex-1 flex-col">
+        <DirectoryList :directory="directory" :cursor="cursor" :reading="reading"
+                       selecting @navigate="navigate" @move-cursor="cursor = $event" />
+        <NoticeStack local />
+      </div>
       <div v-else-if="failure" class="folder-error" role="alert">
         {{ t('folderError.' + failure.error) }}
         <button @click="retry">{{ t('retry') }}</button>

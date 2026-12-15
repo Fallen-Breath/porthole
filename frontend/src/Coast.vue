@@ -30,12 +30,16 @@ const night = computed(() => appearance.value === 'dark')
       <circle v-for="n in 74" :key="n" :cx="n*173%500" :cy="n*n*37%97"
               :r="n%7 ? .75 : 1.25" :opacity="0.3 + n%5*.16" />
       <path d="m53 32 1 5 4 1-4 1-1 5-1-5-4-1 4-1zm233-12 1 4 3 1-3 1-1 4-1-4-3-1 3-1zm177 37 1 5 4 1-4 1-1 5-1-5-4-1 4-1z" />
-      <circle cx="192" cy="62" r="56" fill="url(#glow)" opacity=".45" />
-      <path fill="#fff9dd" d="M197 41a22 22 0 1 0 17 31 20 20 0 0 1-17-31" />
+      <g class="light">
+        <circle cx="192" cy="62" r="56" fill="url(#glow)" opacity=".45" />
+        <path fill="#fff9dd" d="M197 41a22 22 0 1 0 17 31 20 20 0 0 1-17-31" />
+      </g>
     </g>
     <g v-else>
-      <circle cx="192" cy="80" r="75" fill="url(#glow)" />
-      <circle cx="192" cy="80" r="33" fill="#fff9da" />
+      <g class="light">
+        <circle cx="192" cy="80" r="75" fill="url(#glow)" />
+        <circle cx="192" cy="80" r="33" fill="#fff9da" />
+      </g>
       <path fill="#fff" opacity=".73" d="M-5 54q20-12 35-11 23-23 51 0 12-4 23 4l26 7zm267-14 23-6q13-14 35-4 19-1 32 10zm153 32q18-8 28-7 18-18 39-1 11-2 23 5v3z" />
       <path fill="#fff" opacity=".55" d="M4 63h58l11 3H18zm248-16h40l-15 2h-36z" />
       <path d="M85 78q6-1 10 6 1-8 9-9m4-13q6 0 10 6 1-7 9-8m6-11q4 0 6 4 2-5 7-5" fill="none" stroke="#3876a2" stroke-linecap="round" stroke-width="1.7" />
@@ -45,7 +49,7 @@ const night = computed(() => appearance.value === 'dark')
     <path :fill="night ? '#122b57' : '#4c9cce'" d="m0 96 31 3 24 10 29 5 33 8H0zm294 26 25-10 41-6 31 2 46-13 28 2 35-11v39z" />
     <path fill="url(#sea)" d="M0 119h500v65H0z" />
     <g fill="none" stroke-linecap="round">
-      <path stroke="#fffbd9" stroke-width="2" :opacity="night ? .64 : .95" d="M156 121h72m-57 4h40m-50 4h28m9 0h18m-38 5h28m-21 6h17m-30 5h19m11 1h6m-27 6h18m-7 8h12m-23 8h11" />
+      <path class="light" stroke="#fffbd9" stroke-width="2" :opacity="night ? .64 : .95" d="M156 121h72m-57 4h40m-50 4h28m9 0h18m-38 5h28m-21 6h17m-30 5h19m11 1h6m-27 6h18m-7 8h12m-23 8h11" />
       <path stroke="#dcf9ff" opacity=".62" d="M4 125h60m43 12h45m-82 20h18m-65 6h32m20-33h15m135 6h15m35-11h51m-17 14h28m-47 18h25m-106 18h46m-141-8h34m-93-21h92m101-17h22" />
       <path stroke="#195391" stroke-width="2" opacity=".38" d="M-8 151h51m20 25h28m5-36h21m109 22h39m-160 12h60m56-35h9m70-6h22" />
     </g>
@@ -82,3 +86,9 @@ const night = computed(() => appearance.value === 'dark')
     </g>
   </svg>
 </template>
+
+<style scoped>
+.light {
+  transform: translateX(var(--light-offset, 0px));
+}
+</style>

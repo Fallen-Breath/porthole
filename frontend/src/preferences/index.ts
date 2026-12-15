@@ -20,12 +20,12 @@ function browserLocale(): Locale {
   return 'en'
 }
 
-function preference<T extends string>(key: string, options: T[], fallback: T) {
+export function preference<T extends string | boolean>(key: string, options: readonly T[], fallback: T) {
   const value = shallowRef<T>(fallback)
   function load() {
     try {
       const saved = localStorage.getItem(key)
-      value.value = options.find(option => option === saved) ?? fallback
+      value.value = options.find(option => String(option) === saved) ?? fallback
     } catch {
       // A browser may block storage. Keep the current tab's preference.
     }
@@ -39,7 +39,7 @@ function preference<T extends string>(key: string, options: T[], fallback: T) {
     set(next: T) {
       value.value = next
       try {
-        localStorage.setItem(key, next)
+        localStorage.setItem(key, String(next))
       } catch {
         // The selection still applies to this tab.
       }

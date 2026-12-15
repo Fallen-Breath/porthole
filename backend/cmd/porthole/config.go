@@ -8,6 +8,7 @@ import (
 	"path/filepath"
 	"strings"
 	"time"
+	"unicode/utf8"
 
 	"go.yaml.in/yaml/v4"
 
@@ -50,18 +51,20 @@ func parsePaths() (paths, error) {
 }
 
 type config struct {
-	Listen   string
-	Password string
-	Auth     auth.Config
+	Listen           string
+	DefaultDirectory string
+	Password         string
+	Auth             auth.Config
 }
 
 func loadConfig(path string) (config, error) {
 	var file struct {
-		Listen          *string `yaml:"listen"`
-		AuthEnabled     *string `yaml:"auth_enabled"`
-		Password        string  `yaml:"password"`
-		SessionDuration *string `yaml:"session_duration"`
-		CookieSecure    *string `yaml:"cookie_secure"`
+		Listen           *string `yaml:"listen"`
+		DefaultDirectory *string `yaml:"default_directory"`
+		AuthEnabled      *string `yaml:"auth_enabled"`
+		Password         string  `yaml:"password"`
+		SessionDuration  *string `yaml:"session_duration"`
+		CookieSecure     *string `yaml:"cookie_secure"`
 	}
 	if path != "" {
 		data, err := os.ReadFile(path)
@@ -82,6 +85,16 @@ func loadConfig(path string) (config, error) {
 	cfg.Listen, err = setting("listen", file.Listen, "127.0.0.1:8080", func(value string) (string, bool) {
 		return value, value != ""
 	})
+	if err != nil {
+		return config{}, err
+	}
+	cfg.DefaultDirectory, err = setting("default_directory", file.DefaultDirectory, "", func(value string) (string, bool) {
+		return value, utf8.ValidString(value) && !strings.ContainsRune(value, 0)
+	})
+	if err != nil {
+		return config{}, err
+	}
+	cfg.DefaultDirectory, err = defaultDirectoryPath(cfg.DefaultDirectory)
 	if err != nil {
 		return config{}, err
 	}
@@ -127,6 +140,27 @@ func setting[T comparable](name string, file *string, fallback T, parse func(str
 		value = override
 	}
 	return value, nil
+}
+
+func defaultDirectoryPath(directory string) (string, error) {
+	if !filepath.IsAbs(directory) {
+		cwd, err := os.Getwd()
+		if err != nil {
+			return "", fmt.Errorf("get working directory: %w", err)
+		}
+		if !utf8.ValidString(cwd) {
+			return "", errors.New("working directory is not UTF-8, set an absolute default_directory")
+		}
+		// Do not collapse "link/.." before the filesystem resolves the link.
+		directory = cwd + "/" + directory
+	}
+	var parts []string
+	for part := range strings.SplitSeq(directory, "/") {
+		if part != "" && part != "." {
+			parts = append(parts, part)
+		}
+	}
+	return "/" + strings.Join(parts, "/"), nil
 }
 
 func parseBool(value string) (bool, bool) {

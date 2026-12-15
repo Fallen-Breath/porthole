@@ -18,7 +18,6 @@ const { t } = useI18n()
       </div>
     </slot>
     <div class="flex shrink-0 items-center gap-1 sm:gap-3">
-      <PreferenceControls />
       <button v-if="session.state === 'authenticated'" class="toolbar-button" :disabled="!!session.pending"
               :title="t('signOut')" :aria-label="t('signOut')" @click="session.logout()">
         <LoaderCircle v-if="session.pending" :size="18" class="animate-spin" />
@@ -30,6 +29,7 @@ const { t } = useI18n()
         <LogIn :size="18" />
         <span class="hidden sm:inline">{{ t('signInAgain') }}</span>
       </button>
+      <PreferenceControls />
     </div>
   </header>
   <div v-if="session.state === 'authenticated' && session.notice" role="alert" class="connection-notice">

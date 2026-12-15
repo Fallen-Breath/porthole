@@ -29,21 +29,23 @@ export interface DirectoryEntry {
 }
 
 export interface DirectoryListing {
+  root?: string // Returned when the server chose the starting directory.
   entries: DirectoryEntry[]
   incomplete: boolean
 }
 
 interface DirectoryFailure {
+  root?: string
   error: FileError
 }
 
 export async function readDirectory(
-  { root, path = '' }: DirectoryRequest,
+  request: DirectoryRequest | undefined,
   signal: AbortSignal,
-): Promise<DirectoryListing | FileError | 'unauthenticated' | 'unavailable' | 'connection'> {
+): Promise<DirectoryListing | DirectoryFailure | 'unauthenticated' | 'unavailable' | 'connection'> {
   try {
-    const query = `root=${encodeURIComponent(root)}&path=${encodeURIComponent(path)}`
-    const response = await fetch(`/api/directory?${query}`, {
+    const query = request ? `?root=${encodeURIComponent(request.root)}&path=${encodeURIComponent(request.path ?? '')}` : ''
+    const response = await fetch(`/api/directory${query}`, {
       redirect: 'manual',
       cache: 'no-store',
       signal,
@@ -52,14 +54,15 @@ export async function readDirectory(
     if (!response.headers.get('Content-Type')?.startsWith('application/json')) return 'unavailable'
     if (!response.ok) {
       const failure: DirectoryFailure = await response.json()
-      return fileErrors.includes(failure?.error) ? failure.error : 'unavailable'
+      return fileErrors.includes(failure?.error) ? failure : 'unavailable'
     }
     const listing: DirectoryListing = await response.json()
     if (!Array.isArray(listing?.entries) || typeof listing.incomplete !== 'boolean') return 'unavailable'
+    if (!request && !listing.root?.startsWith('/')) return 'unavailable'
     return listing
   } catch (cause) {
     signal.throwIfAborted()
-    if (cause instanceof URIError) return 'invalidPath'
+    if (cause instanceof URIError) return { error: 'invalidPath' }
     return cause instanceof SyntaxError ? 'unavailable' : 'connection'
   }
 }

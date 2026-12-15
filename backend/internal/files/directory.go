@@ -15,16 +15,17 @@ import (
 )
 
 var (
-	errInvalidPath = errors.New("invalid directory path")
+	errInvalidPath = errors.New("invalid path")
 	errCycle       = errors.New("directory refers to an ancestor")
 )
 
-type directoryRequest struct {
+type fileRequest struct {
 	root string
 	path string
 }
 
 type directoryListing struct {
+	Root       string  `json:"root,omitzero"`
 	Entries    []entry `json:"entries"`
 	Incomplete bool    `json:"incomplete"`
 }
@@ -55,10 +56,10 @@ func identity(stat *unix.Stat_t) fileID {
 	return fileID{stat.Dev, stat.Ino}
 }
 
-func readDirectory(ctx context.Context, req directoryRequest) (directoryListing, error) {
+func readDirectory(ctx context.Context, req fileRequest) (directoryListing, error) {
 	var listing directoryListing
 	ancestors := make(map[fileID]bool)
-	path, err := directoryPath(ctx, req, ancestors)
+	path, err := resolvePath(ctx, req, ancestors)
 	if err != nil {
 		return listing, err
 	}
@@ -109,8 +110,8 @@ func readDirectory(ctx context.Context, req directoryRequest) (directoryListing,
 	}
 }
 
-// Track only the ancestors between the chosen root and this directory.
-func directoryPath(ctx context.Context, req directoryRequest, ancestors map[fileID]bool) (string, error) {
+// Track only the ancestors between the chosen root and the requested entry.
+func resolvePath(ctx context.Context, req fileRequest, ancestors map[fileID]bool) (string, error) {
 	if !filepath.IsAbs(req.root) || !utf8.ValidString(req.root) || strings.IndexByte(req.root, 0) >= 0 {
 		return "", errInvalidPath
 	}

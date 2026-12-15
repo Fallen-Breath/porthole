@@ -138,8 +138,12 @@ h1 {
   align-content: center;
 }
 
-.panel-wait, .panel-content:only-child {
+.panel-content:only-child {
   height: calc(var(--content-height) + var(--action-gap) + var(--action-height));
+}
+
+main.panel-wait {
+  flex: 1;
 }
 
 .panel-wait {
@@ -191,7 +195,7 @@ h1 {
   .stage {
     padding-block: 16px;
   }
-  .coast {
+  .panel .coast {
     max-height: 112px;
   }
   .panel-body {
@@ -200,7 +204,7 @@ h1 {
 }
 
 @media (max-height: 482px) {
-  .coast {
+  .panel .coast {
     display: none;
   }
 }

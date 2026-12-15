@@ -1,25 +1,47 @@
 <script setup lang="ts">
 import { ChevronDown } from '@lucide/vue'
-import { DialogRoot, DialogTrigger } from 'reka-ui'
-import { ref } from 'vue'
+import { DialogRoot, DialogTrigger, ToastProvider } from 'reka-ui'
+import { ref, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
 
 import SiteHeader from './SiteHeader.vue'
-import { displayPath, useDirectory, type Directory } from './files/directory'
+import { session } from './auth/session'
+import { useFileBrowser } from './files/browser'
+import { displayPath, rootLocation, useDirectoryReader, type Directory } from './files/directory'
+import { view } from './files/display'
 import DirectoryList from './files/DirectoryList.vue'
 import DirectoryPicker from './files/DirectoryPicker.vue'
+import FileOptions from './files/FileOptions.vue'
 import PathBar from './files/PathBar.vue'
+import FavoriteStar from './home/FavoriteStar.vue'
 import HomeView from './home/HomeView.vue'
+import { useFavorites, useRecentDirectories } from './home/locations'
 import { appearance } from './preferences'
 
 const { t } = useI18n()
 const choosing = ref(false)
-const { directory, pending, failure, read, cancel, retry } = useDirectory()
+const favorites = useFavorites()
+const recent = useRecentDirectories()
+const { pending: opening, failure: openFailure, read: openRoot, cancel: cancelOpen } = useDirectoryReader(switchDirectory)
+const { directory, branches, cursor, reset, navigate, collapse, moveCursor, reading, cancel } = useFileBrowser()
+
+function loadHome() {
+  void favorites.load()
+  void recent.load()
+}
+
+watch(() => session.state, state => {
+  if (state !== 'authenticated' && state !== 'disabled') return
+  if (directory.value) void favorites.load()
+  else loadHome()
+}, { immediate: true })
 
 function switchDirectory(next?: Directory) {
-  cancel()
-  directory.value = next
+  cancelOpen()
+  reset(next)
   choosing.value = false
+  if (next) recent.recordOpen(next.root)
+  else loadHome()
 }
 </script>
 
@@ -34,16 +56,24 @@ function switchDirectory(next?: Directory) {
           <span>{{ displayPath(directory.root.split('/').pop() || '/') }}</span>
           <ChevronDown :size="17" />
         </DialogTrigger>
+        <FavoriteStar :favorites="favorites" :path="directory.root" />
       </div>
     </SiteHeader>
 
     <main v-if="directory" class="browser">
-      <PathBar :location="directory" :busy="!!pending" @navigate="read" @cancel="cancel" />
-      <DirectoryList :directory="directory" :pending="pending?.target" :failure="failure"
-                     @navigate="read" @retry="retry" />
+      <PathBar :location="directory" :busy="reading.size > 0" :tree="view === 'tree'" @collapse="collapse('')"
+               @navigate="navigate" @cancel="cancel">
+        <FileOptions />
+      </PathBar>
+      <DirectoryList :key="directory.root" :directory="directory" :cursor="cursor" @move-cursor="moveCursor"
+                     :reading="reading" :branches="view === 'tree' ? branches : undefined"
+                     @navigate="navigate" @collapse="collapse" />
     </main>
-    <HomeView v-else />
-    <DirectoryPicker v-if="choosing" :root="directory?.root ?? '/'" @open="switchDirectory" />
+    <HomeView v-else :favorites="favorites" :recent="recent" :opening="opening?.target.root" :failure="openFailure"
+              @open="openRoot(rootLocation($event), 'open')" @cancel="cancelOpen" />
+    <ToastProvider v-if="choosing" disable-swipe :label="t('notifications')">
+      <DirectoryPicker :root="directory?.root" @open="switchDirectory" />
+    </ToastProvider>
   </DialogRoot>
 </template>
 
@@ -83,6 +113,13 @@ function switchDirectory(next?: Directory) {
 
 .switch-folder:hover {
   background: var(--soft);
+}
+
+@media (max-width: 420px) {
+  .switch-folder {
+    gap: 2px;
+    padding-inline: 2px;
+  }
 }
 
 @media (min-width: 760px) and (min-height: 540px) {

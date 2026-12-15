@@ -1,18 +1,19 @@
 <script setup lang="ts">
-import { ArrowUp, ChevronRight, RefreshCw, X } from '@lucide/vue'
+import { ArrowUp, ChevronRight, FoldVertical, RefreshCw, X } from '@lucide/vue'
 import { computed, onMounted, onUnmounted, useTemplateRef, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
 
 import { childOf, displayPath, rootLocation, type Location } from './directory'
 
-const props = defineProps<{ location: Location; absolute?: boolean; busy: boolean }>()
-const emit = defineEmits<{ navigate: [target: Location, action?: 'up' | 'refresh']; cancel: [] }>()
+const props = defineProps<{ location: Location; absolute?: boolean; busy: boolean; tree?: boolean }>()
+const emit = defineEmits<{ navigate: [target: Location, action?: 'up' | 'refresh']; cancel: []; collapse: [] }>()
 const { t } = useI18n()
 const trail = useTemplateRef('trail')
 
 const steps = computed(() => {
   const { root, path } = props.location
   const items = []
+  if (!root) return []
   if (props.absolute) {
     items.push({ name: '/', target: rootLocation('/') })
     let prefix = ''
@@ -46,7 +47,11 @@ watch(steps, showCurrent, { flush: 'post' })
 
 <template>
   <div class="path-bar">
-    <button class="toolbar-button" :disabled="!parent" :title="t('up')" :aria-label="t('up')"
+    <button v-if="tree" class="toolbar-button" :title="t('collapseAll')" :aria-label="t('collapseAll')"
+            @click="emit('collapse')">
+      <FoldVertical :size="18" />
+    </button>
+    <button v-else class="toolbar-button" :disabled="!parent" :title="t('up')" :aria-label="t('up')"
             @click="parent && emit('navigate', parent, 'up')">
       <ArrowUp :size="19" />
     </button>
@@ -63,6 +68,7 @@ watch(steps, showCurrent, { flush: 'post' })
       <RefreshCw :size="17" />
       <span v-if="busy"><X :size="17" /></span>
     </button>
+    <slot />
   </div>
 </template>
 

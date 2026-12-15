@@ -1,0 +1,56 @@
+import type { DirectoryEntry } from '../api/directory'
+import { childOf, type Directory } from './directory'
+import { compactChild, visibleEntries } from './display'
+
+export interface Part {
+  path: string
+  item: DirectoryEntry
+}
+
+export interface FileRow extends Part {
+  parts: Part[]
+  parent: number
+  level: number
+  position: number
+  siblings: number
+  expanded: boolean
+  status?: 'onlyHidden' | 'noneShown' | 'emptyFolder' | 'incomplete'
+}
+
+export function fileRows(root: Directory, branches?: ReadonlyMap<string, Directory>, selecting = false, reveal = '') {
+  const rows: FileRow[] = []
+  const indices = new Map<string, number>()
+
+  function visit(directory: Directory, parent: number, level: number) {
+    const prefix = directory.path ? directory.path + '/' : ''
+    const keep = reveal.startsWith(prefix) ? reveal.slice(prefix.length).split('/')[0] : undefined
+    const items = visibleEntries(directory.listing.entries, selecting, keep)
+    if (parent >= 0) {
+      const { entries, incomplete } = directory.listing
+      if (incomplete) rows[parent]!.status = items.length ? 'incomplete' : 'noneShown'
+      else if (!items.length) rows[parent]!.status = entries.length ? 'onlyHidden' : 'emptyFolder'
+    }
+    for (const [i, item] of items.entries()) {
+      const index = rows.length
+      let leaf = { item, path: childOf(directory, item.name).path }
+      const parts = [leaf]
+      let folder = branches?.get(leaf.path)
+      while (folder) {
+        const only = compactChild(folder)
+        if (!only) break
+        const path = childOf(folder, only.name).path
+        // Keep an unreadable or cancelled child separate so the parent can still collapse.
+        const next = branches?.get(path)
+        if (!next) break
+        leaf = { item: only, path }
+        parts.push(leaf)
+        folder = next
+      }
+      for (const part of parts) indices.set(part.path, index)
+      rows.push({ ...leaf, parts, parent, level, position: i + 1, siblings: items.length, expanded: !!folder })
+      if (folder) visit(folder, index, level + 1)
+    }
+  }
+  visit(root, -1, 1)
+  return { rows, indices }
+}

@@ -10,6 +10,7 @@ import (
 
 	"github.com/Fallen-Breath/porthole/backend/internal/auth"
 	"github.com/Fallen-Breath/porthole/backend/internal/files"
+	"github.com/Fallen-Breath/porthole/backend/internal/locations"
 )
 
 func main() {
@@ -72,7 +73,11 @@ func run() error {
 		}
 	}
 	protected := http.NewServeMux()
-	protected.HandleFunc("GET /api/directory", files.ListDirectory)
+	protected.HandleFunc("GET /api/directory", files.ListDirectory(cfg.DefaultDirectory))
+	protected.HandleFunc("GET /api/download", files.Download)
+	if err := locations.Register(protected, db); err != nil {
+		return fmt.Errorf("initialize favorites and recent directories: %w", err)
+	}
 	mux.Handle("/api/", auth.NewHandler(db, cfg.Auth, protected))
 
 	slog.Info("Starting Porthole", "addr", listener.Addr(), "dataDir", dataDir, "authEnabled", cfg.Auth.Enabled)
