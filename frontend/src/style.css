@@ -48,6 +48,7 @@
 
 .site-header {
   display: flex;
+  flex-shrink: 0;
   align-items: center;
   justify-content: space-between;
   background: var(--surface);
@@ -201,5 +202,66 @@ h1 {
 @media (max-height: 482px) {
   .coast {
     display: none;
+  }
+}
+
+#app:has(.browser) {
+  height: 100dvh;
+}
+
+.connection-notice, .folder-error {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px 14px;
+  padding: 8px 18px;
+  color: var(--error);
+  font-size: 14px;
+}
+
+.folder-error button, .connection-notice button {
+  color: var(--accent);
+  text-decoration: underline;
+  min-height: 36px;
+}
+
+.dialog-overlay {
+  position: fixed;
+  inset: 0;
+  background: rgb(13 29 51 / 40%);
+  backdrop-filter: blur(3px);
+  z-index: 20;
+}
+
+.dialog {
+  position: fixed;
+  inset: 0;
+  margin: auto;
+  z-index: 20;
+  background: var(--surface);
+  border-radius: 18px;
+  box-shadow: 0 12px 50px rgb(0 13 40 / 25%);
+  border: 1px solid var(--border);
+  overflow: hidden;
+}
+
+.reauth-overlay, .reauth {
+  z-index: 30;
+}
+
+.reauth {
+  height: fit-content;
+  max-width: calc(100% - 28px);
+  max-height: 100dvh;
+  overflow-y: auto;
+  font-weight: 650;
+}
+
+@media (max-width: 360px) {
+  .site-header {
+    padding-inline: 10px 6px;
+  }
+  .brand {
+    font-size: 19px;
   }
 }

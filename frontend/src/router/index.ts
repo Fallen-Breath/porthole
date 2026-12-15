@@ -1,9 +1,9 @@
 import { createRouter, createWebHistory } from 'vue-router'
-import HomeView from '../home/HomeView.vue'
+import WorkspaceView from '../WorkspaceView.vue'
 
 const router = createRouter({
   history: createWebHistory(import.meta.env.BASE_URL),
-  routes: [{ path: '/', component: HomeView }],
+  routes: [{ path: '/', component: WorkspaceView }],
 })
 
 export default router

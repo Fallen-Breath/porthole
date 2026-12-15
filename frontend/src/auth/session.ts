@@ -2,8 +2,8 @@ import { reactive } from 'vue'
 
 import { readStatus, submitAuth, type AuthStatus } from '../api/auth'
 
-type State = AuthStatus['state'] | 'checking' | 'unavailable'
-type Notice = 'connection' | 'unavailable' | 'expired' | 'cookies' | 'incorrect'
+type State = AuthStatus['state'] | 'checking' | 'unavailable' | 'expired'
+type Notice = 'connection' | 'unavailable' | 'cookies' | 'incorrect'
 type Action = 'status' | 'sync' | 'login' | 'logout'
 
 const channel = new BroadcastChannel('porthole.session')
@@ -13,10 +13,22 @@ let nextCheck: number | undefined
 // Passwords must not appear in the Pinia action timeline.
 export const session = reactive({
   state: 'checking' as State,
+  prompt: false,
   notice: undefined as Notice | undefined,
   pending: undefined as 'login' | 'logout' | undefined,
   clearNotice() {
     session.notice = undefined
+  },
+  closePrompt() {
+    session.prompt = false
+    session.notice = undefined
+  },
+  expire() {
+    if (session.pending) return
+    stopChecking()
+    session.notice = undefined
+    session.state = 'expired'
+    channel.postMessage('expired')
   },
   check: () => update('status'),
   login: (password: string) => update('login', password),
@@ -35,6 +47,7 @@ function stopChecking() {
 
 function clearSession() {
   stopChecking()
+  session.prompt = false
   session.pending = undefined
   session.notice = undefined
   session.state = 'unauthenticated'
@@ -66,7 +79,7 @@ async function update(action: Action, password?: string) {
       }
       if (result === 'ok') {
         if (action === 'logout') return completeLogout()
-        session.state = 'checking'
+        if (previous !== 'expired') session.state = 'checking'
       } else {
         writeFailure = result
       }
@@ -80,10 +93,13 @@ async function update(action: Action, password?: string) {
       if (session.state === 'checking') session.state = 'unavailable'
       return
     }
-    session.state = state
+    if (action === 'logout' && state === 'unauthenticated') return completeLogout()
+    const expired = state === 'unauthenticated' &&
+      (previous === 'authenticated' || previous === 'disabled' || previous === 'expired')
+    session.state = expired ? 'expired' : state
+    if (!expired) session.prompt = false
     if (state === 'unauthenticated') {
       if (action === 'login') session.notice = writeFailure ?? 'cookies'
-      else if (previous === 'authenticated' && action !== 'logout') session.notice = 'expired'
       else if (session.notice === 'connection' || session.notice === 'unavailable') session.notice = undefined
     } else if (action === 'logout' && writeFailure) {
       session.notice = writeFailure

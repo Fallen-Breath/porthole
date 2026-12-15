@@ -9,6 +9,7 @@ import (
 	"unicode/utf8"
 
 	"github.com/Fallen-Breath/porthole/backend/internal/auth"
+	"github.com/Fallen-Breath/porthole/backend/internal/files"
 )
 
 func main() {
@@ -70,7 +71,9 @@ func run() error {
 			slog.Warn("The configured password is short. Consider using a longer password.")
 		}
 	}
-	mux.Handle("/api/", auth.NewHandler(db, cfg.Auth, http.NewServeMux()))
+	protected := http.NewServeMux()
+	protected.HandleFunc("GET /api/directory", files.ListDirectory)
+	mux.Handle("/api/", auth.NewHandler(db, cfg.Auth, protected))
 
 	slog.Info("Starting Porthole", "addr", listener.Addr(), "dataDir", dataDir, "authEnabled", cfg.Auth.Enabled)
 	return http.Serve(listener, mux)

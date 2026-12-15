@@ -1,0 +1,142 @@
+<script setup lang="ts">
+import { ArrowUp, ChevronRight, RefreshCw, X } from '@lucide/vue'
+import { computed, onMounted, onUnmounted, useTemplateRef, watch } from 'vue'
+import { useI18n } from 'vue-i18n'
+
+import { childOf, displayPath, rootLocation, type Location } from './directory'
+
+const props = defineProps<{ location: Location; absolute?: boolean; busy: boolean }>()
+const emit = defineEmits<{ navigate: [target: Location, action?: 'up' | 'refresh']; cancel: [] }>()
+const { t } = useI18n()
+const trail = useTemplateRef('trail')
+
+const steps = computed(() => {
+  const { root, path } = props.location
+  const items = []
+  if (props.absolute) {
+    items.push({ name: '/', target: rootLocation('/') })
+    let prefix = ''
+    for (const name of root.split('/').filter(Boolean)) {
+      prefix += '/' + name
+      items.push({ name, target: rootLocation(prefix) })
+    }
+  } else {
+    items.push({ name: root, target: rootLocation(root) })
+  }
+  let target = rootLocation(root)
+  if (path) {
+    for (const name of path.split('/')) {
+      target = childOf(target, name)
+      items.push({ name, target })
+    }
+  }
+  return items
+})
+const parent = computed(() => steps.value.at(-2)?.target)
+
+function showCurrent() {
+  if (trail.value) trail.value.scrollLeft = trail.value.scrollWidth
+}
+
+const resize = new ResizeObserver(showCurrent)
+onMounted(() => resize.observe(trail.value!))
+onUnmounted(() => resize.disconnect())
+watch(steps, showCurrent, { flush: 'post' })
+</script>
+
+<template>
+  <div class="path-bar">
+    <button class="toolbar-button" :disabled="!parent" :title="t('up')" :aria-label="t('up')"
+            @click="parent && emit('navigate', parent, 'up')">
+      <ArrowUp :size="19" />
+    </button>
+    <nav ref="trail" :aria-label="t('folderPath')">
+      <template v-for="({ name, target }, index) in steps" :key="index">
+        <ChevronRight v-if="index" :size="14" aria-hidden="true" />
+        <span v-if="index === steps.length - 1" aria-current="location">{{ displayPath(name) }}</span>
+        <button v-else @click="emit('navigate', target)">{{ displayPath(name) }}</button>
+      </template>
+    </nav>
+    <button class="toolbar-button" :class="{ busy }" :title="t(busy ? 'stopLoading' : 'reload')"
+            :aria-label="t(busy ? 'stopLoading' : 'reload')"
+            @click="busy ? emit('cancel') : emit('navigate', location, 'refresh')">
+      <RefreshCw :size="17" />
+      <span v-if="busy"><X :size="17" /></span>
+    </button>
+  </div>
+</template>
+
+<style scoped>
+.path-bar, nav {
+  display: flex;
+  align-items: center;
+  min-width: 0;
+  color: var(--muted);
+}
+
+.path-bar {
+  padding: 3px 6px;
+  border-bottom: 1px solid var(--border);
+}
+
+nav {
+  flex: 1;
+  overflow-x: auto;
+  scrollbar-width: thin;
+  white-space: pre;
+  font-size: 14px;
+}
+
+nav > * {
+  flex: none;
+}
+
+nav button, nav span {
+  padding: 11px 7px;
+}
+
+nav button:hover {
+  color: var(--accent);
+  text-decoration: underline;
+}
+
+nav button:focus-visible {
+  outline-offset: -3px;
+}
+
+nav span {
+  color: var(--ink);
+  font-weight: 600;
+}
+
+.toolbar-button:disabled {
+  cursor: default;
+  opacity: .35;
+}
+
+.busy {
+  position: relative;
+}
+
+.busy span {
+  position: absolute;
+  display: grid;
+  place-items: center;
+  inset: 5px;
+  background: var(--soft);
+  color: var(--accent);
+  border-radius: 50%;
+  animation: show-wait 60ms 100ms backwards;
+}
+
+.busy span::after {
+  content: '';
+  position: absolute;
+  inset: 0;
+  border: 2px solid transparent;
+  border-top-color: currentColor;
+  border-right-color: currentColor;
+  border-radius: inherit;
+  animation: spin 1s linear infinite;
+}
+</style>
