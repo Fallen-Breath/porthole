@@ -85,10 +85,6 @@ html[data-theme="dark"] .notices {
   --notice-warning: #ffd79a;
 }
 
-.home:has(~ * .notices .notice) {
-  margin-bottom: max(150px, env(safe-area-inset-bottom));
-}
-
 .notices.local {
   position: absolute;
 }

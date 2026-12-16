@@ -39,62 +39,75 @@ type authStatus struct {
 	State string `json:"state"`
 }
 
-type handler struct {
+type Handler struct {
 	config    Config
 	sessions  *sessions
 	loginSlot chan struct{}
+	routes    *http.ServeMux
+	origins   *http.CrossOriginProtection
 }
 
-func NewHandler(db *sql.DB, config Config, protected http.Handler) http.Handler {
-	h := &handler{
+func NewHandler(db *sql.DB, config Config, protected http.Handler) *Handler {
+	h := &Handler{
 		config:    config,
 		sessions:  newSessions(db),
 		loginSlot: make(chan struct{}, 1),
+		routes:    http.NewServeMux(),
+		origins:   http.NewCrossOriginProtection(),
 	}
-	mux := http.NewServeMux()
-	mux.HandleFunc("GET /api/auth/status", h.status)
+	h.routes.HandleFunc("GET /api/auth/status", h.status)
 	if config.Enabled {
-		mux.HandleFunc("POST /api/auth/login", h.login)
-		mux.HandleFunc("POST /api/auth/logout", h.logout)
+		h.routes.HandleFunc("POST /api/auth/login", h.login)
+		h.routes.HandleFunc("POST /api/auth/logout", h.logout)
 		protected = h.requireSession(protected)
 	}
-	mux.Handle("/", protected)
-
-	origins := http.NewCrossOriginProtection()
-	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		w.Header().Set("Cache-Control", "no-store")
-		w.Header().Set("Cross-Origin-Resource-Policy", "same-origin")
-		w.Header().Set("X-Content-Type-Options", "nosniff")
-		if r.Method != http.MethodGet && r.Method != http.MethodHead && r.Method != http.MethodOptions {
-			if origins.Check(r) != nil || r.Header.Get("X-Porthole-Request") != "1" {
-				w.WriteHeader(http.StatusForbidden)
-				return
-			}
-		}
-		mux.ServeHTTP(w, r)
-	})
+	h.routes.Handle("/", protected)
+	return h
 }
 
-func (h *handler) status(w http.ResponseWriter, r *http.Request) {
-	status := authStatus{State: "disabled"}
-	if h.config.Enabled {
-		status.State = "unauthenticated"
-		if cookie, err := r.Cookie(h.cookieName()); err == nil {
-			err := h.sessions.check(r.Context(), cookie.Value)
-			switch {
-			case err == nil:
-				status.State = "authenticated"
-			case !errors.Is(err, errInvalidSession):
-				w.WriteHeader(http.StatusServiceUnavailable)
-				return
-			}
+func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
+	w.Header().Set("Cache-Control", "no-store")
+	w.Header().Set("Cross-Origin-Resource-Policy", "same-origin")
+	w.Header().Set("X-Content-Type-Options", "nosniff")
+	if r.Method != http.MethodGet && r.Method != http.MethodHead && r.Method != http.MethodOptions {
+		if h.origins.Check(r) != nil || r.Header.Get("X-Porthole-Request") != "1" {
+			w.WriteHeader(http.StatusForbidden)
+			return
 		}
 	}
-	w.Header().Set("Content-Type", "application/json")
-	json.MarshalWrite(w, status)
+	h.routes.ServeHTTP(w, r)
 }
 
-func (h *handler) login(w http.ResponseWriter, r *http.Request) {
+func (h *Handler) SessionState(r *http.Request) (string, error) {
+	if !h.config.Enabled {
+		return "disabled", nil
+	}
+	cookie, err := r.Cookie(h.cookieName())
+	if err != nil {
+		return "unauthenticated", nil
+	}
+	err = h.sessions.check(r.Context(), cookie.Value)
+	switch {
+	case err == nil:
+		return "authenticated", nil
+	case errors.Is(err, errInvalidSession):
+		return "unauthenticated", nil
+	default:
+		return "", err
+	}
+}
+
+func (h *Handler) status(w http.ResponseWriter, r *http.Request) {
+	state, err := h.SessionState(r)
+	if err != nil {
+		w.WriteHeader(http.StatusServiceUnavailable)
+		return
+	}
+	w.Header().Set("Content-Type", "application/json")
+	json.MarshalWrite(w, authStatus{State: state})
+}
+
+func (h *Handler) login(w http.ResponseWriter, r *http.Request) {
 	contentType, _, err := mime.ParseMediaType(r.Header.Get("Content-Type"))
 	if err != nil || contentType != "application/json" {
 		w.WriteHeader(http.StatusUnsupportedMediaType)
@@ -128,7 +141,7 @@ func (h *handler) login(w http.ResponseWriter, r *http.Request) {
 	w.WriteHeader(http.StatusNoContent)
 }
 
-func (h *handler) logout(w http.ResponseWriter, r *http.Request) {
+func (h *Handler) logout(w http.ResponseWriter, r *http.Request) {
 	if cookie, err := r.Cookie(h.cookieName()); err == nil {
 		if err := h.sessions.revoke(cookie.Value); err != nil {
 			w.WriteHeader(http.StatusServiceUnavailable)
@@ -139,14 +152,14 @@ func (h *handler) logout(w http.ResponseWriter, r *http.Request) {
 	w.WriteHeader(http.StatusNoContent)
 }
 
-func (h *handler) cookieName() string {
+func (h *Handler) cookieName() string {
 	if h.config.CookieSecure {
 		return "__Host-porthole_session"
 	}
 	return "porthole_session"
 }
 
-func (h *handler) setCookie(w http.ResponseWriter, value string) {
+func (h *Handler) setCookie(w http.ResponseWriter, value string) {
 	maxAge := -1
 	if value != "" {
 		maxAge = int((h.config.SessionDuration + time.Second - 1) / time.Second)
@@ -162,7 +175,7 @@ func (h *handler) setCookie(w http.ResponseWriter, value string) {
 	})
 }
 
-func (h *handler) requireSession(next http.Handler) http.Handler {
+func (h *Handler) requireSession(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		cookie, err := r.Cookie(h.cookieName())
 		if err != nil {

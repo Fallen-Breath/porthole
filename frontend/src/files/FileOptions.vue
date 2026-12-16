@@ -14,7 +14,7 @@ const { t } = useI18n()
       <SlidersHorizontal :size="18" />
     </PopoverTrigger>
     <PopoverPortal>
-      <PopoverContent class="file-options" align="end" :side-offset="5" :collision-padding="8"
+      <PopoverContent class="file-options density-aware" align="end" :side-offset="5" :collision-padding="8"
                       :aria-label="t('viewOptions')">
         <div class="choices">
           <label><input v-model="view" type="radio" value="tree"><ListTree :size="17" />{{ t('fileTree') }}</label>
@@ -60,7 +60,7 @@ label, button, .sort-title {
   align-items: center;
   justify-content: space-between;
   gap: 6px;
-  min-height: 44px;
+  min-height: var(--control-size);
   cursor: pointer;
 }
 
@@ -91,7 +91,7 @@ label, button, .sort-title {
   flex: 1;
   justify-content: center;
   border-radius: 8px;
-  min-height: 38px;
+  min-height: max(30px, var(--control-size) - 6px);
   color: var(--muted);
 }
 

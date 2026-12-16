@@ -1,25 +1,35 @@
 <script setup lang="ts">
-import { ArrowRight, Check, Copy, Download, FileText, Folder, LoaderCircle, X } from '@lucide/vue'
-import { DialogClose, DialogContent, DialogOverlay, DialogPortal, DialogRoot, DialogTitle } from 'reka-ui'
+import { ArrowRight, Check, Copy, Download, LoaderCircle } from '@lucide/vue'
 import { nextTick, ref, useTemplateRef, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
 
 import type { DirectoryEntry } from '../api/directory'
 import { prepareDownload } from '../api/download'
 import { session } from '../auth/session'
+import { copyText } from '../clipboard'
 import { absolutePath, displayPath, type Location } from './directory'
-import { isFolder, missingLinkTarget } from './display'
+import { formatSize, isFolder, missingLinkTarget } from './display'
+import FileActionPanel from './FileActionPanel.vue'
 
-const props = defineProps<{ item: DirectoryEntry; location: Location }>()
+const props = defineProps<{
+  anchor?: DOMRect
+  item?: DirectoryEntry
+  location: Location
+  message?: string
+  size?: number
+}>()
 const emit = defineEmits<{ close: [] }>()
 const { t } = useI18n()
-const path = absolutePath(props.location)
+const name = props.item?.name ?? props.location.path.split('/').pop()!
+const folder = props.item && isFolder(props.item)
+const bytes = props.size ?? props.item?.info?.size
+const size = bytes === undefined ? '' : formatSize(bytes)
 const copies = [
-  { key: isFolder(props.item) ? 'copyFolderName' : 'copyFileName', value: props.item.name },
-  { key: 'copyAbsolute', value: path },
+  { key: folder ? 'copyFolderName' : 'copyFileName', value: name },
+  { key: 'copyAbsolute', value: absolutePath(props.location) },
   { key: 'copyRelative', value: props.location.path },
 ]
-if (props.item.link?.target) copies.push({ key: 'copyTarget', value: props.item.link.target })
+if (props.item?.link?.target) copies.push({ key: 'copyTarget', value: props.item.link.target })
 const copied = ref('')
 const manual = ref('')
 const field = useTemplateRef('field')
@@ -29,16 +39,16 @@ const failure = ref('')
 async function copy(key: string, value: string) {
   copied.value = ''
   manual.value = ''
-  try {
-    await navigator.clipboard.writeText(value)
-    copied.value = key
-  } catch {
-    // The Clipboard API may be unavailable on an HTTP LAN address.
-    manual.value = value
-    await nextTick()
-    field.value?.focus()
-    field.value?.select()
+  if (await copyText(value)) {
+    if (props.anchor && !downloading.value) emit('close')
+    else copied.value = key
+    return
   }
+  manual.value = value
+  await nextTick()
+  if (!field.value) return
+  field.value.focus()
+  window.getSelection()?.selectAllChildren(field.value)
 }
 
 watch(() => session.prompt, shown => {
@@ -67,7 +77,7 @@ watch([downloading, () => session.state], async ([active, state], _, onCleanup) 
     }
     const link = document.createElement('a')
     link.href = result.url
-    link.download = props.item.name
+    link.download = name
     link.click()
     emit('close')
   } catch (error) {
@@ -77,76 +87,44 @@ watch([downloading, () => session.state], async ([active, state], _, onCleanup) 
 </script>
 
 <template>
-  <DialogRoot open @update:open="emit('close')">
-    <DialogPortal>
-      <DialogOverlay class="dialog-overlay" />
-      <DialogContent class="dialog actions" :aria-describedby="undefined">
-        <header>
-          <component :is="isFolder(item) ? Folder : FileText" :size="20" class="shrink-0 text-(--accent)" />
-          <DialogTitle class="min-w-0 flex-1"><bdi>{{ displayPath(item.name) }}</bdi></DialogTitle>
-          <DialogClose class="toolbar-button" :aria-label="t('close')"><X :size="19" /></DialogClose>
-        </header>
-        <div class="details">
-          <div class="paths">
-            <bdi>{{ displayPath(path) }}</bdi>
-            <div v-if="item.link" class="link-target">
-              <ArrowRight :size="15" class="mt-0.5 shrink-0" :aria-label="t('linkTarget')" />
-              <bdi>{{ item.link.target ? displayPath(item.link.target) : t('noLinkTarget') }}</bdi>
-            </div>
-          </div>
-          <p v-if="missingLinkTarget(item)">{{ t('targetMissing') }}</p>
-          <p v-else-if="item.error" class="text-(--error)">{{ t('folderError.' + item.error) }}</p>
-        </div>
-        <button v-for="{ key, value } in copies" :key="key" class="action" :aria-label="t(key)" @click="copy(key, value)">
-          <Check v-if="copied === key" :size="17" class="text-(--accent)" />
-          <Copy v-else :size="17" />
-          <span>{{ t(key) }}</span>
-          <span class="preview" :class="{ target: key === 'copyTarget' }" :title="displayPath(value)">
-            <bdi>{{ displayPath(value) }}</bdi>
-          </span>
-        </button>
-        <span class="sr-only" role="status">{{ copied ? t('copied') : '' }}</span>
-        <div v-if="manual" class="px-3 pb-2 text-sm">
-          <label>{{ t('copyFailed') }}
-            <textarea ref="field" :value="manual" readonly class="mt-1 block w-full p-2 text-base bg-(--soft)" />
-          </label>
-        </div>
-        <button v-if="item.info?.kind === 'file' && !item.error" class="action download"
-                :aria-busy="downloading" @click="downloading = !downloading">
-          <LoaderCircle v-if="downloading" :size="17" class="animate-spin" />
-          <Download v-else :size="17" />{{ t(downloading ? 'stopLoading' : 'download') }}
-        </button>
-        <p v-if="failure === 'folderError.notFound' && item.link" role="alert" class="px-3 py-1 text-sm text-(--muted)">
-          {{ t('targetMissing') }}
-        </p>
-        <p v-else-if="failure" role="alert" class="px-3 py-1 text-sm text-(--error)">{{ t(failure) }}</p>
-      </DialogContent>
-    </DialogPortal>
-  </DialogRoot>
+  <FileActionPanel :anchor="anchor" :name="name" :item="item" @close="emit('close')">
+    <div v-if="item?.link || item?.error || message" class="details">
+      <div v-if="item?.link" class="link-target">
+        <ArrowRight :size="15" class="mt-0.5 shrink-0" :aria-label="t('linkTarget')" />
+        <bdi>{{ item.link.target ? displayPath(item.link.target) : t('noLinkTarget') }}</bdi>
+      </div>
+      <p v-if="message" class="text-(--ink)">{{ t(message) }}</p>
+      <p v-else-if="item && missingLinkTarget(item)" class="text-(--warning)">{{ t('targetMissing') }}</p>
+      <p v-else-if="item?.error" class="text-(--error)">{{ t('folderError.' + item.error) }}</p>
+    </div>
+    <button v-for="{ key, value } in copies" :key="key" class="action" :aria-label="t(key)" @click="copy(key, value)">
+      <Check v-if="copied === key" :size="17" class="text-(--accent)" />
+      <Copy v-else :size="17" />
+      <span>{{ t(key) }}</span>
+      <span class="preview" :class="{ target: key === 'copyTarget' }" :title="displayPath(value)">
+        <bdi>{{ displayPath(value) }}</bdi>
+      </span>
+    </button>
+    <span class="sr-only" role="status">{{ copied ? t('copied') : '' }}</span>
+    <div v-if="manual" class="manual">
+      <p role="status">{{ t('copyFailed') }}</p>
+      <pre ref="field" tabindex="0">{{ manual }}</pre>
+    </div>
+    <button v-if="!item || (item.info?.kind === 'file' && !item.error)" class="action download"
+            :aria-label="t(downloading ? 'stopLoading' : 'download')" :aria-description="size"
+            :aria-busy="downloading" @click="downloading = !downloading">
+      <LoaderCircle v-if="downloading" :size="17" class="animate-spin" />
+      <Download v-else :size="17" />{{ t(downloading ? 'stopLoading' : 'download') }}
+      <span class="preview">{{ size }}</span>
+    </button>
+    <p v-if="failure === 'folderError.notFound' && item?.link" role="alert" class="px-3 py-1 text-sm text-(--warning)">
+      {{ t('targetMissing') }}
+    </p>
+    <p v-else-if="failure" role="alert" class="px-3 py-1 text-sm text-(--error)">{{ t(failure) }}</p>
+  </FileActionPanel>
 </template>
 
 <style scoped>
-.actions {
-  width: min(420px, 100vw - 28px);
-  height: fit-content;
-  max-height: calc(100dvh - 28px);
-  overflow-y: auto;
-  padding: 8px;
-  border-radius: 16px;
-  overflow-wrap: anywhere;
-}
-
-header, .action {
-  display: flex;
-  align-items: center;
-  gap: 12px;
-  padding-left: 12px;
-}
-
-header {
-  font-weight: 650;
-}
-
 bdi {
   white-space: pre-wrap;
 }
@@ -159,26 +137,25 @@ bdi {
   color: var(--muted);
 }
 
-.paths {
+.link-target {
+  display: flex;
+  gap: 6px;
   max-height: 30dvh;
   overflow-y: auto;
   font-family: ui-monospace, monospace;
 }
 
-.link-target {
-  display: flex;
-  gap: 6px;
-  margin-top: 5px;
-}
-
-.details p {
+.link-target + p {
   margin-top: 6px;
 }
 
 .action {
+  display: flex;
+  align-items: center;
   width: 100%;
-  min-height: 46px;
-  padding-right: 12px;
+  min-height: calc(var(--control-size) + 2px);
+  gap: 12px;
+  padding-inline: 12px;
   border-radius: 9px;
   font-size: 15px;
 }
@@ -208,7 +185,54 @@ bdi {
   background: var(--soft);
 }
 
+.manual {
+  margin: 0 12px 6px;
+  color: var(--muted);
+  font-size: 13px;
+}
+
+.manual pre {
+  margin-top: 6px;
+  max-height: 22dvh;
+  padding: 8px 10px;
+  overflow: auto;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  border-radius: 8px;
+  font: 14px/1.5 ui-monospace, monospace;
+  color: var(--ink);
+  background: var(--soft);
+  outline: 1px solid var(--border);
+  cursor: text;
+  user-select: all;
+  -webkit-user-select: all;
+}
+
 .download {
   color: var(--accent);
+}
+
+.action-popover .action {
+  padding-inline: 10px;
+  gap: 10px;
+  border-radius: 6px;
+  font-size: 14px;
+}
+
+.action-popover .preview {
+  font-size: 12px;
+}
+
+.action-popover .download {
+  position: relative;
+  margin-top: 5px;
+}
+
+.action-popover .download::before {
+  content: '';
+  position: absolute;
+  inset: -3px 8px auto;
+  height: 1px;
+  background: var(--border);
 }
 </style>

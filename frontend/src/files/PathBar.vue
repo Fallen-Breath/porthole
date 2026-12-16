@@ -39,6 +39,16 @@ function showCurrent() {
   if (trail.value) trail.value.scrollLeft = trail.value.scrollWidth
 }
 
+function scrollPath(event: WheelEvent) {
+  const path = trail.value
+  if (!path || event.ctrlKey || event.shiftKey || event.deltaX || !event.deltaY) return
+  const unit = event.deltaMode === WheelEvent.DOM_DELTA_LINE ? 16
+    : event.deltaMode === WheelEvent.DOM_DELTA_PAGE ? path.clientWidth : 1
+  const previous = path.scrollLeft
+  path.scrollLeft += event.deltaY * unit
+  if (path.scrollLeft !== previous) event.preventDefault()
+}
+
 const resize = new ResizeObserver(showCurrent)
 onMounted(() => resize.observe(trail.value!))
 onUnmounted(() => resize.disconnect())
@@ -46,7 +56,7 @@ watch(steps, showCurrent, { flush: 'post' })
 </script>
 
 <template>
-  <div class="path-bar">
+  <div class="path-bar density-aware">
     <button v-if="tree" class="toolbar-button" :title="t('collapseAll')" :aria-label="t('collapseAll')"
             @click="emit('collapse')">
       <FoldVertical :size="18" />
@@ -55,7 +65,7 @@ watch(steps, showCurrent, { flush: 'post' })
             @click="parent && emit('navigate', parent, 'up')">
       <ArrowUp :size="19" />
     </button>
-    <nav ref="trail" :aria-label="t('folderPath')">
+    <nav ref="trail" :aria-label="t('folderPath')" @wheel="scrollPath">
       <template v-for="({ name, target }, index) in steps" :key="index">
         <ChevronRight v-if="index" :size="14" aria-hidden="true" />
         <span v-if="index === steps.length - 1" aria-current="location">{{ displayPath(name) }}</span>
@@ -75,7 +85,6 @@ watch(steps, showCurrent, { flush: 'post' })
 <style scoped>
 .path-bar, nav {
   display: flex;
-  align-items: center;
   min-width: 0;
   color: var(--muted);
 }
@@ -88,7 +97,7 @@ watch(steps, showCurrent, { flush: 'post' })
 nav {
   flex: 1;
   overflow-x: auto;
-  scrollbar-width: thin;
+  scrollbar-width: none;
   white-space: pre;
   font-size: 14px;
 }
@@ -97,8 +106,15 @@ nav > * {
   flex: none;
 }
 
+nav svg {
+  align-self: center;
+}
+
 nav button, nav span {
-  padding: 11px 7px;
+  display: inline-flex;
+  align-items: center;
+  min-height: var(--control-size);
+  padding-inline: 7px;
 }
 
 nav button:hover {
@@ -128,7 +144,10 @@ nav span {
   position: absolute;
   display: grid;
   place-items: center;
-  inset: 5px;
+  inset: 0;
+  margin: auto;
+  width: calc(var(--control-size) - 10px);
+  aspect-ratio: 1;
   background: var(--soft);
   color: var(--accent);
   border-radius: 50%;

@@ -1,10 +1,10 @@
 import { reactive } from 'vue'
 
-import { readStatus, submitAuth, type AuthStatus } from '../api/auth'
+import { parseAuthState, readStatus, submitAuth, type AuthStatus } from '../api/auth'
 
 type State = AuthStatus['state'] | 'checking' | 'unavailable' | 'expired'
 type Notice = 'connection' | 'unavailable' | 'cookies' | 'incorrect'
-type Action = 'status' | 'sync' | 'login' | 'logout'
+type Action = 'initial' | 'status' | 'sync' | 'login' | 'logout'
 
 const channel = new BroadcastChannel('porthole.session')
 let current: AbortController | undefined
@@ -23,6 +23,10 @@ export const session = reactive({
     session.prompt = false
     session.notice = undefined
   },
+  requestLogin() {
+    if (session.state !== 'expired') session.expire()
+    if (session.state === 'expired') session.prompt = true
+  },
   expire() {
     if (session.pending) return
     stopChecking()
@@ -37,6 +41,10 @@ export const session = reactive({
 
 function resume() {
   if (!document.hidden) void session.check()
+}
+
+function onPageShow(event: PageTransitionEvent) {
+  if (event.persisted) resume()
 }
 
 function stopChecking() {
@@ -85,8 +93,10 @@ async function update(action: Action, password?: string) {
       }
     }
 
-    // Check the cookie after login or an uncertain write. Never replay a POST.
-    const state = await readStatus(signal)
+    // Only the first render can use the document's snapshot. Always check the
+    // current cookie after a login or an uncertain write.
+    const initial = action === 'initial' ? parseAuthState(document.documentElement.dataset.portholeAuth) : undefined
+    const state = initial ?? await readStatus(signal)
     if (signal.aborted) return
     if (state === 'connection' || state === 'unavailable') {
       session.notice = state
@@ -131,13 +141,13 @@ export function monitorSession() {
   }
   window.addEventListener('online', resume)
   document.addEventListener('visibilitychange', resume)
-  window.addEventListener('pageshow', resume)
-  void session.check()
+  window.addEventListener('pageshow', onPageShow)
+  void update('initial')
   return () => {
     stopChecking()
     channel.close()
     window.removeEventListener('online', resume)
     document.removeEventListener('visibilitychange', resume)
-    window.removeEventListener('pageshow', resume)
+    window.removeEventListener('pageshow', onPageShow)
   }
 }

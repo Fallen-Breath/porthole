@@ -11,9 +11,18 @@ export type FavoriteChange =
   | ({ action: 'edit' } & Favorite)
   | { action: 'order'; paths: string[] }
 
-export interface RecentDirectory {
+export interface RecentItem {
   path: string
   openedAt: number // Unix milliseconds
+}
+
+interface RecentDirectories {
+  directories: RecentItem[]
+  hasFiles: boolean
+}
+
+interface RecentFiles {
+  files: RecentItem[]
 }
 
 export type HistoryEdit = { action: 'remove'; path: string } | { action: 'clear' }
@@ -47,24 +56,32 @@ export async function requestFavorites(signal: AbortSignal, change?: FavoriteCha
   }
 }
 
-export async function readRecentDirectories(signal: AbortSignal) {
+function recentEndpoint(root?: string) {
+  return root === undefined ? '/api/recent-directories' : '/api/recent-files?' + new URLSearchParams({ root })
+}
+
+export async function readRecent(signal: AbortSignal, root?: string) {
   try {
-    const response = await request('/api/recent-directories', signal)
+    const response = await request(recentEndpoint(root), signal)
     if (response.status === 401) return 'unauthenticated'
     if (!response.ok) return 'unavailable'
-    const list: { directories: RecentDirectory[] } = await response.json()
-    return Array.isArray(list?.directories) ? list.directories : 'unavailable'
+    if (root !== undefined) {
+      const list: RecentFiles = await response.json()
+      return Array.isArray(list?.files) ? { items: list.files, hasFiles: false } : 'unavailable'
+    }
+    const list: RecentDirectories = await response.json()
+    return Array.isArray(list?.directories) ? { items: list.directories, hasFiles: list.hasFiles } : 'unavailable'
   } catch {
     return 'connection'
   }
 }
 
-export async function changeRecentDirectories(signal: AbortSignal, change: RecentChange) {
+export async function changeRecent(signal: AbortSignal, change: RecentChange, root?: string) {
   try {
-    const response = await request('/api/recent-directories', signal, change)
+    const response = await request(recentEndpoint(root), signal, change)
     if (response.status === 401) return 'unauthenticated'
     if (change.action === 'open' && response.ok) {
-      const record: RecentDirectory = await response.json()
+      const record: RecentItem = await response.json()
       return record?.path === change.path && typeof record.openedAt === 'number' ? record : 'unavailable'
     }
     return response.status === 204 ? 'ok' : 'unavailable'

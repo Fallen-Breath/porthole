@@ -8,7 +8,7 @@ export interface Directory extends Location {
   listing: DirectoryListing
 }
 
-export type DirectoryAction = 'initial' | 'navigate' | 'up' | 'refresh' | 'refreshTree' | 'input' | 'open'
+export type DirectoryAction = 'initial' | 'navigate' | 'locate' | 'up' | 'refresh' | 'refreshTree' | 'input' | 'open'
 
 interface Read {
   target: Location

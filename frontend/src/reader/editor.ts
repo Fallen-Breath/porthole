@@ -1,0 +1,150 @@
+import { countColumn, Text, type EditorState } from '@codemirror/state'
+import { Decoration, EditorView, lineNumbers, ViewPlugin, type ViewUpdate } from '@codemirror/view'
+
+export const tabSize = 4
+
+function needsNarrowTabs(line: string) {
+  let count = 0
+  for (let i = line.indexOf('\t'); i >= 0; i = line.indexOf('\t', i + 1)) {
+    if (++count > 4000) return true
+  }
+  return false
+}
+
+export function sourceDocument(text: string) {
+  const bom = text.startsWith('\uFEFF')
+  const source = bom ? text.slice(1) : text
+  const lines = source.split(/\r?\n/)
+  const doc = Text.of(lines)
+  const crlf = source.length - doc.length
+  const newline = doc.lines === 1 ? 'none' : !crlf ? 'LF' : crlf === doc.lines - 1 ? 'CRLF' : 'mixed'
+
+  const starts = new Uint32Array(doc.lines)
+  const indents = new Uint32Array(doc.lines)
+  const limitedTabs = new Set<number>()
+  let previous = -1
+  for (let i = 0; i < lines.length; i++) {
+    // CodeMirror counts each line break as one unit, including CRLF.
+    if (i) starts[i] = source.indexOf('\n', starts[i - 1]) + 1
+    const line = lines[i]!
+    if (needsNarrowTabs(line)) limitedTabs.add(i + 1)
+
+    const first = line.search(/[^ \t]/)
+    if (first < 0) continue
+    const width = countColumn(line, tabSize, first)
+    indents[i] = width
+    // Carry only the guides shared by both sides of a run of blank lines.
+    if (previous >= 0 && i > previous + 1) {
+      indents.fill(Math.min(indents[previous]!, width), previous + 1, i)
+    }
+    previous = i
+  }
+
+  function originalOffset(position: number, line = doc.lineAt(position)) {
+    return starts[line.number - 1]! + position - line.from
+  }
+
+  // Each surrogate pair adds one extra UTF-16 unit. Index those units once so
+  // dragging a selection never has to rescan the selected text or the line.
+  const lowSurrogates = Array.from(source.matchAll(/[\uDC00-\uDFFF]/g), match => match.index)
+  function codePointOffset(offset: number) {
+    let left = 0
+    let right = lowSurrogates.length
+    while (left < right) {
+      const mid = Math.floor((left + right) / 2)
+      if (lowSurrogates[mid]! < offset) left = mid + 1
+      else right = mid
+    }
+    return offset - left
+  }
+
+  function cursorPosition(state: EditorState) {
+    const { head, anchor } = state.selection.main
+    const line = doc.lineAt(head)
+    const cursor = codePointOffset(originalOffset(head, line))
+    const column = cursor - codePointOffset(starts[line.number - 1]!) + 1
+    const selected = anchor === head ? 0 : Math.abs(cursor - codePointOffset(originalOffset(anchor)))
+    return [line.number, column, selected] as const
+  }
+
+  function copyText(state: EditorState) {
+    const selection = state.selection.main
+    const { from, to } = selection.empty ? wholeLine(state, selection.head) : selection
+    return source.slice(originalOffset(from), originalOffset(to))
+  }
+
+  return { doc, encoding: bom ? 'UTF-8 BOM' : 'UTF-8', newline, cursorPosition, copyText, limitedTabs, indents } as const
+}
+
+export function jumpTo(view: EditorView, number: number, column: number) {
+  const { doc } = view.state
+  if (!Number.isInteger(number) || number < 1 || number > doc.lines) return false
+  const line = doc.line(number)
+  let anchor = line.from
+  let current = 1
+  for (const char of line.text) {
+    if (current === column) break
+    anchor += char.length
+    current++
+  }
+  if (current !== column) return false
+  view.dispatch({ selection: { anchor }, effects: EditorView.scrollIntoView(anchor, { y: 'center' }) })
+  return true
+}
+
+function wholeLine(state: EditorState, position: number) {
+  const line = state.doc.lineAt(position)
+  return { from: line.from, to: Math.min(state.doc.length, line.to + 1) }
+}
+
+export const numberGutter = lineNumbers({
+  domEventHandlers: {
+    click(view, line, event) {
+      // A drag between two gutter cells targets their shared container on release.
+      if (event.target === event.currentTarget) return false
+      const { state } = view
+      const target = wholeLine(state, line.from)
+      const { anchor, head } = state.selection.main
+      const start = event instanceof MouseEvent && event.shiftKey
+        ? wholeLine(state, anchor > head ? anchor - 1 : anchor)
+        : target
+      const selection = target.from > start.from
+        ? { anchor: start.from, head: target.to }
+        : { anchor: start.to, head: target.from }
+      view.dispatch({ selection })
+      view.focus()
+      return true
+    },
+  },
+})
+
+// CodeMirror sizes long-line spacers in single character widths. Large runs of
+// tabs can otherwise keep the editor remeasuring without reaching the cursor.
+const narrowTabs = Decoration.line({ attributes: { style: 'tab-size: 1' } })
+
+function indentLines(view: EditorView, source: ReturnType<typeof sourceDocument>) {
+  const marks = []
+  for (const block of view.viewportLineBlocks) {
+    const line = view.state.doc.lineAt(block.from)
+    if (source.limitedTabs.has(line.number)) {
+      marks.push(narrowTabs.range(line.from))
+      continue
+    }
+    const width = source.indents[line.number - 1]
+    if (!width) continue
+    // A partial line contains CodeMirror spacers sized for the full wrapping width.
+    if (!view.visibleRanges.some(range => range.from <= line.from && line.to <= range.to)) continue
+    const attributes = { style: `--indent: ${width}ch` }
+    marks.push(Decoration.line({ attributes, class: 'cm-indented' }).range(line.from))
+  }
+  return Decoration.set(marks)
+}
+
+export function indentation(source: ReturnType<typeof sourceDocument>) {
+  return ViewPlugin.define(view => ({
+    decorations: indentLines(view, source),
+    update(update: ViewUpdate) {
+      if (update.viewportChanged) this.decorations = indentLines(view, source)
+    },
+  }), { decorations: plugin => plugin.decorations })
+}

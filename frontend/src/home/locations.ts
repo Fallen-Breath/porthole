@@ -1,17 +1,9 @@
 import { computed, onScopeDispose, reactive, ref, shallowRef, watch } from 'vue'
 
-import {
-  changeRecentDirectories, readRecentDirectories, requestFavorites,
-  type Favorite, type FavoriteChange, type HistoryEdit, type RecentDirectory,
-} from '../api/locations'
+import { requestFavorites, type Favorite, type FavoriteChange } from '../api/locations'
 import { session } from '../auth/session'
 import { displayPath } from '../files/directory'
 import { useNotices } from '../notices'
-
-function signIn() {
-  if (session.state !== 'expired') session.expire()
-  if (session.state === 'expired') session.prompt = true
-}
 
 function matches(items: Favorite[], change: FavoriteChange) {
   if (change.action === 'order') {
@@ -55,20 +47,20 @@ export function useFavorites() {
 
   async function load() {
     if (current) return
-    if (session.state === 'expired') return signIn()
+    if (session.state === 'expired') return session.requestLogin()
     current = new AbortController()
     const { signal } = current
     const result = await requestFavorites(signal)
     if (signal.aborted) return
     current = undefined
     loadFailed.value = typeof result === 'string'
-    if (result === 'unauthenticated') signIn()
+    if (result === 'unauthenticated') session.requestLogin()
     else if (typeof result !== 'string') items.value = result
   }
 
   async function save(change: FavoriteChange): Promise<SaveError | undefined> {
     if (session.state === 'expired') {
-      signIn()
+      session.requestLogin()
       return 'saveFailed'
     }
     current?.abort()
@@ -86,7 +78,7 @@ export function useFavorites() {
     current = undefined
     saving.value = undefined
     if (typeof latest === 'string') {
-      if (latest === 'unauthenticated') signIn()
+      if (latest === 'unauthenticated') session.requestLogin()
       return result === 'unauthenticated' ? 'saveFailed' : 'saveUnknown'
     }
     items.value = latest
@@ -98,7 +90,7 @@ export function useFavorites() {
 
   async function quickSave(change: QuickChange) {
     if (saving.value) return
-    if (session.state === 'expired') return signIn()
+    if (session.state === 'expired') return session.requestLogin()
     const id = change.action === 'order' ? 'order' : 'favorite:' + change.path
     const error = await save(change)
     if (!error) return notices.close(id)
@@ -125,111 +117,3 @@ export function useFavorites() {
 }
 
 export type Favorites = ReturnType<typeof useFavorites>
-
-export function useRecentDirectories() {
-  const notices = useNotices()
-  const items = shallowRef<RecentDirectory[]>()
-  const loadFailed = ref(false)
-  const saving = ref(false)
-  let reading: AbortController | undefined
-  let editing: AbortController | undefined
-  const visits = new Map<string, AbortController>()
-  let writes = Promise.resolve()
-
-  function stop() {
-    reading?.abort()
-    editing?.abort()
-    for (const visit of visits.values()) visit.abort()
-    visits.clear()
-  }
-
-  onScopeDispose(stop)
-  watch(() => session.state, state => {
-    if (state !== 'expired') return
-    stop()
-    if (!items.value) loadFailed.value = true
-    if (saving.value) notices.show('history', { message: 'historyError.unknown' })
-    saving.value = false
-  })
-
-  async function load() {
-    if (session.state === 'expired') return signIn()
-    reading?.abort()
-    reading = new AbortController()
-    const { signal } = reading
-    const before = items.value
-    const result = await readRecentDirectories(signal)
-    if (signal.aborted) return
-    loadFailed.value = typeof result === 'string'
-    if (result === 'unauthenticated') signIn()
-    else if (typeof result !== 'string') {
-      // A write finished while this snapshot was being read.
-      if (items.value !== before) return void load()
-      items.value = result
-    }
-  }
-
-  function recordOpen(path: string) {
-    reading?.abort()
-    visits.get(path)?.abort()
-    const visit = new AbortController()
-    visits.set(path, visit)
-
-    // Only later visits wait behind earlier writes. The page and its controls stay usable.
-    writes = writes.then(async () => {
-      if (visit.signal.aborted) return
-      const result = await changeRecentDirectories(visit.signal, { action: 'open', path })
-      if (visit.signal.aborted) return
-      visits.delete(path)
-      if (result === 'unauthenticated') session.expire()
-      else if (typeof result === 'string') notices.show('visit', { message: 'historyError.open' })
-      else {
-        // The homepage may already have observed a newer visit from another device.
-        const list = items.value ?? []
-        if (list.some(item => item.path === path && item.openedAt >= result.openedAt)) return
-        items.value = [result, ...list.filter(item => item.path !== path)].sort((a, b) => b.openedAt - a.openedAt)
-      }
-    })
-  }
-
-  function update(change: HistoryEdit) {
-    if (saving.value) return
-    if (session.state === 'expired') return signIn()
-    reading?.abort()
-    for (const [path, visit] of visits) {
-      if (change.action === 'clear' || change.path === path) {
-        visit.abort()
-        visits.delete(path)
-      }
-    }
-    editing = new AbortController()
-    saving.value = true
-    notices.close('history')
-    const { signal } = editing
-    const submission = submit(change, signal).finally(() => {
-      if (!signal.aborted) saving.value = false
-    })
-    writes = Promise.all([writes, submission]).then(() => {})
-  }
-
-  async function submit(change: HistoryEdit, signal: AbortSignal) {
-    const result = await changeRecentDirectories(signal, change)
-    if (signal.aborted) return
-    if (result === 'unauthenticated') return signIn()
-    if (result !== 'ok') {
-      const latest = await readRecentDirectories(signal)
-      if (signal.aborted) return
-      if (latest === 'unauthenticated') return signIn()
-      if (typeof latest === 'string') return notices.show('history', { message: 'historyError.unknown' })
-      if (change.action === 'clear' ? latest.length : latest.some(item => item.path === change.path)) {
-        return notices.show('history', { message: 'historyError.' + change.action })
-      }
-    }
-    // A verification read only confirms this edit. Other visits can finish during it.
-    items.value = change.action === 'clear' ? [] : items.value?.filter(item => item.path !== change.path)
-  }
-
-  return reactive({ items, load, loadFailed, saving, recordOpen, update })
-}
-
-export type RecentDirectories = ReturnType<typeof useRecentDirectories>

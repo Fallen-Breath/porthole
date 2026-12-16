@@ -1,21 +1,24 @@
 <script setup lang="ts">
-import { Check, ChevronDown, Languages, Monitor, Moon, Sun } from '@lucide/vue'
+import { Check, ChevronDown, Languages, Monitor, MonitorSmartphone, Moon, Palette, Rows2, Rows4, Sun } from '@lucide/vue'
 import {
-  DropdownMenuContent, DropdownMenuItemIndicator, DropdownMenuPortal, DropdownMenuRadioGroup,
+  DropdownMenuContent, DropdownMenuItemIndicator, DropdownMenuLabel, DropdownMenuPortal, DropdownMenuRadioGroup,
   DropdownMenuRadioItem, DropdownMenuRoot, DropdownMenuTrigger,
 } from 'reka-ui'
-import { onUnmounted, ref } from 'vue'
+import { computed, onUnmounted, ref } from 'vue'
 import { useI18n } from 'vue-i18n'
 
-import { appearance, currentLocale, language, languageNames, locales, theme } from '.'
+import { currentLocale, densities, density, language, languageNames, locales, theme } from '.'
 
 const { t } = useI18n()
 const themes = { system: Monitor, light: Sun, dark: Moon }
+const densityIcons = { auto: MonitorSmartphone, comfortable: Rows2, compact: Rows4 }
 
-const wide = window.matchMedia('(min-width: 40rem)')
-const compact = ref(!wide.matches)
+const wide = window.matchMedia('(min-width: 48rem)')
+const narrow = ref(!wide.matches)
+const menuLabel = computed(() => narrow.value ? 'appearance' : 'uiDensity')
+
 function updateLayout() {
-  compact.value = !wide.matches
+  narrow.value = !wide.matches
 }
 wide.addEventListener('change', updateLayout)
 onUnmounted(() => wide.removeEventListener('change', updateLayout))
@@ -23,20 +26,17 @@ onUnmounted(() => wide.removeEventListener('change', updateLayout))
 
 <template>
   <div class="flex shrink-0 items-center gap-1 sm:gap-3">
-    <DropdownMenuRoot v-for="kind in compact ? ['language', 'theme'] : ['language']" :key="kind" :modal="false">
-      <DropdownMenuTrigger class="toolbar-button" :aria-label="t(kind)" :title="t(kind)">
-        <template v-if="kind === 'language'">
-          <Languages :size="19" />
-          <template v-if="!compact">
-            <span>{{ languageNames[currentLocale] }}</span>
-            <ChevronDown :size="14" />
-          </template>
+    <DropdownMenuRoot :modal="false">
+      <DropdownMenuTrigger class="toolbar-button" :aria-label="t('language')" :title="t('language')">
+        <Languages :size="19" />
+        <template v-if="!narrow">
+          <span>{{ languageNames[currentLocale] }}</span>
+          <ChevronDown :size="14" />
         </template>
-        <component :is="themes[appearance]" v-else :size="20" />
       </DropdownMenuTrigger>
       <DropdownMenuPortal>
         <DropdownMenuContent class="preference-menu" align="end" :side-offset="6" :collision-padding="8">
-          <DropdownMenuRadioGroup v-if="kind === 'language'" v-model="language">
+          <DropdownMenuRadioGroup v-model="language">
             <DropdownMenuRadioItem class="preference-item" value="auto">
               {{ t('automatic') }}
               <DropdownMenuItemIndicator><Check :size="17" /></DropdownMenuItemIndicator>
@@ -47,23 +47,47 @@ onUnmounted(() => wide.removeEventListener('change', updateLayout))
               <DropdownMenuItemIndicator><Check :size="17" /></DropdownMenuItemIndicator>
             </DropdownMenuRadioItem>
           </DropdownMenuRadioGroup>
-          <DropdownMenuRadioGroup v-else v-model="theme">
-            <DropdownMenuRadioItem v-for="(icon, option) in themes" :key="option"
-                                   class="preference-item" :value="option">
-              <component :is="icon" :size="17" />
-              {{ t(option) }}
-              <DropdownMenuItemIndicator><Check :size="17" /></DropdownMenuItemIndicator>
-            </DropdownMenuRadioItem>
-          </DropdownMenuRadioGroup>
         </DropdownMenuContent>
       </DropdownMenuPortal>
     </DropdownMenuRoot>
 
-    <div v-if="!compact" class="theme-switch" role="radiogroup" :aria-label="t('theme')">
-      <label v-for="(icon, option) in themes" :key="option" :title="t(option)">
-        <input v-model="theme" type="radio" name="theme" :value="option" :aria-label="t(option)">
-        <component :is="icon" :size="18" />
-      </label>
+    <div class="flex" :class="{ 'theme-controls': !narrow }">
+      <div v-if="!narrow" class="theme-switch" role="radiogroup" :aria-label="t('theme')">
+        <label v-for="(icon, option) in themes" :key="option" :title="t(option)">
+          <input v-model="theme" type="radio" name="theme" :value="option" :aria-label="t(option)">
+          <component :is="icon" :size="18" />
+        </label>
+      </div>
+      <DropdownMenuRoot :key="menuLabel" :modal="false">
+        <DropdownMenuTrigger :class="narrow ? 'toolbar-button' : 'density-button'"
+                             :aria-label="t(menuLabel)" :title="t(menuLabel)">
+          <Palette v-if="narrow" :size="20" />
+          <ChevronDown v-else :size="16" />
+        </DropdownMenuTrigger>
+        <DropdownMenuPortal>
+          <DropdownMenuContent class="preference-menu" align="end" :align-offset="-8" :side-offset="9" :collision-padding="8">
+            <template v-if="narrow">
+              <DropdownMenuLabel class="menu-title">{{ t('theme') }}</DropdownMenuLabel>
+              <DropdownMenuRadioGroup v-model="theme" :aria-label="t('theme')">
+                <DropdownMenuRadioItem v-for="(icon, option) in themes" :key="option"
+                                       class="preference-item" :value="option">
+                  <component :is="icon" :size="17" />
+                  {{ t(option) }}
+                  <DropdownMenuItemIndicator><Check :size="17" /></DropdownMenuItemIndicator>
+                </DropdownMenuRadioItem>
+              </DropdownMenuRadioGroup>
+            </template>
+            <DropdownMenuLabel class="menu-title">{{ t('uiDensity') }}</DropdownMenuLabel>
+            <DropdownMenuRadioGroup v-model="density" :aria-label="t('uiDensity')">
+              <DropdownMenuRadioItem v-for="option in densities" :key="option" class="preference-item" :value="option">
+                <component :is="densityIcons[option]" :size="17" />
+                {{ t('density.' + option) }}
+                <DropdownMenuItemIndicator><Check :size="17" /></DropdownMenuItemIndicator>
+              </DropdownMenuRadioItem>
+            </DropdownMenuRadioGroup>
+          </DropdownMenuContent>
+        </DropdownMenuPortal>
+      </DropdownMenuRoot>
     </div>
   </div>
 </template>
@@ -86,11 +110,24 @@ onUnmounted(() => wide.removeEventListener('change', updateLayout))
   box-shadow: 0 6px 24px rgb(10 32 69 / 15%);
 }
 
+.menu-title {
+  padding: 6px 12px 2px;
+  color: var(--muted);
+  font-size: 12px;
+  font-weight: 600;
+}
+
+[role="group"] + .menu-title {
+  margin-top: 4px;
+  padding-top: 9px;
+  border-top: 1px solid var(--border);
+}
+
 .preference-item {
   display: flex;
   align-items: center;
   gap: 10px;
-  min-height: 44px;
+  min-height: var(--control-size);
   padding: 0 12px;
   border-radius: 8px;
   cursor: pointer;
@@ -111,21 +148,36 @@ onUnmounted(() => wide.removeEventListener('change', updateLayout))
   background: var(--selected);
 }
 
-.theme-switch {
-  display: flex;
+.theme-controls {
   padding: 3px;
   border-radius: 12px;
   background: var(--soft);
 }
 
-.theme-switch label {
+.theme-switch {
+  display: flex;
+}
+
+.theme-switch label, .density-button {
   position: relative;
   display: grid;
   place-items: center;
   width: 36px;
-  height: 38px;
+  height: calc(var(--control-size) - 6px);
   border-radius: 9px;
   color: var(--muted);
+}
+
+.density-button {
+  margin-left: 5px;
+}
+
+.density-button::before {
+  content: '';
+  position: absolute;
+  inset: 5px auto 5px -3px;
+  width: 1px;
+  background: color-mix(in srgb, var(--muted) 25%, transparent);
 }
 
 .theme-switch input {
@@ -137,7 +189,7 @@ onUnmounted(() => wide.removeEventListener('change', updateLayout))
   opacity: 0;
 }
 
-.theme-switch label:has(:checked) {
+.theme-switch label:has(:checked), .density-button[data-state="open"] {
   background: var(--surface);
   color: var(--accent);
   box-shadow: 0 1px 4px rgb(10 32 69 / 16%);
@@ -148,7 +200,7 @@ onUnmounted(() => wide.removeEventListener('change', updateLayout))
 }
 
 @media (hover: hover) {
-  .theme-switch label:hover {
+  .theme-switch label:hover, .density-button:hover {
     color: var(--accent);
   }
 }

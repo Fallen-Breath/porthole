@@ -43,16 +43,13 @@ func run() error {
 		return err
 	}
 
-	mux := http.NewServeMux()
+	var web *os.Root
 	if paths.webDir != "" {
-		web, err := openWebRoot(paths.webDir, paths.configFile, dataDir)
+		web, err = openWebRoot(paths.webDir, paths.configFile, dataDir)
 		if err != nil {
 			return err
 		}
 		defer web.Close()
-		static := http.NewServeMux()
-		static.Handle("GET /", http.FileServerFS(web.FS()))
-		mux.Handle("/", static)
 	}
 
 	db, closeDB, err := openDatabase(dataDir)
@@ -74,11 +71,17 @@ func run() error {
 	}
 	protected := http.NewServeMux()
 	protected.HandleFunc("GET /api/directory", files.ListDirectory(cfg.DefaultDirectory))
+	protected.HandleFunc("GET /api/file", files.ReadFile)
 	protected.HandleFunc("GET /api/download", files.Download)
 	if err := locations.Register(protected, db); err != nil {
-		return fmt.Errorf("initialize favorites and recent directories: %w", err)
+		return fmt.Errorf("initialize favorites and recent locations: %w", err)
 	}
-	mux.Handle("/api/", auth.NewHandler(db, cfg.Auth, protected))
+	api := auth.NewHandler(db, cfg.Auth, protected)
+	mux := http.NewServeMux()
+	mux.Handle("/api/", api)
+	if web != nil {
+		mux.Handle("/", webHandler(web, api, cfg.InstanceName))
+	}
 
 	slog.Info("Starting Porthole", "addr", listener.Addr(), "dataDir", dataDir, "authEnabled", cfg.Auth.Enabled)
 	return http.Serve(listener, mux)

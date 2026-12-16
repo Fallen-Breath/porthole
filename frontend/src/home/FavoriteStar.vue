@@ -17,7 +17,7 @@ const label = computed(() => !props.favorites.items ? t('reloadFavorites') :
 </script>
 
 <template>
-  <span v-if="!favorites.items && !favorites.loadFailed" class="panel-wait size-11 shrink-0" aria-busy="true">
+  <span v-if="!favorites.items && !favorites.loadFailed" class="panel-wait size-(--control-size) shrink-0" aria-busy="true">
     <LoaderCircle :size="17" class="animate-spin" />
   </span>
   <button v-else class="toolbar-button star" :aria-label="label" :title="label" :aria-pressed="selected"

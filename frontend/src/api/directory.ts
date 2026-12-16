@@ -3,7 +3,7 @@ export interface DirectoryRequest {
   path?: string
 }
 
-const fileErrors = [
+export const fileErrors = [
   'invalidPath',
   'notFound',
   'permissionDenied',

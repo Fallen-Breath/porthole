@@ -49,6 +49,14 @@ export function preference<T extends string | boolean>(key: string, options: rea
 
 export const language = preference<Language>('porthole.language', ['auto', ...locales], 'auto')
 export const theme = preference<Theme>('porthole.theme', ['system', 'light', 'dark'], 'system')
+export const densities = ['auto', 'comfortable', 'compact'] as const
+export const density = preference('porthole.density', densities, 'auto')
+
+// Recheck when switching back to Auto, never in response to a device change.
+export const compactDensity = computed(() => density.value === 'auto'
+  ? matchMedia('(any-pointer: fine)').matches
+  : density.value === 'compact')
+watchEffect(() => { document.documentElement.dataset.density = compactDensity.value ? 'compact' : 'comfortable' })
 
 const preferred = ref(browserLocale())
 window.addEventListener('languagechange', () => { preferred.value = browserLocale() })

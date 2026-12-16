@@ -3,6 +3,7 @@ import { LoaderCircle, LogIn, LogOut } from '@lucide/vue'
 import { useI18n } from 'vue-i18n'
 
 import { session } from './auth/session'
+import { instanceName, siteName } from './instance'
 import { appearance } from './preferences'
 import PreferenceControls from './preferences/PreferenceControls.vue'
 
@@ -10,11 +11,11 @@ const { t } = useI18n()
 </script>
 
 <template>
-  <header class="site-header">
+  <header class="site-header" v-bind="$attrs">
     <slot>
-      <div class="brand flex items-center gap-2">
-        <img :src="`/logo.svg#${appearance}`" width="32" height="32" alt="">
-        Porthole
+      <div class="brand flex min-w-0 items-center gap-2 pr-2">
+        <img class="shrink-0" :src="`/logo.svg#${appearance}`" width="32" height="32" alt="">
+        <bdi class="truncate" :title="instanceName">{{ siteName }}</bdi>
       </div>
     </slot>
     <div class="flex shrink-0 items-center gap-1 sm:gap-3">

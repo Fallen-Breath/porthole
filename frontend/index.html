@@ -2,19 +2,30 @@
 <html lang="en">
   <head>
     <meta charset="UTF-8">
+    <title>Porthole</title>
     <script>
-      // Apply the saved theme before the first paint, while the app is still downloading.
+      // Set the title and theme while the app is still downloading.
       {
+        const root = document.documentElement
+        const instanceName = root.dataset.portholeInstanceName
+        if (instanceName) document.title += ' - ' + instanceName
+
         let theme
         try { theme = localStorage.getItem('porthole.theme') } catch {}
         if (theme === 'dark' || (theme !== 'light' && matchMedia('(prefers-color-scheme: dark)').matches)) {
-          document.documentElement.dataset.theme = 'dark'
+          root.dataset.theme = 'dark'
+        }
+
+        // Another tab may change the session before the app finishes downloading.
+        if (root.hasAttribute('data-porthole-auth')) {
+          const channel = new BroadcastChannel('porthole.session')
+          channel.onmessage = () => root.removeAttribute('data-porthole-auth')
+          document.addEventListener('DOMContentLoaded', () => channel.close(), { once: true })
         }
       }
     </script>
     <link rel="icon" type="image/svg+xml" sizes="any" href="/logo.svg">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
-    <title>Porthole</title>
     <script type="module" blocking="render" src="/src/main.ts"></script>
   </head>
   <body>

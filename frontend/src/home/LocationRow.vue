@@ -9,44 +9,39 @@ import type { Favorite } from '../api/locations'
 const props = defineProps<{
   path: string
   favorite?: Favorite
-  openedAt?: number
+  current?: boolean
   opening?: string
   failure?: DirectoryFailure
 }>()
 const emit = defineEmits<{ open: [path: string]; cancel: [] }>()
-const { t, locale } = useI18n()
+const { t } = useI18n()
 const name = computed(() => props.favorite?.name || displayPath(props.path.split('/').pop() || '/'))
 const busy = computed(() => props.opening === props.path)
-const date = computed(() => props.openedAt && new Date(props.openedAt))
 </script>
 
 <template>
   <li class="location">
-    <button class="open" :aria-label="busy ? t('stopLoading') : undefined"
+    <button class="open" :aria-label="busy ? t('stopLoading') : undefined" :aria-current="current || undefined"
             @click="busy ? emit('cancel') : emit('open', path)">
       <span class="symbol" :data-color="favorite?.color">
         <LoaderCircle v-if="busy" :size="23" class="animate-spin" />
         <Folder v-else :size="32" fill="currentColor" :stroke-width="1.3" />
       </span>
-      <span class="min-w-0 flex-1">
-        <span class="title">
-          <bdi>{{ name }}</bdi>
-          <span v-if="failure?.target.root === path" class="failed" role="alert">
-            {{ t('folderError.' + failure.error) }}
-          </span>
-          <time v-else-if="date" :datetime="date.toISOString()" :title="date.toLocaleString(locale)">
-            {{ date.toLocaleString(locale, { month: 'numeric', day: 'numeric', hour: '2-digit', minute: '2-digit' }) }}
-          </time>
+      <span class="title">
+        <bdi>{{ name }}</bdi>
+        <span v-if="failure?.target.root === path" class="failed" role="alert">
+          {{ t('folderError.' + failure.error) }}
         </span>
-        <bdi class="path">{{ displayPath(path) }}</bdi>
+        <slot v-else name="time" />
       </span>
+      <bdi class="path">{{ displayPath(path) }}</bdi>
     </button>
-    <slot />
+    <div v-if="$slots.default" class="actions"><slot /></div>
   </li>
 </template>
 
 <style scoped>
-.location, .open, .title, .symbol {
+.location, .actions, .title, .symbol {
   display: flex;
   align-items: center;
 }
@@ -60,18 +55,21 @@ const date = computed(() => props.openedAt && new Date(props.openedAt))
 }
 
 .open {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr);
+  align-items: center;
   min-width: 0;
   flex: 1;
-  gap: 14px;
+  column-gap: 14px;
   text-align: left;
-  padding: 12px 8px 12px 14px;
+  padding: var(--row-padding) 8px var(--row-padding) 14px;
   border-radius: 10px;
 }
 
 .symbol {
+  grid-row: 1 / 3;
   justify-content: center;
   width: 32px;
-  flex: none;
   color: var(--folder-color, var(--subtle));
 }
 
@@ -89,7 +87,7 @@ bdi {
   overflow-wrap: anywhere;
 }
 
-time, .failed {
+:slotted(time), .failed {
   font-size: 12px;
   font-weight: 450;
   color: var(--muted);
@@ -115,9 +113,50 @@ time, .failed {
 
 @media (max-width: 500px) {
   .location { padding-inline: 3px; }
-  .open { gap: 10px; padding-left: 9px; }
+  .open { column-gap: 10px; padding-left: 9px; }
   .symbol { width: 26px; }
   .title { font-size: 15px; gap: 2px 8px; }
   .path { font-size: 12px; }
 }
+
+/* In narrow home lists the path spans the row below the name and actions. */
+@container locations (width < 400px) {
+  .location {
+    display: grid;
+    grid-template-columns: auto minmax(0, 1fr) auto;
+    column-gap: 10px;
+  }
+
+  .open {
+    grid-area: 1 / 1 / 3 / -1;
+    grid-template: subgrid / subgrid;
+    column-gap: inherit;
+    padding: 0 9px var(--row-padding);
+  }
+
+  .symbol { grid-row: 1; }
+  .title { padding-block: 5px; }
+  .actions { grid-area: 1 / 3; }
+  .path { grid-column: 1 / -1; margin-top: 0; }
+}
+
+.location.shortcut {
+  padding: 0;
+  border: none;
+}
+
+.shortcut .open {
+  padding: calc(var(--row-padding) - 2px) 10px;
+  column-gap: 12px;
+}
+
+.shortcut .symbol, .shortcut .symbol svg { width: 18px; height: 18px; }
+.shortcut .title { font-size: 14px; font-weight: 500; }
+.shortcut .path { margin-top: 0; font-family: inherit; font-size: 12px; }
+.open[aria-current] {
+  color: var(--accent);
+  background: var(--selected);
+}
+
+.open[aria-current] .title { font-weight: 650; }
 </style>

@@ -138,7 +138,7 @@ read(current.value, props.root ? 'navigate' : 'initial')
   display: flex;
   justify-content: space-between;
   align-items: center;
-  padding: 10px 9px 8px 20px;
+  padding: 6px 9px 6px 20px;
   font-weight: 680;
   font-size: 20px;
 }
@@ -165,7 +165,7 @@ input {
   color: var(--ink);
   outline: none;
   font: 16px ui-monospace, monospace;
-  height: 44px;
+  height: var(--control-size);
 }
 
 .folder-error {
@@ -178,9 +178,9 @@ footer {
   flex-shrink: 0;
   justify-content: end;
   gap: 10px;
-  padding: 14px 16px;
+  padding: 10px 16px;
   border-top: 1px solid var(--border);
-  --action-height: 44px;
+  --action-height: var(--control-size);
   --action-gap: 0;
 }
 
@@ -203,8 +203,9 @@ footer button {
     height: 100%;
     border-radius: 0;
   }
-  .picker-title, footer {
+  .picker-title {
     padding-block: 3px;
   }
+  footer { padding-block: 6px; }
 }
 </style>

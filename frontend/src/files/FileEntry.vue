@@ -1,12 +1,11 @@
 <script setup lang="ts">
-import {
-  ArrowRight, ChevronRight, Ellipsis, File, FileCode, FileText, Folder, FolderOpen, Image, Link2, LoaderCircle,
-} from '@lucide/vue'
-import { computed, useTemplateRef, watchPostEffect } from 'vue'
+import { ArrowRight, ChevronRight, Ellipsis, Link2, LoaderCircle, LockKeyhole, Repeat, TriangleAlert } from '@lucide/vue'
+import { TooltipContent, TooltipPortal, TooltipRoot, TooltipTrigger } from 'reka-ui'
+import { computed, ref, useTemplateRef, watchPostEffect } from 'vue'
 import { useI18n } from 'vue-i18n'
 
 import { displayPath } from './directory'
-import { isFolder, missingLinkTarget, modifiedDate, showHidden } from './display'
+import { actionAnchor, fileIcon, formatSize, isFolder, missingLinkTarget, modifiedDate, showHidden } from './display'
 import type { FileRow, Part } from './rows'
 
 const props = defineProps<{
@@ -17,12 +16,22 @@ const props = defineProps<{
   selected: string
   busy: boolean
 }>()
-const emit = defineEmits<{ enter: []; select: [path: string]; actions: [part: Part] }>()
+const emit = defineEmits<{ enter: []; select: [path: string]; actions: [part: Part, anchor?: DOMRect] }>()
 const { t } = useI18n()
 const item = computed(() => props.row.item)
 const link = computed(() => props.row.parts[0]!.item.link)
 const folder = computed(() => isFolder(item.value) && !item.value.error)
 const target = computed(() => props.row.parts.find(part => part.path === props.selected) ?? props.row)
+const missing = computed(() => missingLinkTarget(item.value))
+const cycle = computed(() => item.value.error === 'cycle' || item.value.error === 'tooManyLinks')
+const issue = computed(() => {
+  if (missing.value) return t('targetMissing')
+  if (item.value.error) return t('folderError.' + item.value.error)
+  const status = props.row.status
+  if (status === 'incomplete' || status === 'noneShown') return t(status)
+})
+const hintOpen = ref(false)
+
 const parts = useTemplateRef('parts')
 watchPostEffect(onCleanup => {
   const label = parts.value
@@ -38,22 +47,19 @@ watchPostEffect(onCleanup => {
   resize.observe(label)
   onCleanup(() => resize.disconnect())
 })
-const icon = computed(() => {
-  if (isFolder(item.value)) return props.row.expanded ? FolderOpen : Folder
-  if (/\.(png|svg|webp|gif|jpe?g)$/i.test(item.value.name)) return Image
-  if (/\.(json|toml|vue|[jt]sx?|go|java|py|rs|c(pp)?|css|html|sh)$/i.test(item.value.name)) return FileCode
-  return item.value.info?.kind === 'file' ? FileText : File
-})
 
-function formatSize(n: number) {
-  const i = Math.min(4, Math.floor(Math.log2(Math.max(n, 1)) / 10))
-  return Number((n / 1024 ** i).toFixed(1)) + ' ' + ['B', 'KiB', 'MiB', 'GiB', 'TiB'][i]
+function contextMenu(event: MouseEvent, part = target.value) {
+  if (props.selecting) return
+  const anchor = actionAnchor(event)
+  if (!anchor) return
+  event.preventDefault()
+  emit('actions', part, anchor)
 }
 
-function contextMenu(event: MouseEvent) {
-  if (props.selecting) return
-  event.preventDefault()
-  emit('actions', target.value)
+function scrollPath(event: Event) {
+  const path = event.currentTarget as HTMLElement
+  // An ellipsis can hide text even after scrolling to it, especially in RTL.
+  path.classList.toggle('panned', path.scrollLeft !== 0)
 }
 </script>
 
@@ -61,7 +67,7 @@ function contextMenu(event: MouseEvent) {
   <div class="entry" :class="{ selecting, active, tree, folder: isFolder(item) }" :role="tree ? 'treeitem' : 'option'"
        :aria-selected="active" :aria-expanded="tree && folder ? row.expanded : undefined"
        :aria-level="tree ? row.level : undefined" :aria-posinset="row.position" :aria-setsize="row.siblings"
-       :aria-busy="busy || undefined" :aria-disabled="selecting && !folder"
+       :aria-busy="busy || undefined" :aria-description="issue"
        @click="emit('enter')" @contextmenu="contextMenu">
     <div class="entry-name" :style="{ '--depth': row.level - 1 }">
       <span v-if="tree" class="toggle">
@@ -69,7 +75,7 @@ function contextMenu(event: MouseEvent) {
         <ChevronRight v-else-if="folder" :size="16" :class="{ expanded: row.expanded }" />
       </span>
       <span class="entry-icon">
-        <component :is="icon" class="file-icon" :size="20" :stroke-width="1.7" />
+        <component :is="fileIcon(item, row.expanded)" class="file-icon" :size="20" :stroke-width="1.7" />
         <Link2 v-if="link" class="link-icon" :size="15" :aria-label="t('link')" />
       </span>
       <div class="entry-text">
@@ -77,23 +83,42 @@ function contextMenu(event: MouseEvent) {
           <template v-for="(part, index) in row.parts" :key="part.path">
             <span v-if="index" aria-hidden="true">/</span>
             <button tabindex="-1" :class="{ selected: selected === part.path }"
-                    @click.stop="emit('select', part.path)" @contextmenu.prevent.stop="emit('actions', part)">
+                    @click.stop="emit('select', part.path)" @contextmenu.stop="contextMenu($event, part)">
               <bdi>{{ displayPath(part.item.name) }}</bdi>
             </button>
           </template>
         </div>
-        <bdi v-else>{{ displayPath(item.name) }}</bdi>
-        <small v-if="missingLinkTarget(item)" class="status">{{ t('targetMissing') }}</small>
-        <small v-else-if="item.error" class="status error">{{ t('folderError.' + item.error) }}</small>
-        <button v-else-if="row.status === 'onlyHidden'" class="status reveal" @click.stop="showHidden = true">
-          {{ t('showHidden') }}
-        </button>
-        <small v-else-if="row.status" class="status">{{ t(row.status) }}</small>
-        <small v-if="link?.target" class="target" :title="displayPath(link.target)">
-          <ArrowRight :size="14" class="shrink-0" :aria-label="t('linkTarget')" />
-          <span class="destination"><bdi>{{ displayPath(link.target) }}</bdi></span>
+        <bdi v-else :title="link?.target ? displayPath(item.name) : undefined" @scroll="scrollPath">
+          {{ displayPath(item.name) }}
+        </bdi>
+        <small v-if="link?.target || issue" class="target">
+          <ArrowRight v-if="link?.target && !missing && !cycle" :size="14" class="shrink-0" :aria-label="t('linkTarget')" />
+          <TooltipRoot v-if="issue" v-model:open="hintOpen">
+            <TooltipTrigger class="issue" :class="{ warning: missing || !item.error }"
+                            :aria-label="issue" tabindex="-1" @click.stop="hintOpen = true">
+              <svg v-if="missing" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor"
+                   stroke-linecap="round" stroke-linejoin="round" stroke-width="2.25" aria-hidden="true">
+                <path d="M2 12h5m5 0h10m-6-6 6 6-6 6M12 6 7 18" />
+              </svg>
+              <Repeat v-else-if="cycle" :size="16" />
+              <LockKeyhole v-else-if="item.error === 'permissionDenied'" :size="16" />
+              <TriangleAlert v-else :size="16" />
+            </TooltipTrigger>
+            <TooltipPortal>
+              <TooltipContent class="entry-issue-hint" side="bottom" :side-offset="2" :collision-padding="6">
+                {{ issue }}
+              </TooltipContent>
+            </TooltipPortal>
+          </TooltipRoot>
+          <span v-if="link?.target" class="destination" :title="displayPath(link.target)" @scroll="scrollPath">
+            <bdi>{{ displayPath(link.target) }}</bdi>
+          </span>
         </small>
       </div>
+      <button v-if="row.status === 'onlyHidden'" class="status reveal" @click.stop="showHidden = true">
+        {{ t('showHidden') }}
+      </button>
+      <small v-else-if="row.status === 'emptyFolder'" class="status">{{ t(row.status) }}</small>
     </div>
     <template v-if="!selecting">
       <span class="size">{{ item.info?.kind === 'file' ? formatSize(item.info.size) : '' }}</span>
@@ -101,7 +126,8 @@ function contextMenu(event: MouseEvent) {
     </template>
     <LoaderCircle v-if="busy && !tree" :size="17" class="animate-spin" />
     <button v-else-if="!selecting" class="toolbar-button" :title="t('moreActions')" tabindex="-1"
-            :aria-label="t('moreActions') + ' ' + displayPath(target.item.name)" @click.stop="emit('actions', target)">
+            :aria-label="t('moreActions') + ' ' + displayPath(target.item.name)" aria-haspopup="dialog"
+            @click.stop="emit('actions', target, actionAnchor($event))">
       <Ellipsis :size="18" />
     </button>
     <ChevronRight v-else-if="folder" :size="17" aria-hidden="true" />
@@ -111,7 +137,8 @@ function contextMenu(event: MouseEvent) {
 <style scoped>
 .entry {
   display: grid;
-  grid-template-columns: var(--file-columns, minmax(0, 1fr) 76px 44px);
+  /* Without column headings, let the size take only the space it needs. */
+  grid-template-columns: var(--file-columns, minmax(0, 1fr) max-content var(--control-size));
   align-items: center;
   gap: 10px;
   padding: var(--file-padding, 0 6px 0 14px);
@@ -119,6 +146,8 @@ function contextMenu(event: MouseEvent) {
   color: var(--muted);
   position: absolute;
   inset: 0 0 auto;
+  cursor: pointer;
+  touch-action: manipulation;
   border-bottom: 1px solid color-mix(in srgb, var(--border) 62%, transparent);
 }
 
@@ -130,11 +159,13 @@ function contextMenu(event: MouseEvent) {
 }
 
 .entry.tree {
+  padding-left: 10px;
   border-color: transparent;
 }
 
 .tree .entry-name {
-  padding-left: min(calc(var(--depth) * 18px), 32%);
+  /* Keep indentation independent of the columns appearing to the right. */
+  padding-left: min(calc(var(--depth) * 12px), calc(20px + var(--depth) * 4px), 12cqi);
   gap: 8px;
 }
 
@@ -167,15 +198,16 @@ function contextMenu(event: MouseEvent) {
 }
 
 .entry-text {
-  display: grid;
-  grid-template-columns: minmax(0, 1fr);
+  display: flex;
+  flex: 1;
   align-items: center;
+  gap: 7px;
   font-size: 15px;
   color: var(--ink);
   min-width: 0;
 }
 
-.entry-text > bdi, .status, .parts, .selecting .destination {
+.entry-text > bdi, .status, .parts, .destination {
   display: block;
   overflow-x: auto;
   white-space: pre;
@@ -186,35 +218,70 @@ function contextMenu(event: MouseEvent) {
   color: var(--muted);
 }
 
-.status {
-  grid-column: 1 / -1;
+.status, .target {
+  font-size: 13px;
+  line-height: 20px;
 }
 
-.error {
-  color: var(--error);
+.status {
+  flex: none;
+  max-width: 50%;
 }
 
 .target {
   display: flex;
+  flex: none;
   align-items: center;
   gap: 5px;
-  overflow: hidden;
+  min-width: 0;
 }
 
-.destination {
-  overflow: hidden;
-  white-space: pre;
+/* Keep part of the target visible even when the name is long. */
+.target:has(.destination) {
+  flex: 1 0 min(50%, 6em);
+}
+
+.issue {
+  flex: none;
+  display: grid;
+  place-items: center;
+  width: 24px;
+  height: var(--control-size);
+  margin-inline: -4px;
+  color: var(--error);
+  cursor: help;
+}
+
+.issue.warning {
+  color: var(--warning);
+}
+
+.issue:focus-visible {
+  outline-width: 2px;
+  outline-offset: -2px;
+  border-radius: 6px;
+}
+
+:global(.entry-issue-hint) {
+  z-index: 30;
+  padding: 4px 9px;
+  border-radius: 6px;
+  border: 1px solid var(--border);
+  box-shadow: 0 2px 7px rgb(0 13 40 / 15%);
+  background: var(--surface);
+  color: var(--ink);
+  font-size: 12px;
+  pointer-events: none;
 }
 
 /* Keep the destination name visible even after a long run of ../ components. */
-.entry:not(.selecting) .destination {
+.destination {
   direction: rtl;
   text-align: left;
-  text-overflow: ellipsis;
 }
 
-.status + .target {
-  display: none;
+.entry-text > bdi:has(+ .target):not(.panned), .destination:not(.panned) {
+  text-overflow: ellipsis;
 }
 
 .parts {
@@ -228,9 +295,13 @@ function contextMenu(event: MouseEvent) {
   padding: 10px 3px;
 }
 
-.parts:has(~ .status) button {
-  padding-block: 1px;
-}
+.dense .entry-name { gap: 6px; }
+.dense .entry-text { font-size: 14px; line-height: 18px; }
+.dense .toggle, .dense .toggle svg { width: 14px; }
+.dense .file-icon { width: 17px; height: 17px; }
+.dense .link-icon { width: 12px; height: 12px; right: -3px; bottom: -3px; }
+.dense .parts button { padding-block: 6px; }
+.dense .status, .dense .target { font-size: 12px; line-height: 18px; }
 
 .parts button.selected {
   color: var(--accent);
@@ -238,14 +309,8 @@ function contextMenu(event: MouseEvent) {
 }
 
 .reveal {
-  justify-self: start;
   color: var(--accent);
-  font-size: 13px;
-}
-
-.entry:not([aria-disabled="true"]) {
-  cursor: pointer;
-  touch-action: manipulation;
+  min-height: var(--control-size);
 }
 
 @media (hover: hover) {
@@ -261,33 +326,13 @@ function contextMenu(event: MouseEvent) {
   display: none;
 }
 
-@media (min-width: 760px) {
+@container (min-width: 680px) {
   .modified { display: block; }
-
-  .entry:not(.selecting) .entry-text:has(.target) {
-    grid-template-columns: minmax(0, max-content) minmax(0, 1fr);
-    column-gap: 7px;
-  }
-
-  .entry:not(.selecting) .target {
-    display: flex;
-    grid-column: 2;
-    grid-row: 1;
-  }
 }
 
-@media (max-width: 759px) {
-  .tree .entry-name {
-    padding-left: min(calc(var(--depth) * 12px), calc(20px + var(--depth) * 4px), 20%);
-  }
-
-  .parts:has(~ .target) button {
-    padding-block: 1px;
-  }
-
+@container (width < 480px) {
   .entry.tree {
-    grid-template-columns: minmax(0, 1fr) 44px;
-    padding-left: 10px;
+    grid-template-columns: minmax(0, 1fr) var(--control-size);
     gap: 4px;
   }
 
@@ -297,5 +342,9 @@ function contextMenu(event: MouseEvent) {
 .selecting {
   grid-template-columns: minmax(0, 1fr) 20px;
   padding: 0 18px;
+}
+
+.selecting:has(.issue) {
+  cursor: default;
 }
 </style>

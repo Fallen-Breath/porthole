@@ -1,11 +1,11 @@
-import { computed, ref, shallowReactive, watch } from 'vue'
+import { computed, onScopeDispose, ref, shallowReactive, watch } from 'vue'
 
 import { useNotices } from '../notices'
 import {
   childOf, childOnReturn, directoryNotice, displayPath, useDirectoryRequests,
   type Directory, type DirectoryAction, type DirectoryFailure, type Location,
 } from './directory'
-import { compactChild, isFolder, view } from './display'
+import { compactChild, isFolder, showHidden, view } from './display'
 
 function within(path: string, ancestor: string) {
   return !ancestor || path === ancestor || path.startsWith(ancestor + '/')
@@ -15,12 +15,13 @@ function parent(path: string) {
   return path.slice(0, Math.max(0, path.lastIndexOf('/')))
 }
 
-export function useFileBrowser() {
+export function useFileBrowser(initial: Directory) {
   const notices = useNotices()
-  const branches = shallowReactive(new Map<string, Directory>())
+  const branches = shallowReactive(new Map<string, Directory>([['', initial]]))
   const current = ref('')
-  const directory = computed(() => branches.get(current.value))
+  const directory = computed(() => branches.get(current.value)!)
   const cursor = ref('')
+  const revealedFile = ref('')
   // Multiple folders may expand at once. Only the latest selection follows a compact chain.
   let destination = ''
 
@@ -37,12 +38,13 @@ export function useFileBrowser() {
     }
 
     branches.set(path, next)
-    if (action === 'refresh' || action === 'refreshTree') {
+    if (action === 'refresh' || action === 'refreshTree' || action === 'locate') {
       const children = new Set(next.listing.entries.filter(item => isFolder(item) && !item.error)
         .map(item => childOf(next, item.name).path))
       for (const key of [...branches.keys(), ...requests.tasks.keys()]) {
         if (key && parent(key) === path && !children.has(key)) discard(key)
       }
+      if (action === 'locate') followPath(next)
       return
     }
 
@@ -62,6 +64,11 @@ export function useFileBrowser() {
   function failed(problem: DirectoryFailure) {
     const { target, action } = problem
     const notice = directoryNotice(problem)
+    if (action === 'locate') {
+      const path = revealedFile.value
+      notices.show('locate', { ...notice, path: displayPath(target.path), retry: () => locate(path) })
+      return
+    }
     if (view.value === 'list') {
       notices.show('list', { ...notice, retry: () => navigate(target, action) })
       return
@@ -98,15 +105,58 @@ export function useFileBrowser() {
     requests.stop()
     notices.close('list')
     notices.close('offline')
+    notices.close('locate')
     destination = ''
   }
 
-  function reset(root?: Directory) {
+  onScopeDispose(() => {
     cancel()
     branches.clear()
-    if (root) branches.set('', root)
-    current.value = ''
-    cursor.value = ''
+  })
+
+  function locate(path: string) {
+    view.value = 'tree'
+    stopLocating()
+    destination = ''
+    revealedFile.value = path
+    followPath()
+  }
+
+  // Reuse expanded branches. A missing name may have been added since the last listing.
+  function followPath(fresh?: Directory) {
+    let path = ''
+    for (const name of revealedFile.value.split('/')) {
+      const folder = branches.get(path)
+      const item = folder?.listing.entries.find(entry => entry.name === name)
+      const child = path ? path + '/' + name : name
+      const last = child === revealedFile.value
+      if (!item || item.error || (last ? item.info?.kind !== 'file' : !isFolder(item))) {
+        if (!folder || folder !== fresh) {
+          requests.cancel(path)
+          requests.start({ root: initial.root, path }, 'locate')
+          return
+        }
+        notices.show('locate', {
+          message: item?.link && item.error === 'notFound' ? 'targetMissing'
+            : item?.error ? 'folderError.' + item.error : 'locateFailed',
+          path: displayPath(child),
+          retry: () => locate(revealedFile.value),
+        })
+        return
+      }
+      current.value = path
+      cursor.value = child
+      path = child
+    }
+  }
+
+  function stopLocating() {
+    if (!revealedFile.value) return
+    for (const [key, task] of requests.tasks) {
+      if (task.action === 'locate') requests.cancel(key)
+    }
+    notices.close('locate')
+    revealedFile.value = ''
   }
 
   function discard(path: string) {
@@ -127,12 +177,14 @@ export function useFileBrowser() {
   }
 
   function moveCursor(path: string) {
+    if (path !== revealedFile.value) stopLocating()
     cursor.value = path
     destination = ''
     if (view.value === 'list') requests.stop()
   }
 
   function navigate(target: Location, action: DirectoryAction = 'navigate') {
+    stopLocating()
     if (view.value === 'list') {
       if (requests.tasks.has(target.path)) return
       cancel()
@@ -148,9 +200,11 @@ export function useFileBrowser() {
   }
 
   watch(view, mode => {
+    stopLocating()
     cancel()
     cursor.value = mode === 'tree' ? current.value : ''
-  })
+  }, { flush: 'sync' })
+  watch(showHidden, stopLocating)
 
-  return { directory, branches, cursor, reset, navigate, collapse, moveCursor, reading: requests.tasks, cancel }
+  return { directory, branches, cursor, navigate, collapse, moveCursor, reading: requests.tasks, cancel, locate, revealedFile }
 }

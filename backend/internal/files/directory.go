@@ -215,6 +215,14 @@ func fileError(err error) string {
 		return "cycle"
 	case errors.Is(err, unix.ELOOP):
 		return "tooManyLinks"
+	case errors.Is(err, errChanged):
+		return "changed"
+	case errors.Is(err, errTooLarge):
+		return "tooLarge"
+	case errors.Is(err, errBinary):
+		return "binary"
+	case errors.Is(err, errEncoding):
+		return "encoding"
 	default:
 		return "readFailed"
 	}

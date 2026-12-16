@@ -1,0 +1,102 @@
+<script setup lang="ts">
+import { X } from '@lucide/vue'
+import {
+  DialogClose, DialogContent, DialogOverlay, DialogPortal, DialogRoot, DialogTitle,
+  PopoverContent, PopoverPortal, PopoverRoot,
+} from 'reka-ui'
+import { useI18n } from 'vue-i18n'
+
+import type { DirectoryEntry } from '../api/directory'
+import { displayPath } from './directory'
+import { fileIcon } from './display'
+
+const props = defineProps<{ anchor?: DOMRect; name: string; item?: DirectoryEntry }>()
+const emit = defineEmits<{ close: [] }>()
+const { t } = useI18n()
+const rect = props.anchor
+const reference = rect && matchMedia('(min-width: 360px) and (min-height: 400px)').matches
+  ? { getBoundingClientRect: () => rect } : undefined
+const previousFocus = document.activeElement
+
+// The virtual list and reader open this panel without a PopoverTrigger.
+function restoreFocus(event: Event) {
+  const active = document.activeElement
+  if (active !== document.body && !(event.target as HTMLElement).contains(active)) return
+  event.preventDefault()
+  if (previousFocus instanceof HTMLElement) previousFocus.focus({ preventScroll: true })
+}
+</script>
+
+<template>
+  <PopoverRoot v-if="reference" open @update:open="emit('close')">
+    <PopoverPortal>
+      <PopoverContent as-child :aria-label="displayPath(name)" :reference="reference"
+                      align="start" :side-offset="2" :collision-padding="8" sticky="always" prioritize-position
+                      @close-auto-focus="restoreFocus">
+        <div class="actions action-popover density-aware"><slot /></div>
+      </PopoverContent>
+    </PopoverPortal>
+  </PopoverRoot>
+  <DialogRoot v-else open @update:open="emit('close')">
+    <DialogPortal>
+      <DialogOverlay class="dialog-overlay" />
+      <DialogContent class="dialog actions" :aria-describedby="undefined">
+        <header>
+          <component :is="fileIcon(item ?? name)" :size="20" class="shrink-0 text-(--accent)" />
+          <DialogTitle class="min-w-0 flex-1"><bdi>{{ displayPath(name) }}</bdi></DialogTitle>
+          <DialogClose class="toolbar-button" :aria-label="t('close')"><X :size="19" /></DialogClose>
+        </header>
+        <div class="action-list"><slot /></div>
+      </DialogContent>
+    </DialogPortal>
+  </DialogRoot>
+</template>
+
+<style scoped>
+.actions {
+  overflow-wrap: anywhere;
+}
+
+.action-list, .action-popover {
+  overflow-y: auto;
+  overscroll-behavior: contain;
+}
+
+.action-popover {
+  z-index: 20;
+  width: min(330px, 100vw - 16px);
+  max-height: var(--reka-popover-content-available-height);
+  padding: 5px;
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: 11px;
+  box-shadow: 0 8px 28px rgb(0 13 40 / 14%), 0 1px 4px rgb(0 13 40 / 10%);
+}
+
+.dialog.actions {
+  display: flex;
+  flex-direction: column;
+  width: min(420px, 100vw - 28px);
+  height: fit-content;
+  max-height: calc(100dvh - 28px);
+  padding: 8px;
+  border-radius: 16px;
+}
+
+header {
+  display: flex;
+  flex: none;
+  align-items: center;
+  gap: 12px;
+  padding-left: 12px;
+  font-weight: 650;
+  margin-bottom: 4px;
+}
+
+bdi {
+  display: block;
+  max-height: 30dvh;
+  overflow-y: auto;
+  white-space: pre-wrap;
+}
+</style>

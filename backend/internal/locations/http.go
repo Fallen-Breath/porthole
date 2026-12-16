@@ -6,8 +6,10 @@ import (
 	"errors"
 	"mime"
 	"net/http"
+	"net/url"
 	"path/filepath"
 	"strings"
+	"unicode/utf8"
 )
 
 type handler struct {
@@ -25,6 +27,12 @@ func Register(mux *http.ServeMux, db *sql.DB) error {
 		CREATE TABLE IF NOT EXISTS recent_directories (
 			path TEXT PRIMARY KEY NOT NULL,
 			opened_at INTEGER NOT NULL
+		);
+		CREATE TABLE IF NOT EXISTS recent_files (
+			root TEXT NOT NULL,
+			path TEXT NOT NULL,
+			opened_at INTEGER NOT NULL,
+			PRIMARY KEY (root, path)
 		)`)
 	if err != nil {
 		return err
@@ -33,7 +41,9 @@ func Register(mux *http.ServeMux, db *sql.DB) error {
 	mux.HandleFunc("GET /api/favorites", h.favorites)
 	mux.HandleFunc("POST /api/favorites", h.favorites)
 	mux.HandleFunc("GET /api/recent-directories", h.recentDirectories)
-	mux.HandleFunc("POST /api/recent-directories", h.changeRecentDirectories)
+	mux.HandleFunc("POST /api/recent-directories", h.recentDirectories)
+	mux.HandleFunc("GET /api/recent-files", h.recentFiles)
+	mux.HandleFunc("POST /api/recent-files", h.recentFiles)
 	return nil
 }
 
@@ -51,7 +61,7 @@ func readChange(w http.ResponseWriter, r *http.Request, change interface{ valid(
 }
 
 func validPath(path string) bool {
-	return filepath.IsAbs(path) && !strings.ContainsRune(path, 0)
+	return filepath.IsAbs(path) && utf8.ValidString(path) && !strings.ContainsRune(path, 0)
 }
 
 func (h handler) favorites(w http.ResponseWriter, r *http.Request) {
@@ -77,6 +87,10 @@ func (h handler) favorites(w http.ResponseWriter, r *http.Request) {
 }
 
 func (h handler) recentDirectories(w http.ResponseWriter, r *http.Request) {
+	if r.Method == http.MethodPost {
+		h.changeRecent(w, r, "")
+		return
+	}
 	list, err := readRecentDirectories(r.Context(), h.db)
 	if err != nil {
 		w.WriteHeader(http.StatusServiceUnavailable)
@@ -86,8 +100,28 @@ func (h handler) recentDirectories(w http.ResponseWriter, r *http.Request) {
 	json.MarshalWrite(w, list)
 }
 
-func (h handler) changeRecentDirectories(w http.ResponseWriter, r *http.Request) {
-	var change recentChange
+func (h handler) recentFiles(w http.ResponseWriter, r *http.Request) {
+	query, err := url.ParseQuery(r.URL.RawQuery)
+	root := query.Get("root")
+	if err != nil || len(query["root"]) != 1 || !validPath(root) {
+		w.WriteHeader(http.StatusBadRequest)
+		return
+	}
+	if r.Method == http.MethodPost {
+		h.changeRecent(w, r, root)
+		return
+	}
+	list, err := readRecentFiles(r.Context(), h.db, root)
+	if err != nil {
+		w.WriteHeader(http.StatusServiceUnavailable)
+		return
+	}
+	w.Header().Set("Content-Type", "application/json")
+	json.MarshalWrite(w, list)
+}
+
+func (h handler) changeRecent(w http.ResponseWriter, r *http.Request, root string) {
+	change := recentChange{root: root}
 	if !readChange(w, r, &change) {
 		return
 	}

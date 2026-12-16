@@ -8,6 +8,10 @@ export interface AuthStatus {
 
 type Failure = 'connection' | 'unavailable'
 
+export function parseAuthState(value: unknown): AuthStatus['state'] | undefined {
+  if (value === 'disabled' || value === 'authenticated' || value === 'unauthenticated') return value
+}
+
 async function request(operation: 'status' | 'login' | 'logout', signal: AbortSignal, body?: LoginRequest) {
   const write = operation !== 'status'
   try {
@@ -41,14 +45,7 @@ export async function readStatus(signal: AbortSignal): Promise<AuthStatus['state
     }
     try {
       const status: AuthStatus = await response.json()
-      switch (status?.state) {
-        case 'disabled':
-        case 'authenticated':
-        case 'unauthenticated':
-          return status.state
-        default:
-          return 'unavailable'
-      }
+      return parseAuthState(status?.state) ?? 'unavailable'
     } catch (cause) {
       if (cause instanceof SyntaxError) return 'unavailable'
       error = 'connection'

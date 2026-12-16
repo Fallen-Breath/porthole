@@ -3,20 +3,22 @@ import {
   ArrowDown, ArrowUp, Ellipsis, FolderOpen, History, LoaderCircle, Pencil, ShieldOff, Star, X,
 } from '@lucide/vue'
 import {
-  DialogClose, DialogContent, DialogDescription, DialogOverlay, DialogPortal, DialogRoot, DialogTitle,
   DialogTrigger, DropdownMenuContent, DropdownMenuItem, DropdownMenuPortal, DropdownMenuRoot, DropdownMenuTrigger,
 } from 'reka-ui'
-import { ref, shallowRef } from 'vue'
+import { ref, shallowRef, useTemplateRef } from 'vue'
 import { useI18n } from 'vue-i18n'
 
 import Coast from '../Coast.vue'
+import HistoryActions from '../HistoryActions.vue'
 import type { Favorite } from '../api/locations'
 import { session } from '../auth/session'
 import type { DirectoryFailure } from '../files/directory'
+import { useRecentTime } from '../recentTime'
 import FavoriteEditor from './FavoriteEditor.vue'
 import FavoriteStar from './FavoriteStar.vue'
 import LocationRow from './LocationRow.vue'
-import type { Favorites, RecentDirectories } from './locations'
+import type { RecentDirectories } from '../history'
+import type { Favorites } from './locations'
 
 const props = defineProps<{
   favorites: Favorites
@@ -27,7 +29,9 @@ const props = defineProps<{
 const emit = defineEmits<{ open: [path: string]; cancel: [] }>()
 const { t } = useI18n()
 const editing = shallowRef<Favorite>()
-const confirming = ref(false)
+const managing = ref(false)
+const recentTitle = useTemplateRef('recentTitle')
+const { openedTime, times } = useRecentTime(() => !!props.recent.items?.length)
 
 function edit(item: Favorite) {
   emit('cancel')
@@ -37,11 +41,6 @@ function edit(item: Favorite) {
 function removeRecent(path: string) {
   if (props.opening === path) emit('cancel')
   props.recent.update({ action: 'remove', path })
-}
-
-function clear() {
-  confirming.value = false
-  props.recent.update({ action: 'clear' })
 }
 </script>
 
@@ -72,7 +71,7 @@ function clear() {
           {{ t(favorites.items ? 'refreshFailed' : 'loadFavoritesFailed') }}
           <button @click="favorites.load">{{ t('retry') }}</button>
         </div>
-        <ul v-if="favorites.items?.length">
+        <ul v-if="favorites.items?.length" class="density-aware">
           <LocationRow v-for="(item, i) in favorites.items" :key="item.path"
                        :path="item.path" :favorite="item" :opening="opening" :failure="failure"
                        @open="emit('open', $event)" @cancel="emit('cancel')">
@@ -103,37 +102,28 @@ function clear() {
 
     <section aria-labelledby="recent" :class="{ 'awaiting-favorites': !favorites.items && !favorites.loadFailed }">
       <div class="section-heading">
-        <h2 id="recent"><History :size="20" />{{ t('recent') }}</h2>
-        <DialogRoot v-if="recent.items?.length" v-model:open="confirming">
-          <DialogTrigger class="toolbar-button" :disabled="recent.saving" @click="emit('cancel')">
-            {{ t('clear') }}
-          </DialogTrigger>
-          <DialogPortal>
-            <DialogOverlay class="dialog-overlay" />
-            <DialogContent class="dialog panel location-dialog">
-              <div class="panel-body">
-                <DialogTitle>{{ t('clearHistory') }}</DialogTitle>
-                <DialogDescription class="mt-3 text-(--muted)">{{ t('clearHistoryHint') }}</DialogDescription>
-                <footer>
-                  <DialogClose class="secondary-button">{{ t('cancel') }}</DialogClose>
-                  <button class="primary-button" @click="clear">{{ t('clear') }}</button>
-                </footer>
-              </div>
-            </DialogContent>
-          </DialogPortal>
-        </DialogRoot>
+        <h2 id="recent" ref="recentTitle" tabindex="-1"><History :size="20" />{{ t('recent') }}</h2>
+        <div class="flex">
+          <HistoryActions v-model="managing" :recent="recent" @cancel="opening && emit('cancel')"
+                          @cleared="recentTitle?.focus()" />
+        </div>
       </div>
       <div v-if="recent.items || recent.loadFailed" class="locations">
         <div v-if="recent.loadFailed" class="folder-error" role="alert">
           {{ t(recent.items ? 'refreshFailed' : 'loadRecentFailed') }}
           <button @click="recent.load">{{ t('retry') }}</button>
         </div>
-        <ul v-if="recent.items?.length">
+        <ul v-if="recent.items?.length" class="density-aware">
           <LocationRow v-for="item in recent.items" :key="item.path"
-                       :path="item.path" :opened-at="item.openedAt" :opening="opening" :failure="failure"
+                       :path="item.path" :opening="opening" :failure="failure"
                        @open="emit('open', $event)" @cancel="emit('cancel')">
+            <template #time>
+              <time :datetime="new Date(item.openedAt).toISOString()" :title="times.full.format(item.openedAt)">
+                {{ openedTime(item.openedAt) }}
+              </time>
+            </template>
             <FavoriteStar :favorites="favorites" :path="item.path" />
-            <button class="toolbar-button" :aria-label="t('removeRecent')" :title="t('removeRecent')"
+            <button v-if="managing" class="toolbar-button" :aria-label="t('removeRecent')" :title="t('removeRecent')"
                     :disabled="recent.saving" @click="removeRecent(item.path)">
               <X :size="17" />
             </button>
@@ -146,46 +136,6 @@ function clear() {
     <FavoriteEditor v-if="editing" :item="editing" :favorites="favorites" @close="editing = undefined" />
   </main>
 </template>
-
-<style>
-[data-color="teal"] { --folder-color: #239f89; }
-[data-color="blue"] { --folder-color: #5189e4; }
-[data-color="amber"] { --folder-color: #e69c27; }
-[data-color="violet"] { --folder-color: #8b75dc; }
-[data-color="slate"] { --folder-color: #7893a7; }
-
-.location-dialog {
-  height: fit-content;
-  max-height: calc(100dvh - 28px);
-  width: min(420px, 100% - 28px);
-  overflow-y: auto;
-  font-size: 15px;
-}
-
-.location-dialog .panel-body {
-  padding: clamp(16px, 4vw, 26px);
-}
-
-.location-dialog h2 {
-  font-size: 20px;
-  font-weight: 680;
-}
-
-.location-dialog footer {
-  display: flex;
-  justify-content: space-between;
-  gap: 10px;
-  margin-top: 24px;
-  --action-height: 44px;
-  --action-gap: 0;
-}
-
-.location-dialog footer button {
-  width: auto;
-  padding-inline: 18px;
-  font-size: 15px;
-}
-</style>
 
 <style scoped>
 .home {
@@ -253,7 +203,7 @@ html[data-theme="dark"] .hero {
 }
 
 .section-heading {
-  min-height: 44px;
+  min-height: var(--control-size);
   margin-bottom: 6px;
   justify-content: space-between;
 }
@@ -268,6 +218,7 @@ h2 svg {
 }
 
 .locations {
+  container: locations / inline-size;
   overflow: hidden;
   border: 1px solid var(--border);
   border-radius: 14px;
@@ -302,7 +253,7 @@ h2 svg {
   outline: none;
   border-radius: 8px;
   padding-inline: 12px;
-  min-height: 44px;
+  min-height: var(--control-size);
   font-size: 14px;
   cursor: pointer;
 }

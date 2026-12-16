@@ -52,6 +52,7 @@ func parsePaths() (paths, error) {
 
 type config struct {
 	Listen           string
+	InstanceName     string
 	DefaultDirectory string
 	Password         string
 	Auth             auth.Config
@@ -60,6 +61,7 @@ type config struct {
 func loadConfig(path string) (config, error) {
 	var file struct {
 		Listen           *string `yaml:"listen"`
+		InstanceName     *string `yaml:"instance_name"`
 		DefaultDirectory *string `yaml:"default_directory"`
 		AuthEnabled      *string `yaml:"auth_enabled"`
 		Password         string  `yaml:"password"`
@@ -84,6 +86,12 @@ func loadConfig(path string) (config, error) {
 	var err error
 	cfg.Listen, err = setting("listen", file.Listen, "127.0.0.1:8080", func(value string) (string, bool) {
 		return value, value != ""
+	})
+	if err != nil {
+		return config{}, err
+	}
+	cfg.InstanceName, err = setting("instance_name", file.InstanceName, "", func(value string) (string, bool) {
+		return strings.TrimSpace(value), utf8.ValidString(value)
 	})
 	if err != nil {
 		return config{}, err

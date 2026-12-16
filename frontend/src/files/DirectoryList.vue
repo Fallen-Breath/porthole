@@ -1,11 +1,13 @@
 <script setup lang="ts">
 import { FolderOpen, TriangleAlert } from '@lucide/vue'
 import { defaultRangeExtractor, useVirtualizer, type Range } from '@tanstack/vue-virtual'
+import { TooltipProvider } from 'reka-ui'
 import { computed, nextTick, shallowRef, useId, useTemplateRef, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
 
 import type { DirectoryEntry } from '../api/directory'
 import { useNotices } from '../notices'
+import { compactDensity } from '../preferences'
 import FileActions from './FileActions.vue'
 import FileEntry from './FileEntry.vue'
 import { absolutePath, type Directory, type Location } from './directory'
@@ -18,24 +20,27 @@ const props = defineProps<{
   reading: ReadonlyMap<string, unknown>
   selecting?: boolean
   cursor: string
+  opening?: string
+  revealedFile?: string
 }>()
 const emit = defineEmits<{
   navigate: [target: Location]
   collapse: [path: string]
   moveCursor: [path: string]
+  open: [path: string, item: DirectoryEntry]
 }>()
 const { t } = useI18n()
 const notices = useNotices()
 const viewport = useTemplateRef('viewport')
 const id = useId()
-const actions = shallowRef<{ location: Location; item: DirectoryEntry }>()
+const actions = shallowRef<{ location: Location; item: DirectoryEntry; anchor?: DOMRect }>()
 const root = computed(() => props.branches?.get('') ?? props.directory)
 const tree = computed(() => !!props.branches)
-const reveal = computed(() => tree.value && !showHidden.value ? props.directory.path : '')
+const reveal = computed(() => tree.value && !showHidden.value ? props.revealedFile || props.directory.path : '')
 const model = computed(() => fileRows(root.value, props.branches, props.selecting, reveal.value))
 const active = computed(() => model.value.indices.get(props.cursor) ?? -1)
 const filtered = computed(() => !props.selecting && root.value.listing.entries.length && !model.value.rows.length)
-const rowHeight = 54
+const rowHeight = computed(() => compactDensity.value ? 36 : 54)
 
 watch(root, (directory, _, onCleanup) => {
   if (directory.listing.incomplete && directory.listing.entries.length) {
@@ -49,7 +54,7 @@ const list = useVirtualizer(computed(() => {
   return {
     count: model.value.rows.length,
     getScrollElement: () => viewport.value,
-    estimateSize: () => rowHeight,
+    estimateSize: () => rowHeight.value,
     overscan: 4,
     // Keep the active descendant mounted during touch or wheel scrolling.
     rangeExtractor(range: Range) {
@@ -70,6 +75,14 @@ watch([active, () => props.cursor, tree, () => absolutePath(root.value)], async 
   else list.value.scrollToOffset(0)
 }, { flush: 'post' })
 
+// Preserve the first visible row even when the selected entry has scrolled out of view.
+watch(rowHeight, async (height, previous) => {
+  const top = (viewport.value?.scrollTop ?? 0) / previous
+  list.value.measure()
+  await nextTick()
+  if (viewport.value) list.value.scrollToOffset(top * height)
+})
+
 function select(path: string) {
   viewport.value?.focus({ preventScroll: true })
   if (!tree.value && props.cursor !== path) emit('moveCursor', path)
@@ -78,7 +91,7 @@ function select(path: string) {
 
 function focusTree() {
   // Pointer focus happens before click. Scrolling here would move the row under the pointer.
-  if (tree.value && !props.cursor && viewport.value?.matches(':focus-visible')) {
+  if (tree.value && !props.cursor && !props.revealedFile && viewport.value?.matches(':focus-visible')) {
     emit('moveCursor', model.value.rows[0]!.path)
   }
 }
@@ -93,17 +106,28 @@ function toggle(row: FileRow) {
   }
 }
 
-function showActions(part: Part) {
+function showActions(part: Part, anchor?: DOMRect) {
   if (props.selecting) return
   viewport.value?.focus({ preventScroll: true })
   emit('moveCursor', part.path)
-  actions.value = { item: part.item, location: { root: props.directory.root, path: part.path } }
+  actions.value = { item: part.item, location: { root: props.directory.root, path: part.path }, anchor }
 }
 
 function enter(row: FileRow) {
-  if (isFolder(row.item) && !row.item.error) toggle(row)
+  if (!props.selecting && row.item.info?.kind === 'file' && !row.item.error) {
+    viewport.value?.focus({ preventScroll: true })
+    emit('moveCursor', row.path)
+    emit('open', row.path, row.item)
+  } else if (isFolder(row.item) && !row.item.error) toggle(row)
   else showActions(row)
 }
+
+function focus(revealSelection = false) {
+  viewport.value?.focus({ preventScroll: true })
+  if (revealSelection && active.value >= 0) list.value.scrollToIndex(active.value)
+}
+
+defineExpose({ focus })
 
 function keydown(event: KeyboardEvent) {
   if (event.altKey || event.metaKey || event.ctrlKey) return
@@ -115,7 +139,10 @@ function keydown(event: KeyboardEvent) {
     case 'F10':
       if (row && !props.selecting && (event.key !== 'F10' || event.shiftKey)) {
         event.preventDefault()
-        showActions(row.parts.find(part => part.path === props.cursor) ?? row)
+        const entry = document.getElementById(id + '-' + index)
+        entry?.scrollIntoView({ block: 'nearest' })
+        const target = row.parts.find(part => part.path === props.cursor) ?? row
+        showActions(target, entry?.getBoundingClientRect())
       }
       return
     case 'ArrowDown': index++; break
@@ -163,29 +190,30 @@ function keydown(event: KeyboardEvent) {
       <FolderOpen v-else :size="32" :stroke-width="1.5" />
       {{ root.listing.incomplete ? t('noneShown') : t(selecting ? 'noFolders' : 'emptyFolder') }}
     </div>
-    <template v-else>
-      <div v-if="!selecting" class="headings" aria-hidden="true">
-        <span>{{ t('name') }}</span><span>{{ t('size') }}</span><span>{{ t('modified') }}</span>
+    <TooltipProvider v-else :delay-duration="300" disable-hoverable-content disable-closing-trigger>
+      <div v-if="!selecting && !tree" class="headings density-aware" aria-hidden="true">
+        <span>{{ t('name') }}</span><span>{{ t('size') }}</span><span class="modified">{{ t('modified') }}</span>
       </div>
-      <div ref="viewport" class="viewport" :role="tree ? 'tree' : 'listbox'" tabindex="0"
+      <div ref="viewport" class="viewport density-aware" :role="tree ? 'tree' : 'listbox'" tabindex="0"
            :aria-label="t(selecting ? 'folders' : tree ? 'fileTree' : 'files')"
            :aria-activedescendant="active >= 0 ? id + '-' + active : undefined"
            @focus="focusTree"
            @keydown.self="keydown">
         <div :style="{ height: list.getTotalSize() + 'px' }">
           <FileEntry v-for="{ slot, row } in visible" :id="id + '-' + slot.index" :key="row.path"
-                     :row="row" :tree="tree" :selecting="selecting" :active="slot.index === active"
-                     :selected="slot.index === active ? cursor : ''" :busy="reading.has(row.path)"
+                     :row="row" :tree="tree" :class="{ dense: compactDensity }" :selecting="selecting" :active="slot.index === active"
+                     :selected="slot.index === active ? cursor : ''" :busy="reading.has(row.path) || opening === row.path"
                      :style="{ height: slot.size + 'px', transform: 'translateY(' + slot.start + 'px)' }"
                      @enter="enter(row)" @select="select" @actions="showActions" />
         </div>
       </div>
-    </template>
+    </TooltipProvider>
   </div>
 </template>
 
 <style scoped>
 .directory-list {
+  container-type: inline-size;
   display: flex;
   flex-direction: column;
   min-height: 0;
@@ -208,6 +236,8 @@ function keydown(event: KeyboardEvent) {
 
 .headings {
   display: none;
+  overflow: hidden;
+  scrollbar-gutter: stable;
   background: var(--soft);
   font-weight: 600;
   height: 38px;
@@ -216,10 +246,10 @@ function keydown(event: KeyboardEvent) {
   font-size: 13px;
 }
 
-@media (min-width: 760px) {
-  .directory-list {
-    --file-columns: minmax(0, 1fr) 112px 190px 44px;
-    --file-padding: 0 12px 0 22px;
+@container (min-width: 480px) {
+  .viewport, .headings {
+    --file-columns: minmax(0, 1fr) 88px var(--control-size);
+    --file-padding: 0 6px 0 14px;
   }
 
   .headings {
@@ -228,6 +258,16 @@ function keydown(event: KeyboardEvent) {
     padding: var(--file-padding);
     align-items: center;
     gap: 10px;
+  }
+}
+
+@container (width < 680px) {
+  .modified { display: none; }
+}
+
+@container (min-width: 680px) {
+  .viewport, .headings {
+    --file-columns: minmax(0, 1fr) 88px 180px var(--control-size);
   }
 }
 
