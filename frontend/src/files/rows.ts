@@ -5,6 +5,7 @@ import { compactChild, visibleEntries } from './display'
 export interface Part {
   path: string
   item: DirectoryEntry
+  refreshError?: Directory['refreshError']
 }
 
 export interface FileRow extends Part {
@@ -17,14 +18,14 @@ export interface FileRow extends Part {
   status?: 'onlyHidden' | 'noneShown' | 'emptyFolder' | 'incomplete'
 }
 
-export function fileRows(root: Directory, branches?: ReadonlyMap<string, Directory>, selecting = false, reveal = '') {
+export function fileRows(root: Directory, branches?: ReadonlyMap<string, Directory>, folders?: DirectoryEntry[], reveal = '') {
   const rows: FileRow[] = []
   const indices = new Map<string, number>()
 
   function visit(directory: Directory, parent: number, level: number) {
     const prefix = directory.path ? directory.path + '/' : ''
     const keep = reveal.startsWith(prefix) ? reveal.slice(prefix.length).split('/')[0] : undefined
-    const items = visibleEntries(directory.listing.entries, selecting, keep)
+    const items = folders ?? visibleEntries(directory.listing.entries, false, keep)
     if (parent >= 0) {
       const { entries, incomplete } = directory.listing
       if (incomplete) rows[parent]!.status = items.length ? 'incomplete' : 'noneShown'
@@ -33,7 +34,7 @@ export function fileRows(root: Directory, branches?: ReadonlyMap<string, Directo
     for (const [i, item] of items.entries()) {
       const index = rows.length
       let leaf = { item, path: childOf(directory, item.name).path }
-      const parts = [leaf]
+      const parts: Part[] = [leaf]
       let folder = branches?.get(leaf.path)
       while (folder) {
         const only = compactChild(folder)
@@ -46,7 +47,10 @@ export function fileRows(root: Directory, branches?: ReadonlyMap<string, Directo
         parts.push(leaf)
         folder = next
       }
-      for (const part of parts) indices.set(part.path, index)
+      for (const part of parts) {
+        indices.set(part.path, index)
+        part.refreshError = branches?.get(part.path)?.refreshError
+      }
       rows.push({ ...leaf, parts, parent, level, position: i + 1, siblings: items.length, expanded: !!folder })
       if (folder) visit(folder, index, level + 1)
     }

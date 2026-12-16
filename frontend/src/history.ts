@@ -4,6 +4,10 @@ import { changeRecent, readRecent, type HistoryEdit, type RecentItem } from './a
 import { session } from './auth/session'
 import { useNotices } from './notices'
 
+// Match the server's retention limits when updating a cached list after an open.
+const recentDirectoryLimit = 50
+const recentFileLimit = 100
+
 interface Visit {
   root?: string
   path: string
@@ -69,7 +73,8 @@ export function useHistory(currentRoot: () => string | undefined) {
     function update(change: HistoryEdit) {
       if (saving.value) return
       if (session.state === 'expired') return session.requestLogin()
-      reading?.abort()
+      // A single removal can happen before the rest of the list has loaded.
+      if (change.action === 'clear') reading?.abort()
       edit(getRoot?.(), change)
     }
 
@@ -120,7 +125,9 @@ export function useHistory(currentRoot: () => string | undefined) {
       const target = root === undefined ? directories : files
       const items = target.items.value ?? []
       if (items.some(item => item.path === path && item.openedAt >= result.openedAt)) return
-      target.items.value = [result, ...items.filter(item => item.path !== path)].sort((a, b) => b.openedAt - a.openedAt)
+      target.items.value = [result, ...items.filter(item => item.path !== path)]
+        .sort((a, b) => b.openedAt - a.openedAt)
+        .slice(0, root === undefined ? recentDirectoryLimit : recentFileLimit)
     })
   }
 

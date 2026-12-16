@@ -8,6 +8,11 @@ import (
 	"time"
 )
 
+const (
+	recentDirectoryLimit = 50
+	recentFileLimit      = 100 // Per root.
+)
+
 type recentItem struct {
 	Path     string `json:"path"`
 	OpenedAt int64  `json:"openedAt"`
@@ -80,16 +85,7 @@ func (change recentChange) apply(ctx context.Context, db *sql.DB) (*recentItem, 
 	var err error
 	switch change.Action {
 	case "open":
-		opened := &recentItem{Path: change.Path, OpenedAt: time.Now().UnixMilli()}
-		// A new rowid also puts the last open first within the same millisecond.
-		if change.root == "" {
-			_, err = db.ExecContext(ctx, "INSERT OR REPLACE INTO recent_directories (path, opened_at) VALUES (?, ?)",
-				opened.Path, opened.OpenedAt)
-		} else {
-			_, err = db.ExecContext(ctx, "INSERT OR REPLACE INTO recent_files (root, path, opened_at) VALUES (?, ?, ?)",
-				change.root, opened.Path, opened.OpenedAt)
-		}
-		return opened, err
+		return change.recordOpen(ctx, db)
 	case "remove":
 		if change.root == "" {
 			_, err = db.ExecContext(ctx, "DELETE FROM recent_directories WHERE path = ?", change.Path)
@@ -103,6 +99,38 @@ func (change recentChange) apply(ctx context.Context, db *sql.DB) (*recentItem, 
 		_, err = db.ExecContext(ctx, "DELETE FROM recent_files WHERE root = ?", change.root)
 	}
 	return nil, err
+}
+
+func (change recentChange) recordOpen(ctx context.Context, db *sql.DB) (*recentItem, error) {
+	tx, err := db.BeginTx(ctx, nil)
+	if err != nil {
+		return nil, err
+	}
+	defer tx.Rollback()
+
+	// A new rowid also puts the last open first within the same millisecond.
+	opened := &recentItem{Path: change.Path, OpenedAt: time.Now().UnixMilli()}
+	if change.root == "" {
+		_, err = tx.ExecContext(ctx, "INSERT OR REPLACE INTO recent_directories (path, opened_at) VALUES (?, ?)",
+			opened.Path, opened.OpenedAt)
+		if err == nil {
+			_, err = tx.ExecContext(ctx, `DELETE FROM recent_directories WHERE rowid IN (
+				SELECT rowid FROM recent_directories ORDER BY opened_at DESC, rowid DESC LIMIT -1 OFFSET ?
+			)`, recentDirectoryLimit)
+		}
+	} else {
+		_, err = tx.ExecContext(ctx, "INSERT OR REPLACE INTO recent_files (root, path, opened_at) VALUES (?, ?, ?)",
+			change.root, opened.Path, opened.OpenedAt)
+		if err == nil {
+			_, err = tx.ExecContext(ctx, `DELETE FROM recent_files WHERE rowid IN (
+				SELECT rowid FROM recent_files WHERE root = ? ORDER BY opened_at DESC, rowid DESC LIMIT -1 OFFSET ?
+			)`, change.root, recentFileLimit)
+		}
+	}
+	if err != nil {
+		return nil, err
+	}
+	return opened, tx.Commit()
 }
 
 func clearHistory(ctx context.Context, db *sql.DB) error {

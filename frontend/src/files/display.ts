@@ -55,6 +55,20 @@ export function compactChild(directory: Directory) {
   if (showHidden.value || !item.name.startsWith('.')) return item
 }
 
+// Keep the existing natural order within each match group.
+export function matchingFolders(folders: DirectoryEntry[], prefix: string) {
+  const lower = prefix.toLowerCase()
+  const exact: DirectoryEntry[] = []
+  const partial: DirectoryEntry[] = []
+  for (const item of folders) {
+    const name = item.name.toLowerCase()
+    if (item.name === prefix) exact.unshift(item)
+    else if (name === lower) exact.push(item)
+    else if (name.startsWith(lower)) partial.push(item)
+  }
+  return exact.concat(partial)
+}
+
 // The picker always exposes hidden folders, independently of the files view.
 export function visibleEntries(entries: DirectoryEntry[], selecting = false, reveal?: string) {
   const key = selecting ? 'name' : sortBy.value

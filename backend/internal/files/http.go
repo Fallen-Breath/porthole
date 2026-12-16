@@ -1,7 +1,6 @@
 package files
 
 import (
-	"context"
 	"encoding/json/v2"
 	"io"
 	"net/http"
@@ -47,7 +46,9 @@ func listDirectory(w http.ResponseWriter, r *http.Request, defaultDirectory stri
 		writeFileError(w, err, fileFailure{Root: initialRoot})
 		return
 	}
-	listing.Root = initialRoot
+	if listing.Root == "" {
+		listing.Root = initialRoot
+	}
 	w.Header().Set("Content-Type", "application/json")
 	json.MarshalWrite(w, listing)
 }
@@ -84,7 +85,6 @@ func ReadFile(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("Content-Type", "text/plain; charset=utf-8")
 	w.Header().Set("Content-Length", strconv.Itoa(len(data)))
 	w.Header().Set("X-File-Modified", strconv.FormatInt(time.Unix(file.version.modified.Unix()).UnixMilli(), 10))
-	defer interruptOnCancel(w, r)()
 	if _, err := w.Write(data); err != nil {
 		panic(http.ErrAbortHandler)
 	}
@@ -107,24 +107,9 @@ func Download(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	defer interruptOnCancel(w, r)()
 	// A growing file must still finish downloading at its initial length.
 	if _, err := io.CopyN(w, file.File, file.version.size); err != nil {
 		panic(http.ErrAbortHandler)
-	}
-}
-
-// Session revocation must also interrupt a write blocked on a slow client.
-func interruptOnCancel(w http.ResponseWriter, r *http.Request) func() {
-	done := make(chan struct{})
-	stop := context.AfterFunc(r.Context(), func() {
-		http.NewResponseController(w).SetWriteDeadline(time.Now())
-		close(done)
-	})
-	return func() {
-		if !stop() {
-			<-done
-		}
 	}
 }
 

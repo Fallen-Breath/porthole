@@ -7,11 +7,13 @@ import { computed, nextTick, ref, useTemplateRef, watch, watchPostEffect } from 
 import { useI18n } from 'vue-i18n'
 
 import HistoryActions from './HistoryActions.vue'
+import type { DirectoryEntry } from './api/directory'
 import { session } from './auth/session'
 import DirectoryList from './files/DirectoryList.vue'
 import FileActions from './files/FileActions.vue'
 import FileOptions from './files/FileOptions.vue'
 import PathBar from './files/PathBar.vue'
+import RefreshFailure from './files/RefreshFailure.vue'
 import { useFileBrowser } from './files/browser'
 import { displayPath, type Directory, type DirectoryAction, type Location } from './files/directory'
 import { view } from './files/display'
@@ -23,8 +25,10 @@ import { useFileOpening } from './reader/reader'
 const props = defineProps<{ initial: Directory; recent: FileHistory }>()
 const { t } = useI18n()
 const root = props.initial.root
-const { directory, branches, cursor, navigate, collapse, moveCursor, reading, cancel, locate, revealedFile } =
-  useFileBrowser(props.initial)
+const {
+  directory, branches, cursor, navigate, collapse, moveCursor, selectFile, reading, cancel, retryRefresh, locate, revealedPath,
+} = useFileBrowser(props.initial)
+const rootRefreshError = computed(() => branches.get('')?.refreshError)
 const browser = useTemplateRef('browser')
 const panel = useTemplateRef('panel')
 const list = useTemplateRef('list')
@@ -34,6 +38,8 @@ const managing = ref(false)
 const width = ref(window.innerWidth)
 const wide = computed(() => width.value >= 840)
 const defaultSidebarWidth = computed(() => Math.min(360, Math.max(320, width.value * 0.3)))
+// Reka rounds flex-grow to three significant digits, making fixed widths jitter on resize.
+const panelWidth = computed(() => panel.value?.getSize() ?? defaultSidebarWidth.value)
 let sidebarWidth: number | undefined
 
 const { source, pending, recentFailure, unsupported, open, cancel: cancelFile, cancelRecent } = useFileOpening(root, file => {
@@ -123,6 +129,11 @@ function read() {
   if (page.value === 'files') page.value = source.value ? 'source' : 'recent'
 }
 
+function openFile(path: string, item: DirectoryEntry) {
+  selectFile(path)
+  open({ path, item, fromRecent: false })
+}
+
 function openRecent(path: string) {
   open({ path, fromRecent: true })
 }
@@ -132,15 +143,18 @@ function openRecent(path: string) {
   <main ref="browser" class="browser" :class="{ narrow: !wide, reading: page !== 'files' }">
     <SplitterGroup direction="horizontal" class="panes">
       <SplitterPanel ref="panel" class="explorer" collapsible :collapsed-size="0"
-                     size-unit="px" :min-size="300" :default-size="defaultSidebarWidth">
+                     size-unit="px" :min-size="300" :default-size="defaultSidebarWidth"
+                     :style="{ flex: `0 0 ${panelWidth}px` }">
         <PathBar :location="directory" :busy="reading.size > 0" :tree="view === 'tree'" @collapse="fold('')"
                  @navigate="browse" @cancel="cancel">
+          <RefreshFailure v-if="view === 'tree' && rootRefreshError" :error="rootRefreshError" root
+                          @retry="retryRefresh('')" />
           <FileOptions />
         </PathBar>
         <DirectoryList ref="list" :directory="directory" :cursor="cursor" @move-cursor="moveCursor"
-                       :revealed-file="revealedFile" :opening="pending?.fromRecent ? undefined : pending?.path"
+                       :revealed-path="revealedPath" :opening="pending?.fromRecent ? undefined : pending?.path"
                        :reading="reading" :branches="view === 'tree' ? branches : undefined"
-                       @navigate="browse" @collapse="fold" @open="(path, item) => open({ path, item, fromRecent: false })" />
+                       @navigate="browse" @collapse="fold" @retry-refresh="retryRefresh" @open="openFile" />
       </SplitterPanel>
       <SplitterResizeHandle class="grip" :disabled="!wide" :aria-label="t('resizeFiles')"
                             @dragging="!$event && rememberSidebarWidth()" @keyup.left.right.end="rememberSidebarWidth"

@@ -98,16 +98,54 @@ func readDirectory(ctx context.Context, req fileRequest) (directoryListing, erro
 			listing.Entries = append(listing.Entries, inspectEntry(fd, name, ancestors))
 		}
 		if err == io.EOF {
-			return listing, nil
+			break
 		}
 		if err != nil {
 			if len(listing.Entries) == 0 {
 				return listing, err
 			}
 			listing.Incomplete = true
-			return listing, nil
+			break
 		}
 	}
+	if req.path == "" {
+		listing.Root = simplifiedRoot(req.root, identity(&stat))
+	}
+	return listing, nil
+}
+
+// Return a replacement only if it still names the directory we just read.
+func simplifiedRoot(root string, opened fileID) string {
+	if filepath.Clean(root) == root {
+		return ""
+	}
+
+	path := "/"
+	for name := range strings.SplitSeq(root, "/") {
+		// Keep an earlier link name when going up still reaches its directory.
+		if name == ".." {
+			actual, err := os.Stat(path + "/..")
+			if err != nil {
+				return ""
+			}
+			parent, err := os.Stat(filepath.Dir(path))
+			if err != nil {
+				return ""
+			}
+			if !os.SameFile(actual, parent) {
+				path, err = filepath.EvalSymlinks(path)
+				if err != nil {
+					return ""
+				}
+			}
+		}
+		path = filepath.Join(path, name)
+	}
+	var stat unix.Stat_t
+	if !utf8.ValidString(path) || unix.Stat(path, &stat) != nil || identity(&stat) != opened {
+		return ""
+	}
+	return path
 }
 
 // Track only the ancestors between the chosen root and the requested entry.

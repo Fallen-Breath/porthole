@@ -6,6 +6,7 @@ import { useI18n } from 'vue-i18n'
 
 import { displayPath } from './directory'
 import { actionAnchor, fileIcon, formatSize, isFolder, missingLinkTarget, modifiedDate, showHidden } from './display'
+import RefreshFailure from './RefreshFailure.vue'
 import type { FileRow, Part } from './rows'
 
 const props = defineProps<{
@@ -16,7 +17,12 @@ const props = defineProps<{
   selected: string
   busy: boolean
 }>()
-const emit = defineEmits<{ enter: []; select: [path: string]; actions: [part: Part, anchor?: DOMRect] }>()
+const emit = defineEmits<{
+  enter: []
+  select: [path: string]
+  actions: [part: Part, anchor?: DOMRect]
+  retryRefresh: [path: string]
+}>()
 const { t } = useI18n()
 const item = computed(() => props.row.item)
 const link = computed(() => props.row.parts[0]!.item.link)
@@ -82,15 +88,19 @@ function scrollPath(event: Event) {
         <div v-if="row.parts.length > 1" ref="parts" class="parts">
           <template v-for="(part, index) in row.parts" :key="part.path">
             <span v-if="index" aria-hidden="true">/</span>
-            <button tabindex="-1" :class="{ selected: selected === part.path }"
+            <button tabindex="-1" class="segment" :class="{ selected: selected === part.path }"
                     @click.stop="emit('select', part.path)" @contextmenu.stop="contextMenu($event, part)">
               <bdi>{{ displayPath(part.item.name) }}</bdi>
             </button>
+            <RefreshFailure v-if="part.refreshError" :error="part.refreshError"
+                            @retry="emit('retryRefresh', part.path)" />
           </template>
         </div>
         <bdi v-else :title="link?.target ? displayPath(item.name) : undefined" @scroll="scrollPath">
           {{ displayPath(item.name) }}
         </bdi>
+        <RefreshFailure v-if="row.parts.length === 1 && row.refreshError" :error="row.refreshError"
+                        @retry="emit('retryRefresh', row.path)" />
         <small v-if="link?.target || issue" class="target">
           <ArrowRight v-if="link?.target && !missing && !cycle" :size="14" class="shrink-0" :aria-label="t('linkTarget')" />
           <TooltipRoot v-if="issue" v-model:open="hintOpen">
@@ -290,7 +300,7 @@ function scrollPath(event: Event) {
   align-items: center;
 }
 
-.parts button {
+.segment {
   flex: none;
   padding: 10px 3px;
 }
@@ -300,10 +310,10 @@ function scrollPath(event: Event) {
 .dense .toggle, .dense .toggle svg { width: 14px; }
 .dense .file-icon { width: 17px; height: 17px; }
 .dense .link-icon { width: 12px; height: 12px; right: -3px; bottom: -3px; }
-.dense .parts button { padding-block: 6px; }
+.dense .segment { padding-block: 6px; }
 .dense .status, .dense .target { font-size: 12px; line-height: 18px; }
 
-.parts button.selected {
+.segment.selected {
   color: var(--accent);
   font-weight: 650;
 }
@@ -315,7 +325,7 @@ function scrollPath(event: Event) {
 
 @media (hover: hover) {
   .entry:hover { background: var(--soft); }
-  .parts button:hover, .reveal:hover { text-decoration: underline; }
+  .segment:hover, .reveal:hover { text-decoration: underline; }
 }
 
 .entry.active {

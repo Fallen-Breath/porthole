@@ -2,7 +2,7 @@ import { onScopeDispose, shallowRef, watch } from 'vue'
 
 import type { DirectoryEntry } from '../api/directory'
 import { readFile, type FileContent, type FileReadError } from '../api/file'
-import { session } from '../auth/session'
+import { onLoginDismissed, session } from '../auth/session'
 import { displayPath } from '../files/directory'
 import { useNotices } from '../notices'
 import { preference } from '../preferences'
@@ -57,16 +57,11 @@ export function useFileOpening(root: string, opened: (file: Source) => void) {
     pending.value = target
   }
 
-  watch(() => session.prompt, shown => {
-    if (!shown && session.state === 'expired') cancel()
-  })
+  onLoginDismissed(() => { pending.value = undefined })
 
   watch([pending, () => session.state], async ([target, state], _, onCleanup) => {
     if (!target) return
-    if (state === 'expired') {
-      session.prompt = true
-      return
-    }
+    if (state === 'expired') return session.requestLogin()
     if (state !== 'authenticated' && state !== 'disabled') return
 
     const { path, fromRecent } = target

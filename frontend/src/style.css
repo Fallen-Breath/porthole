@@ -58,6 +58,8 @@
 }
 
 .site-header {
+  --title-spacing: var(--control-padding);
+  --edge-spacing: min(16px, 6px + (100vw - 360px) / 4);
   display: flex;
   flex-shrink: 0;
   align-items: center;
@@ -65,12 +67,13 @@
   background: var(--surface);
   border-bottom: 1px solid var(--border);
   padding-block: calc(env(safe-area-inset-top) + 8px) 8px;
-  padding-inline: max(18px, 3vw, env(safe-area-inset-left)) max(14px, 3vw, env(safe-area-inset-right));
+  padding-inline: max(10px, var(--edge-spacing), env(safe-area-inset-left))
+                  max(6px, var(--edge-spacing), env(safe-area-inset-right));
 }
 
-@media (min-width: 840px) {
-  .workspace-header {
-    padding-inline: max(16px, env(safe-area-inset-left)) max(16px, env(safe-area-inset-right));
+@media (max-width: 420px) {
+  .site-header {
+    --title-spacing: 2px;
   }
 }
 
@@ -298,9 +301,6 @@ main.panel-wait {
 }
 
 @media (max-width: 360px) {
-  .site-header {
-    padding-inline: 10px 6px;
-  }
   .brand {
     font-size: 19px;
   }

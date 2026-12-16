@@ -1,4 +1,4 @@
-import { reactive } from 'vue'
+import { reactive, watch } from 'vue'
 
 import { parseAuthState, readStatus, submitAuth, type AuthStatus } from '../api/auth'
 
@@ -38,6 +38,12 @@ export const session = reactive({
   login: (password: string) => update('login', password),
   logout: () => update('logout'),
 })
+
+export function onLoginDismissed(cancel: () => void) {
+  watch(() => session.prompt, shown => {
+    if (!shown && session.state === 'expired') cancel()
+  })
+}
 
 function resume() {
   if (!document.hidden) void session.check()

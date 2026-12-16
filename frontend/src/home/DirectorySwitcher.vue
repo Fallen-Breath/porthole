@@ -87,11 +87,11 @@ function toggle(open: boolean) {
 <style scoped>
 .switch-folder {
   display: flex;
-  gap: 10px;
+  gap: var(--title-spacing);
   align-items: center;
   min-width: 0;
   min-height: var(--control-size);
-  padding-inline: var(--control-padding);
+  padding-inline: var(--title-spacing);
   border-radius: 9px;
   color: var(--accent);
 }
@@ -112,13 +112,6 @@ function toggle(open: boolean) {
 
 .switch-folder:hover, .switch-folder[data-state="open"] {
   background: var(--soft);
-}
-
-@media (max-width: 420px) {
-  .switch-folder {
-    gap: 2px;
-    padding-inline: 2px;
-  }
 }
 
 .choose {

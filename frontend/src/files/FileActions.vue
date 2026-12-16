@@ -5,7 +5,7 @@ import { useI18n } from 'vue-i18n'
 
 import type { DirectoryEntry } from '../api/directory'
 import { prepareDownload } from '../api/download'
-import { session } from '../auth/session'
+import { onLoginDismissed, session } from '../auth/session'
 import { copyText } from '../clipboard'
 import { absolutePath, displayPath, type Location } from './directory'
 import { formatSize, isFolder, missingLinkTarget } from './display'
@@ -51,16 +51,11 @@ async function copy(key: string, value: string) {
   window.getSelection()?.selectAllChildren(field.value)
 }
 
-watch(() => session.prompt, shown => {
-  if (!shown && session.state === 'expired') downloading.value = false
-})
+onLoginDismissed(() => { downloading.value = false })
 
 watch([downloading, () => session.state], async ([active, state], _, onCleanup) => {
   if (!active) return
-  if (state === 'expired') {
-    session.prompt = true
-    return
-  }
+  if (state === 'expired') return session.requestLogin()
   if (state !== 'authenticated' && state !== 'disabled') return
   failure.value = ''
   const controller = new AbortController()

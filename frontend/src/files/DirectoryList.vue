@@ -11,22 +11,23 @@ import { compactDensity } from '../preferences'
 import FileActions from './FileActions.vue'
 import FileEntry from './FileEntry.vue'
 import { absolutePath, type Directory, type Location } from './directory'
-import { isFolder, showHidden } from './display'
+import { isFolder, matchingFolders, showHidden, visibleEntries } from './display'
 import { fileRows, type FileRow, type Part } from './rows'
 
 const props = defineProps<{
   directory: Directory
   branches?: ReadonlyMap<string, Directory>
   reading: ReadonlyMap<string, unknown>
-  selecting?: boolean
+  folderPrefix?: string
   cursor: string
   opening?: string
-  revealedFile?: string
+  revealedPath?: string
 }>()
 const emit = defineEmits<{
   navigate: [target: Location]
   collapse: [path: string]
-  moveCursor: [path: string]
+  retryRefresh: [path: string]
+  moveCursor: [path: string, source?: 'focus']
   open: [path: string, item: DirectoryEntry]
 }>()
 const { t } = useI18n()
@@ -36,14 +37,25 @@ const id = useId()
 const actions = shallowRef<{ location: Location; item: DirectoryEntry; anchor?: DOMRect }>()
 const root = computed(() => props.branches?.get('') ?? props.directory)
 const tree = computed(() => !!props.branches)
-const reveal = computed(() => tree.value && !showHidden.value ? props.revealedFile || props.directory.path : '')
-const model = computed(() => fileRows(root.value, props.branches, props.selecting, reveal.value))
-const active = computed(() => model.value.indices.get(props.cursor) ?? -1)
-const filtered = computed(() => !props.selecting && root.value.listing.entries.length && !model.value.rows.length)
+const reveal = computed(() => showHidden.value ? '' : props.revealedPath || (tree.value ? props.directory.path : ''))
+const selecting = computed(() => props.folderPrefix !== undefined)
+const folders = computed(() => selecting.value ? visibleEntries(root.value.listing.entries, true) : undefined)
+const model = computed(() => {
+  const items = folders.value && props.folderPrefix ? matchingFolders(folders.value, props.folderPrefix) : folders.value
+  return fileRows(root.value, props.branches, items, reveal.value)
+})
+const selected = computed(() => props.cursor || (props.folderPrefix && model.value.rows[0]?.path) || '')
+const active = computed(() => model.value.indices.get(selected.value) ?? -1)
+const filtered = computed(() => !selecting.value && root.value.listing.entries.length && !model.value.rows.length)
+const emptyMessage = computed(() => {
+  if (root.value.listing.incomplete && !folders.value?.length) return 'noneShown'
+  if (props.folderPrefix) return 'noMatchingFolders'
+  return selecting.value ? 'noFolders' : 'emptyFolder'
+})
 const rowHeight = computed(() => compactDensity.value ? 36 : 54)
 
-watch(root, (directory, _, onCleanup) => {
-  if (directory.listing.incomplete && directory.listing.entries.length) {
+watch(() => root.value.listing, (listing, _, onCleanup) => {
+  if (listing.incomplete && listing.entries.length) {
     notices.show('incomplete', { message: 'incomplete' })
     onCleanup(() => notices.close('incomplete'))
   }
@@ -69,10 +81,13 @@ const visible = computed(() => list.value.getVirtualItems().map(slot => ({
 })))
 
 // Wait for the virtualizer to attach when leaving an empty folder.
-watch([active, () => props.cursor, tree, () => absolutePath(root.value)], async () => {
+watch([active, selected, () => props.folderPrefix, tree, () => absolutePath(root.value)], async () => {
   await nextTick()
   if (active.value >= 0) list.value.scrollToIndex(active.value)
-  else list.value.scrollToOffset(0)
+  else {
+    list.value.scrollToOffset(0)
+    focusRow()
+  }
 }, { flush: 'post' })
 
 // Preserve the first visible row even when the selected entry has scrolled out of view.
@@ -89,11 +104,11 @@ function select(path: string) {
   emit('navigate', { root: props.directory.root, path })
 }
 
-function focusTree() {
+function focusRow() {
   // Pointer focus happens before click. Scrolling here would move the row under the pointer.
-  if (tree.value && !props.cursor && !props.revealedFile && viewport.value?.matches(':focus-visible')) {
-    emit('moveCursor', model.value.rows[0]!.path)
-  }
+  if (!viewport.value?.matches(':focus-visible')) return
+  if (active.value >= 0) list.value.scrollToIndex(active.value)
+  else if (!props.revealedPath) emit('moveCursor', model.value.rows[0]!.path, 'focus')
 }
 
 function toggle(row: FileRow) {
@@ -107,16 +122,15 @@ function toggle(row: FileRow) {
 }
 
 function showActions(part: Part, anchor?: DOMRect) {
-  if (props.selecting) return
+  if (selecting.value) return
   viewport.value?.focus({ preventScroll: true })
   emit('moveCursor', part.path)
   actions.value = { item: part.item, location: { root: props.directory.root, path: part.path }, anchor }
 }
 
 function enter(row: FileRow) {
-  if (!props.selecting && row.item.info?.kind === 'file' && !row.item.error) {
+  if (!selecting.value && row.item.info?.kind === 'file' && !row.item.error) {
     viewport.value?.focus({ preventScroll: true })
-    emit('moveCursor', row.path)
     emit('open', row.path, row.item)
   } else if (isFolder(row.item) && !row.item.error) toggle(row)
   else showActions(row)
@@ -137,7 +151,7 @@ function keydown(event: KeyboardEvent) {
   switch (event.key) {
     case 'ContextMenu':
     case 'F10':
-      if (row && !props.selecting && (event.key !== 'F10' || event.shiftKey)) {
+      if (row && !selecting.value && (event.key !== 'F10' || event.shiftKey)) {
         event.preventDefault()
         const entry = document.getElementById(id + '-' + index)
         entry?.scrollIntoView({ block: 'nearest' })
@@ -156,7 +170,7 @@ function keydown(event: KeyboardEvent) {
       const right = event.key === 'ArrowRight'
       const part = row.parts.findIndex(p => p.path === props.cursor)
       const adjacent = row.parts[part + (right ? 1 : -1)]
-      if (adjacent) return select(adjacent.path)
+      if (adjacent) return emit('moveCursor', adjacent.path)
       if (right && row.expanded && rows[index + 1]?.parent === index) index++
       else if (!right && !row.expanded && row.parent >= 0) index = row.parent
       else if (right !== row.expanded) return toggle(row)
@@ -188,7 +202,7 @@ function keydown(event: KeyboardEvent) {
     <div v-else-if="!model.rows.length" class="empty" role="status">
       <TriangleAlert v-if="root.listing.incomplete" :size="28" />
       <FolderOpen v-else :size="32" :stroke-width="1.5" />
-      {{ root.listing.incomplete ? t('noneShown') : t(selecting ? 'noFolders' : 'emptyFolder') }}
+      {{ t(emptyMessage) }}
     </div>
     <TooltipProvider v-else :delay-duration="300" disable-hoverable-content disable-closing-trigger>
       <div v-if="!selecting && !tree" class="headings density-aware" aria-hidden="true">
@@ -197,14 +211,15 @@ function keydown(event: KeyboardEvent) {
       <div ref="viewport" class="viewport density-aware" :role="tree ? 'tree' : 'listbox'" tabindex="0"
            :aria-label="t(selecting ? 'folders' : tree ? 'fileTree' : 'files')"
            :aria-activedescendant="active >= 0 ? id + '-' + active : undefined"
-           @focus="focusTree"
+           @focus="focusRow"
            @keydown.self="keydown">
         <div :style="{ height: list.getTotalSize() + 'px' }">
           <FileEntry v-for="{ slot, row } in visible" :id="id + '-' + slot.index" :key="row.path"
                      :row="row" :tree="tree" :class="{ dense: compactDensity }" :selecting="selecting" :active="slot.index === active"
-                     :selected="slot.index === active ? cursor : ''" :busy="reading.has(row.path) || opening === row.path"
+                     :selected="slot.index === active ? selected : ''" :busy="reading.has(row.path) || opening === row.path"
                      :style="{ height: slot.size + 'px', transform: 'translateY(' + slot.start + 'px)' }"
-                     @enter="enter(row)" @select="select" @actions="showActions" />
+                     @enter="enter(row)" @select="select" @actions="showActions"
+                     @retry-refresh="emit('retryRefresh', $event)" />
         </div>
       </div>
     </TooltipProvider>
@@ -227,11 +242,11 @@ function keydown(event: KeyboardEvent) {
   overflow: auto;
   overscroll-behavior: contain;
   scrollbar-gutter: stable;
-  outline-offset: -2px;
+  outline: none;
 }
 
-.viewport:focus-visible {
-  outline: 2px solid var(--accent);
+.viewport:focus-visible .entry.active {
+  box-shadow: inset 3px 0 var(--accent);
 }
 
 .headings {

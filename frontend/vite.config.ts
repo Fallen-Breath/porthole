@@ -1,4 +1,7 @@
+import { readFileSync, writeFileSync } from 'node:fs'
+import { join } from 'node:path'
 import { fileURLToPath, URL } from 'node:url'
+import { gzipSync } from 'node:zlib'
 
 import { defineConfig } from 'vite'
 import vue from '@vitejs/plugin-vue'
@@ -17,6 +20,18 @@ export default defineConfig({
       transformIndexHtml(html) {
         // Vite replaces the entry script and drops its blocking attribute.
         return html.replace('<script type="module"', '<script type="module" blocking="render"')
+      },
+    },
+    {
+      name: 'porthole-precompress',
+      apply: 'build',
+      writeBundle({ dir }, bundle) {
+        if (!dir) return
+        for (const name of Object.keys(bundle)) {
+          if (!/^assets\/.+-[\w-]+\.(js|css)$/.test(name)) continue
+          const path = join(dir, name)
+          writeFileSync(path + '.gz', gzipSync(readFileSync(path)))
+        }
       },
     },
   ],

@@ -11,11 +11,11 @@ const { t } = useI18n()
 </script>
 
 <template>
-  <header class="site-header" v-bind="$attrs">
+  <header class="site-header">
     <slot>
       <div class="brand flex min-w-0 items-center gap-2 pr-2">
         <img class="shrink-0" :src="`/logo.svg#${appearance}`" width="32" height="32" alt="">
-        <bdi class="truncate" :title="instanceName">{{ siteName }}</bdi>
+        <bdi class="truncate ms-(--title-spacing)" :title="instanceName">{{ siteName }}</bdi>
       </div>
     </slot>
     <div class="flex shrink-0 items-center gap-1 sm:gap-3">
@@ -26,7 +26,7 @@ const { t } = useI18n()
         <span class="hidden sm:inline">{{ t(session.pending ? 'signingOut' : 'signOut') }}</span>
       </button>
       <button v-else-if="session.state === 'expired'" class="toolbar-button" :title="t('signInAgain')"
-              :aria-label="t('signInAgain')" @click="session.prompt = true">
+              :aria-label="t('signInAgain')" @click="session.requestLogin()">
         <LogIn :size="18" />
         <span class="hidden sm:inline">{{ t('signInAgain') }}</span>
       </button>

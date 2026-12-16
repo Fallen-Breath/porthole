@@ -56,6 +56,7 @@ func NewHandler(db *sql.DB, config Config, protected http.Handler) *Handler {
 		origins:   http.NewCrossOriginProtection(),
 	}
 	h.routes.HandleFunc("GET /api/auth/status", h.status)
+	protected = interruptWritesOnCancel(protected)
 	if config.Enabled {
 		h.routes.HandleFunc("POST /api/auth/login", h.login)
 		h.routes.HandleFunc("POST /api/auth/logout", h.logout)
@@ -197,6 +198,23 @@ func (h *Handler) requireSession(next http.Handler) http.Handler {
 			// A cancelled handler returning without a response would otherwise send 200.
 			panic(http.ErrAbortHandler)
 		}
+	})
+}
+
+// Run inside requireSession so normal session cleanup cannot interrupt a later response.
+func interruptWritesOnCancel(next http.Handler) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		done := make(chan struct{})
+		stop := context.AfterFunc(r.Context(), func() {
+			http.NewResponseController(w).SetWriteDeadline(time.Now())
+			close(done)
+		})
+		defer func() {
+			if !stop() {
+				<-done
+			}
+		}()
+		next.ServeHTTP(w, r)
 	})
 }
 

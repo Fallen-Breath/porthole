@@ -29,7 +29,7 @@ export interface DirectoryEntry {
 }
 
 export interface DirectoryListing {
-  root?: string // Returned when the server chose the starting directory.
+  root?: string // The server chose the start or simplified a root containing "." or "..".
   entries: DirectoryEntry[]
   incomplete: boolean
 }
@@ -58,7 +58,7 @@ export async function readDirectory(
     }
     const listing: DirectoryListing = await response.json()
     if (!Array.isArray(listing?.entries) || typeof listing.incomplete !== 'boolean') return 'unavailable'
-    if (!request && !listing.root?.startsWith('/')) return 'unavailable'
+    if ((!request || listing.root !== undefined) && !listing.root?.startsWith('/')) return 'unavailable'
     return listing
   } catch (cause) {
     signal.throwIfAborted()

@@ -2,7 +2,7 @@
 import { standardKeymap } from '@codemirror/commands'
 import { bracketMatching, foldGutter, foldKeymap, type LanguageDescription } from '@codemirror/language'
 import { highlightSelectionMatches } from '@codemirror/search'
-import { Compartment, EditorState } from '@codemirror/state'
+import { Compartment, EditorState, Transaction } from '@codemirror/state'
 import {
   drawSelection, EditorView, highlightActiveLine, highlightActiveLineGutter, keymap,
 } from '@codemirror/view'
@@ -62,14 +62,12 @@ onMounted(async () => {
     extensions: [
       EditorState.readOnly.of(true),
       EditorView.editable.of(false),
-      // On blur, CodeMirror's native select-all heuristic can turn a rendered
-      // range into a backward selection of the entire document.
+      // While unfocused, CodeMirror can read a displaced DOM selection after
+      // highlighting or infer a backward select-all. Keep select.pointer intact.
       EditorState.transactionFilter.of(tr => {
-        const next = tr.selection?.main
-        const { doc, selection } = tr.startState
-        if (next?.head === 0 && next.anchor === doc.length && !selection.main.empty &&
-            tr.isUserEvent('select') && !view.hasFocus) {
-          return [tr, { selection }]
+        if (!view.hasFocus && tr.selection && !tr.docChanged && !tr.effects.length &&
+            tr.annotation(Transaction.userEvent) === 'select') {
+          return []
         }
         return tr
       }),

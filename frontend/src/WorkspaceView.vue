@@ -6,8 +6,9 @@ import { useI18n } from 'vue-i18n'
 import SiteHeader from './SiteHeader.vue'
 import { session } from './auth/session'
 import FileWorkspace from './FileWorkspace.vue'
-import { displayPath, rootLocation, useDirectoryReader, type Directory } from './files/directory'
+import { displayPath, rootLocation, type Directory } from './files/directory'
 import DirectoryPicker from './files/DirectoryPicker.vue'
+import { useDirectoryReader } from './files/directoryRequests'
 import DirectorySwitcher from './home/DirectorySwitcher.vue'
 import FavoriteStar from './home/FavoriteStar.vue'
 import HomeView from './home/HomeView.vue'
@@ -44,8 +45,7 @@ watch(() => session.state, state => {
 function switchDirectory(next?: Directory) {
   cancelOpen()
   choosing.value = false
-  if (next && next.root === directory.value?.root) return
-  directory.value = next
+  if (next?.root !== directory.value?.root) directory.value = next
   if (next) recent.recordOpen(next.root)
   else loadHome()
 }
@@ -53,7 +53,7 @@ function switchDirectory(next?: Directory) {
 
 <template>
   <DialogRoot v-model:open="choosing">
-    <SiteHeader :class="{ 'workspace-header': directory }">
+    <SiteHeader>
       <div v-if="directory" class="flex min-w-0 items-center">
         <button class="shrink-0 min-h-(--control-size) pr-2" :title="t('home')" :aria-label="t('home')" @click="switchDirectory()">
           <img :src="`/logo.svg#${appearance}`" width="32" height="32" alt="">
