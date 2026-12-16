@@ -2,6 +2,7 @@
 {
   "extends": "@tsconfig/node26/tsconfig.json",
   "include": [
+    "src/**/__tests__/*.ts",
     "vite.config.*",
     "vitest.config.*",
     "cypress.config.*",

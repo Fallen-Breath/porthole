@@ -1,16 +1,21 @@
 package main
 
 import (
+	"encoding/json/v2"
+	"net/http"
+	"net/http/httptest"
 	"os"
 	"path/filepath"
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/Fallen-Breath/porthole/backend/internal/files"
 )
 
 func clearConfigEnv(t *testing.T) {
 	t.Helper()
-	for _, name := range []string{"LISTEN", "AUTH_ENABLED", "PASSWORD", "SESSION_DURATION", "COOKIE_SECURE"} {
+	for _, name := range []string{"LISTEN", "DEFAULT_DIRECTORY", "AUTH_ENABLED", "PASSWORD", "SESSION_DURATION", "COOKIE_SECURE"} {
 		key := "PORTHOLE_" + name
 		t.Setenv(key, "") // Restore the original environment at cleanup.
 		if err := os.Unsetenv(key); err != nil {
@@ -26,6 +31,38 @@ func configFile(t *testing.T, contents string) string {
 		t.Fatal(err)
 	}
 	return path
+}
+
+func TestDefaultDirectoryThroughSymlink(t *testing.T) {
+	clearConfigEnv(t)
+	t.Chdir(t.TempDir())
+	if err := os.MkdirAll("target/child", 0700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink("target/child", "link"); err != nil {
+		t.Fatal(err)
+	}
+	cfg, err := loadConfig(configFile(t, "default_directory: link/..\n"))
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	w := httptest.NewRecorder()
+	files.ListDirectory(cfg.DefaultDirectory)(w, httptest.NewRequest("GET", "/api/directory", nil))
+	var listing struct {
+		Root string `json:"root"`
+	}
+	if err := json.Unmarshal(w.Body.Bytes(), &listing); err != nil || w.Code != http.StatusOK {
+		t.Fatalf("initial listing returned HTTP %d, body=%s, err=%v", w.Code, w.Body, err)
+	}
+	got, err := os.Stat(listing.Root)
+	if err != nil {
+		t.Fatal(err)
+	}
+	want, err := os.Stat("target")
+	if err != nil || !os.SameFile(got, want) {
+		t.Fatalf("initial root %q does not refer to target, err=%v", listing.Root, err)
+	}
 }
 
 func TestAuthSettings(t *testing.T) {
