@@ -252,7 +252,7 @@ main.panel-wait {
   margin-bottom: max(150px, env(safe-area-inset-bottom));
 }
 
-.connection-notice, .folder-error {
+.folder-error {
   display: flex;
   align-items: center;
   flex-wrap: wrap;
@@ -262,7 +262,7 @@ main.panel-wait {
   font-size: 14px;
 }
 
-.folder-error button, .connection-notice button {
+.folder-error button {
   color: var(--accent);
   text-decoration: underline;
   min-height: 36px;

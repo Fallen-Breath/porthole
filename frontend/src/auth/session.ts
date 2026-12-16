@@ -1,4 +1,4 @@
-import { reactive, watch } from 'vue'
+import { reactive, shallowRef, watch } from 'vue'
 
 import { parseAuthState, readStatus, submitAuth, type AuthStatus } from '../api/auth'
 
@@ -7,7 +7,7 @@ type Notice = 'connection' | 'unavailable' | 'cookies' | 'incorrect'
 type Action = 'initial' | 'status' | 'sync' | 'login' | 'logout'
 
 const channel = new BroadcastChannel('porthole.session')
-let current: AbortController | undefined
+const current = shallowRef<AbortController>()
 let nextCheck: number | undefined
 
 // Passwords must not appear in the Pinia action timeline.
@@ -16,6 +16,9 @@ export const session = reactive({
   prompt: false,
   notice: undefined as Notice | undefined,
   pending: undefined as 'login' | 'logout' | undefined,
+  get busy() {
+    return !!current.value
+  },
   clearNotice() {
     session.notice = undefined
   },
@@ -55,8 +58,8 @@ function onPageShow(event: PageTransitionEvent) {
 
 function stopChecking() {
   window.clearTimeout(nextCheck)
-  current?.abort()
-  current = undefined
+  current.value?.abort()
+  current.value = undefined
 }
 
 function clearSession() {
@@ -73,10 +76,10 @@ function completeLogout() {
 }
 
 async function update(action: Action, password?: string) {
-  if (session.pending || (current && action === 'status')) return
+  if (session.pending || (session.busy && action === 'status')) return
   stopChecking()
-  current = new AbortController()
-  const { signal } = current
+  current.value = new AbortController()
+  const { signal } = current.value
   const previous = session.state
   if (previous === 'unavailable') session.state = 'checking'
 
@@ -121,7 +124,6 @@ async function update(action: Action, password?: string) {
       session.notice = writeFailure
     } else {
       session.notice = undefined
-      if (state === 'authenticated') nextCheck = window.setTimeout(resume, 30_000)
     }
 
     // Status observations are hints. Don't echo a check initiated by another tab.
@@ -132,7 +134,10 @@ async function update(action: Action, password?: string) {
   } finally {
     if (!signal.aborted) {
       session.pending = undefined
-      current = undefined
+      current.value = undefined
+      // TODO: With auto-refresh, coordinate HTTP failures and WebSocket reconnects to report
+      // each outage once, back off retries and recheck subscribed content per refresh settings.
+      if (session.state === 'authenticated') nextCheck = window.setTimeout(resume, 30_000)
     }
   }
 }

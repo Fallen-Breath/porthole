@@ -4,6 +4,7 @@ import { useI18n } from 'vue-i18n'
 
 import { session } from './auth/session'
 import { instanceName, siteName } from './instance'
+import ConnectionNotice from './notices/ConnectionNotice.vue'
 import { appearance } from './preferences'
 import PreferenceControls from './preferences/PreferenceControls.vue'
 
@@ -33,8 +34,6 @@ const { t } = useI18n()
       <PreferenceControls />
     </div>
   </header>
-  <div v-if="session.state === 'authenticated' && session.notice" role="alert" class="connection-notice">
-    {{ t(session.notice) }}
-    <button class="underline" @click="session.check()">{{ t('checkAgain') }}</button>
-  </div>
+  <ConnectionNotice v-if="session.state === 'authenticated' && session.notice"
+                    :message="t(session.notice)" :busy="session.busy" @retry="session.check()" />
 </template>
