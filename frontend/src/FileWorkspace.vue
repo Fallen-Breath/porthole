@@ -3,7 +3,7 @@ import { ArrowLeft, BookOpen, Files, History, LoaderCircle, PanelLeft, X } from 
 import {
   PopoverContent, PopoverPortal, PopoverRoot, PopoverTrigger, SplitterGroup, SplitterPanel, SplitterResizeHandle,
 } from 'reka-ui'
-import { computed, nextTick, ref, useTemplateRef, watch, watchPostEffect } from 'vue'
+import { computed, defineAsyncComponent, h, nextTick, ref, useTemplateRef, watch, watchPostEffect } from 'vue'
 import { useI18n } from 'vue-i18n'
 
 import HistoryActions from './HistoryActions.vue'
@@ -19,8 +19,17 @@ import { displayPath, type Directory, type DirectoryAction, type Location } from
 import { view } from './files/display'
 import type { RecentFiles as FileHistory } from './history'
 import RecentFiles from './reader/RecentFiles.vue'
-import SourceView from './reader/SourceView.vue'
 import { useFileOpening } from './reader/reader'
+
+// Start loading the reader while the user browses the directory.
+const sourceViewModule = import('./reader/SourceView.vue')
+const SourceView = defineAsyncComponent({
+  loader: () => sourceViewModule,
+  loadingComponent: () => h(LoaderCircle, {
+    class: 'm-auto animate-spin text-(--muted)',
+    size: 20,
+  }),
+})
 
 const props = defineProps<{ initial: Directory; recent: FileHistory }>()
 const { t } = useI18n()
