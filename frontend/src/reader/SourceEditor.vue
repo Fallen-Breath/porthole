@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { standardKeymap } from '@codemirror/commands'
-import { bracketMatching, foldGutter, foldKeymap, type LanguageDescription } from '@codemirror/language'
+import { bracketMatching, foldGutter, foldKeymap, foldState, type LanguageDescription } from '@codemirror/language'
 import { highlightSelectionMatches } from '@codemirror/search'
 import { Compartment, EditorState, Transaction } from '@codemirror/state'
 import {
@@ -9,21 +9,25 @@ import {
 import { onBeforeUnmount, onMounted, useTemplateRef, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
 
-import { indentation, jumpTo, numberGutter, tabSize, type sourceDocument } from './editor'
+import {
+  indentation, jumpTo, numberGutter, readingPosition, tabSize, type ReadingPosition, type sourceDocument,
+} from './editor'
 import { highlighting } from './syntax'
 
 const props = defineProps<{
   source: ReturnType<typeof sourceDocument>
+  initial?: ReadingPosition
   syntax: LanguageDescription | null
   wrap: boolean
 }>()
 const emit = defineEmits<{
   position: [line: number, column: number, selected: number]
+  save: [position: ReadingPosition]
   syntaxError: []
 }>()
 const { t, locale } = useI18n()
 const host = useTemplateRef('host')
-const { source, syntax } = props
+const { source, syntax, initial } = props
 const wrapping = new Compartment()
 const language = new Compartment()
 const labels = new Compartment()
@@ -56,9 +60,15 @@ defineExpose({ jump, focus })
 
 onMounted(async () => {
   const { doc, cursorPosition } = source
+  const parent = host.value!
+  const wrapWidth = props.wrap ? parent.clientWidth : 0
   view = new EditorView({
     doc,
-    parent: host.value!,
+    parent,
+    selection: initial?.selection,
+    scrollTo: initial && initial.wrapWidth !== wrapWidth
+      ? EditorView.scrollIntoView(initial.firstVisible, { y: 'start', x: 'start', yMargin: 0 })
+      : initial?.scroll,
     extensions: [
       EditorState.readOnly.of(true),
       EditorView.editable.of(false),
@@ -94,6 +104,7 @@ onMounted(async () => {
       foldGutter({
         domEventHandlers: { click: (_view, _line, event) => event.target === event.currentTarget },
       }),
+      initial ? foldState.init(() => initial.folds) : [],
       keymap.of([...standardKeymap, ...foldKeymap]),
       drawSelection(),
       highlightActiveLine(),
@@ -102,7 +113,7 @@ onMounted(async () => {
       bracketMatching(),
       indentation(source),
       highlighting,
-      language.of([]),
+      language.of(syntax?.support?.language ?? []),
       EditorView.clipboardOutputFilter.of((_, state) => source.copyText(state)),
       EditorView.updateListener.of(update => {
         if (update.selectionSet) emit('position', ...cursorPosition(update.state))
@@ -110,7 +121,7 @@ onMounted(async () => {
     ],
   })
   emit('position', ...cursorPosition(view.state))
-  if (!syntax) return
+  if (!syntax || syntax.support) return
   try {
     const support = await syntax.load()
     if (host.value) view.dispatch({ effects: language.reconfigure(support.language) })
@@ -128,7 +139,10 @@ watch(locale, () => {
   view.dispatch({ effects: labels.reconfigure(translations()) })
   view.dispatch({ effects: scroll })
 })
-onBeforeUnmount(() => view.destroy())
+onBeforeUnmount(() => {
+  emit('save', readingPosition(view))
+  view.destroy()
+})
 </script>
 
 <template>

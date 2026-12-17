@@ -1,7 +1,24 @@
+import { foldedRanges } from '@codemirror/language'
 import { countColumn, Text, type EditorState } from '@codemirror/state'
 import { Decoration, EditorView, lineNumbers, ViewPlugin, type ViewUpdate } from '@codemirror/view'
 
 export const tabSize = 4
+
+export function readingPosition(view: EditorView) {
+  const { left, top } = view.scrollDOM.getBoundingClientRect()
+  // Reading coordinates applies any pending scroll before we take the snapshot.
+  const firstVisible = view.posAtCoords({ x: left, y: top + view.defaultLineHeight / 2 }, false)
+  return {
+    selection: view.state.selection,
+    folds: foldedRanges(view.state),
+    scroll: view.scrollSnapshot(),
+    // A pixel offset within a wrapped line only applies to the same layout.
+    wrapWidth: view.lineWrapping ? view.dom.clientWidth : 0,
+    firstVisible,
+  }
+}
+
+export type ReadingPosition = ReturnType<typeof readingPosition>
 
 function needsNarrowTabs(line: string) {
   let count = 0

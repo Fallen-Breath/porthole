@@ -6,6 +6,7 @@ import { onLoginDismissed, session } from '../auth/session'
 import { displayPath } from '../files/directory'
 import { useNotices } from '../notices'
 import { preference } from '../preferences'
+import type { ReadingPosition } from './editor'
 
 export const wrap = preference('porthole.reader.wrap', [true, false], true)
 
@@ -15,7 +16,11 @@ interface OpenFile {
   item?: DirectoryEntry
 }
 
-export type Source = FileContent & OpenFile
+export interface Source extends FileContent {
+  path: string
+  item?: DirectoryEntry
+  position?: ReadingPosition
+}
 
 type ReadError = FileReadError | 'connection' | 'unavailable'
 
@@ -31,9 +36,12 @@ function fileError(error: ReadError) {
   }
 }
 
-export function useFileOpening(root: string, opened: (file: Source) => void) {
+export function useFileOpening(
+  root: string,
+  current: (path: string) => Source | undefined,
+  opened: (file: Source, fromRecent: boolean) => void,
+) {
   const notices = useNotices()
-  const source = shallowRef<Source>()
   const pending = shallowRef<OpenFile>()
   const unsupported = shallowRef<{ path: string; item?: DirectoryEntry; message: string; size?: number }>()
   const recentFailure = shallowRef<{ path: string; message: string }>()
@@ -65,7 +73,7 @@ export function useFileOpening(root: string, opened: (file: Source) => void) {
     if (state !== 'authenticated' && state !== 'disabled') return
 
     const { path, fromRecent } = target
-    const previous = source.value?.path === path ? source.value : undefined
+    const previous = current(path)
     const controller = new AbortController()
     onCleanup(() => controller.abort())
     const { signal } = controller
@@ -76,8 +84,8 @@ export function useFileOpening(root: string, opened: (file: Source) => void) {
 
       pending.value = undefined
       if (result === 'unchanged' || (typeof result !== 'string' && 'text' in result)) {
-        source.value = result === 'unchanged' ? { ...previous!, fromRecent, item: target.item } : { ...result, ...target }
-        opened(source.value)
+        const content = result === 'unchanged' ? previous! : result
+        opened({ ...content, path, item: target.item }, fromRecent)
         return
       }
 
@@ -95,5 +103,5 @@ export function useFileOpening(root: string, opened: (file: Source) => void) {
     }
   })
 
-  return { source, pending, unsupported, recentFailure, open, cancel, cancelRecent }
+  return { pending, unsupported, recentFailure, open, cancel, cancelRecent }
 }

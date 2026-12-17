@@ -37,7 +37,8 @@ export function fileIcon(entry: DirectoryEntry | string, expanded = false) {
 }
 
 // Keep the opening position even if a virtual row is replaced while the panel is open.
-export function actionAnchor(event: MouseEvent) {
+export function actionAnchor(event: MouseEvent | KeyboardEvent) {
+  if (event instanceof KeyboardEvent) return (event.currentTarget as HTMLElement).getBoundingClientRect()
   const pointer = event instanceof PointerEvent ? event.pointerType : ''
   if (pointer === 'touch' || (!pointer && event.detail && matchMedia('(pointer: coarse)').matches)) return
   if (event.type === 'contextmenu') return new DOMRect(event.clientX, event.clientY, 0, 0)

@@ -3,6 +3,7 @@ import { ArrowUp, ChevronRight, FoldVertical, RefreshCw, X } from '@lucide/vue'
 import { computed, onMounted, onUnmounted, useTemplateRef, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
 
+import { scrollHorizontally } from '../scroll'
 import { childOf, displayPath, rootLocation, type Location } from './directory'
 
 const props = defineProps<{ location: Location; absolute?: boolean; busy: boolean; tree?: boolean }>()
@@ -39,16 +40,6 @@ function showCurrent() {
   if (trail.value) trail.value.scrollLeft = trail.value.scrollWidth
 }
 
-function scrollPath(event: WheelEvent) {
-  const path = trail.value
-  if (!path || event.ctrlKey || event.shiftKey || event.deltaX || !event.deltaY) return
-  const unit = event.deltaMode === WheelEvent.DOM_DELTA_LINE ? 16
-    : event.deltaMode === WheelEvent.DOM_DELTA_PAGE ? path.clientWidth : 1
-  const previous = path.scrollLeft
-  path.scrollLeft += event.deltaY * unit
-  if (path.scrollLeft !== previous) event.preventDefault()
-}
-
 const resize = new ResizeObserver(showCurrent)
 onMounted(() => resize.observe(trail.value!))
 onUnmounted(() => resize.disconnect())
@@ -65,7 +56,7 @@ watch(steps, showCurrent, { flush: 'post' })
             @click="parent && emit('navigate', parent, 'up')">
       <ArrowUp :size="19" />
     </button>
-    <nav ref="trail" :aria-label="t('folderPath')" @wheel="scrollPath">
+    <nav ref="trail" :aria-label="t('folderPath')" @wheel="scrollHorizontally">
       <template v-for="({ name, target }, index) in steps" :key="index">
         <ChevronRight v-if="index" :size="14" aria-hidden="true" />
         <span v-if="index === steps.length - 1" aria-current="location">{{ displayPath(name) }}</span>

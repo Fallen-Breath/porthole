@@ -1,0 +1,66 @@
+<script setup lang="ts">
+import { ArrowDown, ArrowLeft, ArrowRight, ArrowUp, CopyMinus, ListX, Pin, PinOff, X } from '@lucide/vue'
+import { computed } from 'vue'
+import { useI18n } from 'vue-i18n'
+
+import type { CloseTabs, ReadingTab } from './tabs'
+
+const props = defineProps<{ tabs: ReadingTab[]; tab: ReadingTab; vertical?: boolean }>()
+const emit = defineEmits<{
+  dismiss: []
+  pin: [tab: ReadingTab]
+  move: [tab: ReadingTab, index: number]
+  close: [tab: ReadingTab, mode: CloseTabs]
+}>()
+const { t } = useI18n()
+const index = computed(() => props.tabs.indexOf(props.tab))
+</script>
+
+<template>
+  <div class="tab-actions" @click="emit('dismiss')">
+    <button @click="emit('pin', tab)">
+      <component :is="tab.pinned ? PinOff : Pin" :size="17" />{{ t(tab.pinned ? 'unpinTab' : 'pinTab') }}
+    </button>
+    <button :disabled="index === 0" @click="emit('move', tab, index - 1)">
+      <component :is="vertical ? ArrowUp : ArrowLeft" :size="17" />{{ t(vertical ? 'moveUp' : 'moveTabLeft') }}
+    </button>
+    <button :disabled="index === tabs.length - 1" @click="emit('move', tab, index + 1)">
+      <component :is="vertical ? ArrowDown : ArrowRight" :size="17" />{{ t(vertical ? 'moveDown' : 'moveTabRight') }}
+    </button>
+    <hr>
+    <button @click="emit('close', tab, 'one')"><X :size="17" />{{ t('closeTab') }}</button>
+    <button :disabled="!tabs.some(other => other !== tab && !other.pinned)" @click="emit('close', tab, 'others')">
+      <CopyMinus :size="17" />{{ t('closeOtherTabs') }}
+    </button>
+    <button :disabled="!tabs.some(other => !other.pinned)" @click="emit('close', tab, 'all')">
+      <ListX :size="17" />{{ t('closeAllTabs') }}
+    </button>
+  </div>
+</template>
+
+<style scoped>
+.tab-actions {
+  overflow-y: auto;
+  overscroll-behavior: contain;
+}
+
+button {
+  display: flex;
+  align-items: center;
+  width: 100%;
+  min-height: var(--control-size);
+  gap: 13px;
+  padding-inline: 12px;
+  border-radius: 9px;
+  font-size: 15px;
+}
+
+button svg { color: var(--muted); }
+hr { margin: 5px 10px; border-color: var(--border); }
+button:disabled { cursor: default; opacity: .5; }
+button:focus-visible { outline-offset: -2px; }
+
+@media (hover: hover) {
+  button:hover:not(:disabled) { color: var(--accent); background: var(--soft); }
+}
+</style>

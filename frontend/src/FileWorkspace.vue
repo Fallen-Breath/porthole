@@ -1,25 +1,30 @@
 <script setup lang="ts">
-import { ArrowLeft, BookOpen, Files, History, LoaderCircle, PanelLeft, X } from '@lucide/vue'
+import { ArrowLeft, BookOpen, Ellipsis, Files, History, LoaderCircle, PanelLeft, X } from '@lucide/vue'
 import {
   PopoverContent, PopoverPortal, PopoverRoot, PopoverTrigger, SplitterGroup, SplitterPanel, SplitterResizeHandle,
 } from 'reka-ui'
-import { computed, defineAsyncComponent, h, nextTick, ref, useTemplateRef, watch, watchPostEffect } from 'vue'
+import { computed, defineAsyncComponent, h, nextTick, ref, shallowRef, useTemplateRef, watch, watchPostEffect } from 'vue'
 import { useI18n } from 'vue-i18n'
 
 import HistoryActions from './HistoryActions.vue'
 import type { DirectoryEntry } from './api/directory'
 import { session } from './auth/session'
 import DirectoryList from './files/DirectoryList.vue'
+import FileActionPanel from './files/FileActionPanel.vue'
 import FileActions from './files/FileActions.vue'
 import FileOptions from './files/FileOptions.vue'
 import PathBar from './files/PathBar.vue'
 import RefreshFailure from './files/RefreshFailure.vue'
 import { useFileBrowser } from './files/browser'
 import { displayPath, type Directory, type DirectoryAction, type Location } from './files/directory'
-import { view } from './files/display'
+import { actionAnchor, view } from './files/display'
 import type { RecentFiles as FileHistory } from './history'
 import RecentFiles from './reader/RecentFiles.vue'
 import { useFileOpening } from './reader/reader'
+import OpenFiles from './tabs/OpenFiles.vue'
+import TabActions from './tabs/TabActions.vue'
+import TabBar from './tabs/TabBar.vue'
+import { showTabBar, useTabs, type CloseTabs, type ReadingTab } from './tabs/tabs'
 
 // Start loading the reader while the user browses the directory.
 const sourceViewModule = import('./reader/SourceView.vue')
@@ -51,11 +56,22 @@ const defaultSidebarWidth = computed(() => Math.min(360, Math.max(320, width.val
 const panelWidth = computed(() => panel.value?.getSize() ?? defaultSidebarWidth.value)
 let sidebarWidth: number | undefined
 
-const { source, pending, recentFailure, unsupported, open, cancel: cancelFile, cancelRecent } = useFileOpening(root, file => {
-  if (file.fromRecent) recentPopover.value = false
-  page.value = 'source'
-  props.recent.recordOpen(file.path)
-})
+const { tabs, active, find, show, activate, move, togglePin, close, setLimit } = useTabs()
+const source = computed(() => active.value?.source)
+const tabBar = useTemplateRef('tabBar')
+const menu = shallowRef<{ tab: ReadingTab; anchor?: DOMRect }>()
+let fromRecent = false
+const { pending, recentFailure, unsupported, open, cancel: cancelFile, cancelRecent } = useFileOpening(
+  root,
+  path => find(path)?.source,
+  (file, recent) => {
+    show(file)
+    fromRecent = recent
+    if (recent) recentPopover.value = false
+    page.value = 'source'
+    props.recent.recordOpen(file.path)
+  },
+)
 const recentVisible = computed(() => wide.value ? recentPopover.value : page.value === 'recent')
 const recentList = computed(() => ({
   visible: recentVisible.value,
@@ -65,8 +81,9 @@ const recentList = computed(() => ({
   pending: pending.value?.fromRecent ? pending.value.path : undefined,
   failure: recentFailure.value,
 }))
-const fileName = computed(() => source.value && displayPath(source.value.path.split('/').pop()!))
-const visibleFileName = computed(() => wide.value || page.value === 'source' ? fileName.value : undefined)
+const readingVisible = computed(() => wide.value || page.value === 'source')
+const visibleFileName = computed(() => readingVisible.value && source.value
+  ? displayPath(source.value.path.split('/').pop()!) : undefined)
 defineExpose({ visibleFileName })
 
 // A smaller window can temporarily constrain the sidebar. Only user resizing changes the preferred width.
@@ -96,6 +113,7 @@ watchPostEffect(onCleanup => {
 
 watch(wide, () => {
   recentPopover.value = false
+  menu.value = undefined
   page.value = source.value ? 'source' : 'files'
 })
 
@@ -125,7 +143,7 @@ function fold(path: string) {
 }
 
 function back() {
-  if (page.value === 'source' && source.value?.fromRecent) page.value = 'recent'
+  if (page.value === 'source' && fromRecent) page.value = 'recent'
   else files()
 }
 
@@ -135,7 +153,9 @@ function locateSource() {
 }
 
 function read() {
-  if (page.value === 'files') page.value = source.value ? 'source' : 'recent'
+  if (page.value !== 'files') return
+  fromRecent = false
+  page.value = source.value ? 'source' : 'recent'
 }
 
 function openFile(path: string, item: DirectoryEntry) {
@@ -145,6 +165,22 @@ function openFile(path: string, item: DirectoryEntry) {
 
 function openRecent(path: string) {
   open({ path, fromRecent: true })
+}
+
+function selectTab(tab: ReadingTab) {
+  cancelFile()
+  if (tab !== active.value) activate(tab)
+}
+
+function closeTab(tab: ReadingTab, mode: CloseTabs = 'one') {
+  if (mode !== 'one' || pending.value?.path === tab.source.path) cancelFile()
+  close(tab, mode)
+  if (!wide.value && !active.value) back()
+  else if (menu.value && !tabs.value.includes(menu.value.tab)) nextTick(() => tabBar.value?.focusActive())
+}
+
+function showMenu(tab: ReadingTab, event: MouseEvent | KeyboardEvent) {
+  menu.value = { tab, anchor: actionAnchor(event) }
 }
 </script>
 
@@ -186,12 +222,18 @@ function openRecent(path: string) {
             </button>
           </template>
           <template v-else>
-            <div v-if="source" class="source-name" :title="displayPath(source.path)">
-              <bdi>{{ fileName }}</bdi>
-              <small v-if="source.path.includes('/')"><bdi>{{ displayPath(source.path.slice(0, source.path.lastIndexOf('/'))) }}</bdi></small>
-            </div>
+            <OpenFiles v-if="active" v-slot="{ tab, dismiss }" :tabs="tabs" :active="active" :wide="wide"
+                       @select="selectTab" @limit="setLimit" @menu="showMenu">
+              <TabActions :tabs="tabs" :tab="tab" vertical @dismiss="dismiss"
+                          @pin="togglePin" @move="move" @close="closeTab" />
+            </OpenFiles>
+            <button v-if="wide && active" class="toolbar-button ml-auto" :aria-label="t('tabActions')" :title="t('tabActions')"
+                    @click="showMenu(active, $event)">
+              <Ellipsis :size="19" />
+            </button>
             <PopoverRoot v-if="wide" v-model:open="recentPopover">
-              <PopoverTrigger class="toolbar-button ml-auto" :title="t('recentFiles')" :aria-label="t('recentFiles')">
+              <PopoverTrigger class="toolbar-button" :class="{ 'ml-auto': !active }"
+                              :title="t('recentFiles')" :aria-label="t('recentFiles')">
                 <History :size="18" />
               </PopoverTrigger>
               <PopoverPortal>
@@ -205,14 +247,16 @@ function openRecent(path: string) {
                 </PopoverContent>
               </PopoverPortal>
             </PopoverRoot>
-            <button v-else class="toolbar-button" :title="t('recentFiles')" :aria-label="t('recentFiles')" @click="page = 'recent'">
+            <button v-else class="toolbar-button ml-auto" :title="t('recentFiles')" :aria-label="t('recentFiles')" @click="page = 'recent'">
               <History :size="18" />
             </button>
           </template>
         </header>
 
         <RecentFiles v-if="!wide" v-bind="recentList" @open="openRecent" @cancel="cancelRecent" />
-        <SourceView v-if="source" v-show="page !== 'recent'" :key="source.path + ':' + source.version"
+        <TabBar v-if="wide && active && showTabBar" ref="tabBar" :tabs="tabs" :active="active"
+                @select="selectTab" @move="move" @close="closeTab" @menu="showMenu" />
+        <SourceView v-if="source && readingVisible" :key="source.path + ':' + source.version"
                     :root="root" :source="source" @locate="locateSource" />
       </SplitterPanel>
     </SplitterGroup>
@@ -232,6 +276,11 @@ function openRecent(path: string) {
     </nav>
     <FileActions v-if="unsupported" :location="{ root, path: unsupported.path }" :item="unsupported.item"
                  :message="unsupported.message" :size="unsupported.size" @close="cancelFile" />
+    <FileActionPanel v-if="menu && tabs.includes(menu.tab)" :name="menu.tab.source.path" :anchor="menu.anchor"
+                     @close="menu = undefined">
+      <TabActions :tabs="tabs" :tab="menu.tab" @dismiss="menu = undefined"
+                  @pin="togglePin" @move="move" @close="closeTab" />
+    </FileActionPanel>
   </main>
 </template>
 
@@ -285,7 +334,7 @@ function openRecent(path: string) {
   border-bottom: 1px solid var(--border);
 }
 
-h2, .source-name {
+h2 {
   min-width: 0;
   flex: 1;
   font-size: 15px;
@@ -318,18 +367,11 @@ h2, .source-name {
   font-size: 14px;
 }
 
-.source-name bdi, .opening bdi {
+.opening bdi {
   display: block;
   white-space: pre;
   overflow-x: auto;
   scrollbar-width: none;
-}
-
-.source-name small {
-  display: block;
-  font-size: 12px;
-  font-weight: 400;
-  color: var(--muted);
 }
 
 .opening {

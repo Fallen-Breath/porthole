@@ -81,8 +81,8 @@ function afterJump(event: Event) {
 
 <template>
   <section class="source-view">
-    <SourceEditor ref="editor" :source="content" :syntax="syntax" :wrap="wrap"
-                  @position="position"
+    <SourceEditor ref="editor" :source="content" :initial="source.position" :syntax="syntax" :wrap="wrap"
+                  @position="position" @save="source.position = $event"
                   @syntax-error="notices.show('syntax', { message: 'syntaxError' })" />
     <footer class="tools density-aware">
       <DialogRoot v-model:open="jumping">
