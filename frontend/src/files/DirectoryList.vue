@@ -20,7 +20,8 @@ const props = defineProps<{
   reading: ReadonlyMap<string, unknown>
   folderPrefix?: string
   cursor: string
-  opening?: string
+  opening?: readonly string[]
+  canSplit?: boolean
   revealedPath?: string
 }>()
 const emit = defineEmits<{
@@ -28,7 +29,7 @@ const emit = defineEmits<{
   collapse: [path: string]
   retryRefresh: [path: string]
   moveCursor: [path: string, source?: 'focus']
-  open: [path: string, item: DirectoryEntry]
+  open: [path: string, item: DirectoryEntry, other?: boolean]
 }>()
 const { t } = useI18n()
 const notices = useNotices()
@@ -194,7 +195,8 @@ function keydown(event: KeyboardEvent) {
 
 <template>
   <div class="directory-list">
-    <FileActions v-if="actions" v-bind="actions" @close="actions = undefined" />
+    <FileActions v-if="actions" v-bind="actions" :can-split="canSplit"
+                 @split="emit('open', actions.location.path, actions.item, true)" @close="actions = undefined" />
     <div v-if="filtered" class="empty" role="status">
       {{ t('onlyHidden') }}
       <button class="toolbar-button" @click="showHidden = true">{{ t('showHidden') }}</button>
@@ -216,7 +218,7 @@ function keydown(event: KeyboardEvent) {
         <div :style="{ height: list.getTotalSize() + 'px' }">
           <FileEntry v-for="{ slot, row } in visible" :id="id + '-' + slot.index" :key="row.path"
                      :row="row" :tree="tree" :class="{ dense: compactDensity }" :selecting="selecting" :active="slot.index === active"
-                     :selected="slot.index === active ? selected : ''" :busy="reading.has(row.path) || opening === row.path"
+                     :selected="slot.index === active ? selected : ''" :busy="reading.has(row.path) || !!opening?.includes(row.path)"
                      :style="{ height: slot.size + 'px', transform: 'translateY(' + slot.start + 'px)' }"
                      @enter="enter(row)" @select="select" @actions="showActions"
                      @retry-refresh="emit('retryRefresh', $event)" />

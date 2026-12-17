@@ -1,0 +1,139 @@
+<script lang="ts">
+import { LoaderCircle } from '@lucide/vue'
+import { defineAsyncComponent, h } from 'vue'
+
+// Begin fetching the editor while the directory is still visible.
+const sourceViewModule = import('../reader/SourceView.vue')
+const SourceView = defineAsyncComponent({
+  loader: () => sourceViewModule,
+  loadingComponent: () => h(LoaderCircle, { class: 'm-auto animate-spin text-(--muted)', size: 20 }),
+})
+</script>
+
+<script setup lang="ts">
+import { nextTick, shallowRef, useTemplateRef, watch } from 'vue'
+
+import FileActionPanel from '../files/FileActionPanel.vue'
+import { actionAnchor } from '../files/display'
+import type { Source } from '../reader/reader'
+import OpenFiles from './OpenFiles.vue'
+import TabActions from './TabActions.vue'
+import TabBar from './TabBar.vue'
+import type { CloseTabs, ReadingTab, TabGroup } from './tabs'
+
+const props = defineProps<{
+  root: string
+  group: TabGroup
+  otherTabs: ReadingTab[]
+  wide: boolean
+  current: boolean
+  split: boolean
+  tools: HTMLElement | null
+}>()
+const emit = defineEmits<{
+  activate: []
+  select: [tab: ReadingTab]
+  close: [tab: ReadingTab, mode: CloseTabs]
+  split: [source: Source]
+  limit: [limit: number]
+  locate: []
+}>()
+const tabBar = useTemplateRef('tabBar')
+const reader = useTemplateRef('reader')
+const menu = shallowRef<{ tab: ReadingTab; anchor?: DOMRect }>()
+
+function showMenu(tab: ReadingTab, event: MouseEvent | KeyboardEvent) {
+  menu.value = { tab, anchor: actionAnchor(event) }
+}
+
+function selectTab(tab: ReadingTab) {
+  // Reselecting the current file should reveal its tab even after a manual scroll.
+  if (tab === props.group.active) tabBar.value?.showActive()
+  emit('select', tab)
+}
+
+function closeTab(tab: ReadingTab, mode: CloseTabs = 'one') {
+  emit('close', tab, mode)
+  if (menu.value && !props.group.tabs.includes(menu.value.tab)) nextTick(() => tabBar.value?.focusActive())
+}
+
+function openInOtherPane(tab: ReadingTab) {
+  const source = tab.source
+  const position = tab === props.group.active ? reader.value?.snapshot() : source.position
+  emit('split', { ...source, position })
+}
+
+watch(() => props.wide, () => { menu.value = undefined })
+watch(() => props.group.tabs, tabs => {
+  if (menu.value && !tabs.includes(menu.value.tab)) menu.value = undefined
+})
+</script>
+
+<template>
+  <div class="reading-pane" :class="{ current: split && current }">
+    <header class="pane-title density-aware">
+      <slot name="start" />
+      <div class="pane-files" @pointerdown="emit('activate')" @keydown="emit('activate')">
+        <template v-if="group.active">
+          <OpenFiles v-slot="{ tab, dismiss, close }" :tabs="group.tabs" :active="group.active" :wide="wide"
+                     @select="selectTab" @close="closeTab" @limit="emit('limit', $event)">
+            <TabActions :tabs="group.tabs" :tab="tab" vertical @dismiss="dismiss"
+                        @split="close(); openInOtherPane($event)"
+                        @pin="group.togglePin" @move="group.move" @close="closeTab" />
+          </OpenFiles>
+          <TabBar ref="tabBar" :tabs="group.tabs" :other-tabs="otherTabs" :active="group.active"
+                  :class="{ inactive: split && !current }" @select="selectTab"
+                  @move="group.move" @close="closeTab" @menu="showMenu" />
+        </template>
+      </div>
+      <slot name="end" :open="openInOtherPane" />
+    </header>
+    <SourceView v-if="group.active" ref="reader" :key="group.active.source.path + ':' + group.active.source.version"
+                :root="root" :source="group.active.source" :tools="current ? tools : null"
+                @pointerdown="emit('activate')" @focusin="emit('activate')" @locate="emit('locate')"
+                @split="openInOtherPane(group.active)" />
+    <FileActionPanel v-if="menu" :name="menu.tab.source.path" :anchor="menu.anchor" @close="menu = undefined">
+      <TabActions :tabs="group.tabs" :tab="menu.tab" @dismiss="menu = undefined" @split="openInOtherPane"
+                  @pin="group.togglePin" @move="group.move" @close="closeTab" />
+    </FileActionPanel>
+  </div>
+</template>
+
+<style scoped>
+.reading-pane {
+  display: flex;
+  flex-direction: column;
+  height: 100%;
+  min-height: 0;
+  container: pane / inline-size;
+}
+
+.pane-title, .pane-files {
+  display: flex;
+  align-items: center;
+}
+
+.pane-title {
+  position: relative;
+  flex: 0 0 var(--workspace-bar-height);
+  padding-inline: 4px;
+  border-bottom: 1px solid var(--border);
+  background: var(--page);
+}
+
+.pane-files {
+  min-width: 0;
+  flex: 1;
+  align-self: stretch;
+}
+
+.current .pane-title::before {
+  content: '';
+  position: absolute;
+  inset-block: 8px;
+  left: 0;
+  width: 3px;
+  border-radius: 0 3px 3px 0;
+  background: var(--accent);
+}
+</style>

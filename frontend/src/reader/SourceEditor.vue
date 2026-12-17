@@ -56,7 +56,11 @@ function focus() {
   view.focus()
 }
 
-defineExpose({ jump, focus })
+function snapshot() {
+  return readingPosition(view)
+}
+
+defineExpose({ jump, focus, snapshot })
 
 onMounted(async () => {
   const { doc, cursorPosition } = source
@@ -140,7 +144,7 @@ watch(locale, () => {
   view.dispatch({ effects: scroll })
 })
 onBeforeUnmount(() => {
-  emit('save', readingPosition(view))
+  emit('save', snapshot())
   view.destroy()
 })
 </script>

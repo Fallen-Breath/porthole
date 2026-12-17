@@ -8,7 +8,7 @@ import { fileIcon } from '../files/display'
 import { scrollHorizontally } from '../scroll'
 import type { ReadingTab } from './tabs'
 
-const props = defineProps<{ tabs: ReadingTab[]; active: ReadingTab }>()
+const props = defineProps<{ tabs: ReadingTab[]; otherTabs: ReadingTab[]; active: ReadingTab }>()
 const emit = defineEmits<{
   select: [tab: ReadingTab]
   close: [tab: ReadingTab]
@@ -19,12 +19,13 @@ const { t } = useI18n()
 const bar = useTemplateRef('bar')
 
 const labels = computed(() => {
-  const paths = props.tabs.map(tab => tab.source.path.split('/'))
-  return props.tabs.map((tab, index) => {
-    const parts = paths[index]!
+  // The same file can be open in both panes. Only distinct paths need disambiguation.
+  const paths = new Map([...props.tabs, ...props.otherTabs].map(({ source }) => [source.path, source.path.split('/')]))
+  return props.tabs.map(tab => {
+    const parts = paths.get(tab.source.path)!
     // Show one component beyond the longest shared suffix, including the file name.
     let depth = 0
-    for (const other of paths) {
+    for (const other of paths.values()) {
       if (parts === other) continue
       let shared = 0
       while (shared < parts.length && parts.at(-1 - shared) === other.at(-1 - shared)) shared++
@@ -42,7 +43,11 @@ function showActive() {
 const resize = new ResizeObserver(showActive)
 onMounted(() => resize.observe(bar.value!))
 onUnmounted(() => resize.disconnect())
-watch([labels, () => props.active], showActive, { flush: 'post' })
+watch([labels, () => props.active], ([next, active], [previous, lastActive]) => {
+  // Only a changed directory hint in this strip warrants scrolling on behalf of the other pane.
+  if (active !== lastActive || next.some(({ tab, directory }, index) =>
+    tab !== previous[index]?.tab || directory !== previous[index]?.directory)) showActive()
+}, { flush: 'post' })
 
 function keydown(event: KeyboardEvent, index: number) {
   if (event.altKey || event.ctrlKey || event.metaKey) return
@@ -67,7 +72,7 @@ function focusActive() {
   bar.value?.querySelector<HTMLElement>('[aria-current]')?.focus()
 }
 
-defineExpose({ focusActive })
+defineExpose({ focusActive, showActive })
 
 function close(event: MouseEvent, tab: ReadingTab) {
   emit('close', tab)
@@ -79,7 +84,8 @@ const insertion = ref<number>()
 
 function prepareDrag(event: PointerEvent) {
   const button = event.currentTarget as HTMLButtonElement
-  button.draggable = event.pointerType === 'mouse'
+  const other = bar.value?.querySelector<HTMLElement>('.tab:not(.active)')
+  button.draggable = event.pointerType === 'mouse' && !!other?.offsetWidth
 }
 
 function startDrag(event: DragEvent, tab: ReadingTab) {
@@ -116,7 +122,7 @@ function drop(event: DragEvent) {
 </script>
 
 <template>
-  <nav ref="bar" class="tab-bar density-aware" :aria-label="t('readingTabs')" @wheel="scrollHorizontally"
+  <nav ref="bar" class="tab-bar" :aria-label="t('readingTabs')" @wheel="scrollHorizontally"
        @dragover="dragOver" @drop="drop" @dragend="endDrag">
     <div v-for="({ tab, name, directory, path }, index) in labels" :key="tab.source.path"
          class="tab" :class="{ active: tab === active, before: insertion === index, after: insertion === index + 1 }"
@@ -124,9 +130,12 @@ function drop(event: DragEvent) {
       <button class="select" :aria-current="tab === active || undefined" :tabindex="tab === active ? 0 : -1"
               :title="path" :aria-label="path" :aria-description="tab.pinned ? t('pinned') : undefined"
               @click="emit('select', tab)" @pointerdown="prepareDrag" @dragstart="startDrag($event, tab)">
-        <component :is="tab.pinned ? Pin : fileIcon(tab.source.path)" :size="16" class="shrink-0" />
-        <bdi>{{ name }}</bdi>
-        <bdi v-if="directory" class="directory">{{ directory }}</bdi>
+        <component :is="tab.pinned ? Pin : fileIcon(tab.source.path)" :size="16" class="shrink-0"
+                   :class="{ pin: tab.pinned }" />
+        <span>
+          <bdi>{{ name }}</bdi>
+          <bdi v-if="directory" class="directory">{{ directory }}</bdi>
+        </span>
       </button>
       <button class="close" :tabindex="tab === active ? 0 : -1" :title="t('closeTab')"
               :aria-label="t('closeTab') + ' ' + path" @click="close($event, tab)">
@@ -138,14 +147,16 @@ function drop(event: DragEvent) {
 
 <style scoped>
 .tab-bar {
+  container-type: inline-size;
   display: flex;
-  flex: none;
+  flex: 1;
+  align-self: stretch;
+  min-width: 0;
   overflow-x: auto;
   overscroll-behavior-x: contain;
   scrollbar-width: none;
-  background: var(--page);
   color: var(--muted);
-  border-bottom: 1px solid var(--border);
+  border-left: 1px solid var(--border);
 }
 
 .tab {
@@ -162,6 +173,11 @@ function drop(event: DragEvent) {
   box-shadow: inset 0 2px var(--accent);
 }
 
+.inactive .tab.active {
+  color: var(--ink);
+  box-shadow: inset 0 2px var(--input-border);
+}
+
 button:focus-visible {
   outline-offset: -3px;
 }
@@ -172,18 +188,21 @@ button:focus-visible {
   min-width: 0;
   gap: 6px;
   padding-left: 10px;
+  text-align: left;
   font-size: 14px;
+  line-height: 17px;
 }
 
+.select span { min-width: 0; }
+
 bdi {
+  display: block;
   white-space: pre;
   overflow: hidden;
   text-overflow: ellipsis;
 }
 
 .directory {
-  flex: none;
-  max-width: 50%;
   font-size: 12px;
   color: var(--muted);
 }
@@ -197,9 +216,38 @@ bdi {
   color: var(--muted);
 }
 
+.close svg {
+  box-sizing: content-box;
+  padding: 4px;
+  border-radius: 6px;
+}
+
+/* Use the pane width so stacked panes show the same layout despite different tools. */
+@container pane (width < 440px) {
+  .tab:not(.active), .select svg:not(.pin) { display: none; }
+  .tab.active { flex: 1; min-width: 0; max-width: none; }
+  .select { flex: 1; }
+  .select:not(:has(.pin)) { padding-left: 16px; }
+
+  bdi:only-child {
+    display: -webkit-box;
+    white-space: pre-wrap;
+    overflow-wrap: anywhere;
+    -webkit-line-clamp: 2;
+    -webkit-box-orient: vertical;
+  }
+}
+
+/* The list still has a close button when the pane tools leave little room. */
+@container (width < 110px) {
+  .close, .select svg { display: none; }
+  .select { padding-inline: 16px 4px; }
+}
+
 @media (hover: hover) {
   .tab:not(.active):hover { background: var(--soft); }
-  .close:hover { background: var(--selected); color: var(--accent); }
+  .close:hover { color: var(--accent); }
+  .close:hover svg { background: color-mix(in srgb, currentColor 16%, transparent); }
 }
 
 .before::before, .after:last-child::after {

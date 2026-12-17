@@ -1,6 +1,6 @@
 <script setup lang="ts">
-import { ArrowRight, Check, Copy, Download, LoaderCircle } from '@lucide/vue'
-import { nextTick, ref, useTemplateRef, watch } from 'vue'
+import { ArrowRight, Check, Columns2, Copy, Download, LoaderCircle } from '@lucide/vue'
+import { computed, nextTick, ref, useTemplateRef, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
 
 import type { DirectoryEntry } from '../api/directory'
@@ -13,15 +13,17 @@ import FileActionPanel from './FileActionPanel.vue'
 
 const props = defineProps<{
   anchor?: DOMRect
+  canSplit?: boolean
   item?: DirectoryEntry
   location: Location
   message?: string
   size?: number
 }>()
-const emit = defineEmits<{ close: [] }>()
+const emit = defineEmits<{ close: []; split: [] }>()
 const { t } = useI18n()
 const name = props.item?.name ?? props.location.path.split('/').pop()!
 const folder = props.item && isFolder(props.item)
+const file = computed(() => !props.item || (props.item.info?.kind === 'file' && !props.item.error))
 const bytes = props.size ?? props.item?.info?.size
 const size = bytes === undefined ? '' : formatSize(bytes)
 const copies = [
@@ -92,6 +94,9 @@ watch([downloading, () => session.state], async ([active, state], _, onCleanup) 
       <p v-else-if="item && missingLinkTarget(item)" class="text-(--warning)">{{ t('targetMissing') }}</p>
       <p v-else-if="item?.error" class="text-(--error)">{{ t('folderError.' + item.error) }}</p>
     </div>
+    <button v-if="canSplit && file" class="action" @click="emit('split'); emit('close')">
+      <Columns2 :size="17" />{{ t('openInOtherPane') }}
+    </button>
     <button v-for="{ key, value } in copies" :key="key" class="action" :aria-label="t(key)" @click="copy(key, value)">
       <Check v-if="copied === key" :size="17" class="text-(--accent)" />
       <Copy v-else :size="17" />
@@ -105,7 +110,7 @@ watch([downloading, () => session.state], async ([active, state], _, onCleanup) 
       <p role="status">{{ t('copyFailed') }}</p>
       <pre ref="field" tabindex="0">{{ manual }}</pre>
     </div>
-    <button v-if="!item || (item.info?.kind === 'file' && !item.error)" class="action download"
+    <button v-if="file" class="action download"
             :aria-label="t(downloading ? 'stopLoading' : 'download')" :aria-description="size"
             :aria-busy="downloading" @click="downloading = !downloading">
       <LoaderCircle v-if="downloading" :size="17" class="animate-spin" />

@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { LoaderCircle, X } from '@lucide/vue'
+import { Columns2, LoaderCircle, X } from '@lucide/vue'
 import { useI18n } from 'vue-i18n'
 
 import { displayPath } from '../files/directory'
@@ -11,16 +11,21 @@ const props = defineProps<{
   visible: boolean
   recent: RecentFiles
   managing: boolean
+  canSplit?: boolean
   current?: string
-  pending?: string
-  failure?: { path: string; message: string }
+  pending: string[]
+  failures: { path: string; message: string }[]
 }>()
-const emit = defineEmits<{ open: [path: string]; cancel: [] }>()
+const emit = defineEmits<{ open: [path: string, other?: boolean]; cancel: [path: string] }>()
 const { t } = useI18n()
 const { openedTime, times } = useRecentTime(() => props.visible && !!props.recent.items?.length)
 
+function failure(path: string) {
+  return props.failures.find(item => item.path === path)?.message
+}
+
 function remove(path: string) {
-  if (props.pending === path || props.failure?.path === path) emit('cancel')
+  if (props.pending.includes(path) || failure(path)) emit('cancel', path)
   props.recent.update({ action: 'remove', path })
 }
 </script>
@@ -33,9 +38,10 @@ function remove(path: string) {
     </div>
     <ul v-if="recent.items?.length" class="density-aware">
       <li v-for="item in recent.items" :key="item.path">
-        <button class="file" :aria-busy="pending === item.path" :aria-current="item.path === current || undefined"
+        <button class="file" :aria-busy="pending.includes(item.path)" :disabled="pending.includes(item.path)"
+                :aria-current="item.path === current || undefined"
                 @click="emit('open', item.path)">
-          <LoaderCircle v-if="pending === item.path" :size="18" class="animate-spin" />
+          <LoaderCircle v-if="pending.includes(item.path)" :size="18" class="animate-spin" />
           <component v-else :is="fileIcon(item.path)" :size="18" />
           <span>
             <bdi>
@@ -43,17 +49,19 @@ function remove(path: string) {
                 <template v-if="i">/<wbr></template>{{ part }}
               </template>
             </bdi>
-            <small v-if="failure?.path === item.path" role="alert">{{ t(failure.message) }}</small>
+            <small v-if="failure(item.path)" role="alert">{{ t(failure(item.path)!) }}</small>
             <time v-else :datetime="new Date(item.openedAt).toISOString()" :title="times.full.format(item.openedAt)">
               {{ openedTime(item.openedAt) }}
             </time>
           </span>
         </button>
-        <button v-if="pending === item.path" class="toolbar-button" :aria-label="t('stopLoading')"
-                @click="emit('cancel')"><X :size="17" /></button>
-        <button v-else-if="managing" class="toolbar-button" :disabled="recent.saving" :title="t('removeRecent')"
+        <button v-if="managing" class="toolbar-button" :disabled="recent.saving" :title="t('removeRecent')"
                 :aria-label="t('removeRecent')" @click="remove(item.path)">
           <X :size="17" />
+        </button>
+        <button v-else-if="canSplit" class="toolbar-button" :disabled="pending.includes(item.path)" :title="t('openInOtherPane')"
+                :aria-label="t('openInOtherPane') + ' ' + displayPath(item.path)" @click="emit('open', item.path, true)">
+          <Columns2 :size="17" />
         </button>
       </li>
     </ul>

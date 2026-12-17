@@ -15,11 +15,12 @@ import { sourceDocument } from './editor'
 import { wrap, type Source } from './reader'
 import { detectLanguage } from './syntax'
 
-const props = defineProps<{ root: string; source: Source }>()
-const emit = defineEmits<{ locate: [] }>()
+const props = defineProps<{ root: string; source: Source; tools?: HTMLElement | null }>()
+const emit = defineEmits<{ locate: []; split: [] }>()
 const { t } = useI18n()
 const notices = useNotices()
 const editor = useTemplateRef('editor')
+defineExpose({ snapshot: () => editor.value?.snapshot() })
 const lineInput = useTemplateRef('lineInput')
 const line = ref(1)
 const column = ref(1)
@@ -84,89 +85,91 @@ function afterJump(event: Event) {
     <SourceEditor ref="editor" :source="content" :initial="source.position" :syntax="syntax" :wrap="wrap"
                   @position="position" @save="source.position = $event"
                   @syntax-error="notices.show('syntax', { message: 'syntaxError' })" />
-    <footer class="tools density-aware">
-      <DialogRoot v-model:open="jumping">
-        <div class="position-space">
-          <DialogTrigger class="toolbar-button position" :title="t('goToLine')" :aria-label="t('goToLine')"
-                         :aria-description="selected ? positionText + ' ' + selectionText : positionText">
-            <span class="coordinates">{{ positionText }}</span>
-            <span class="compact-coordinates">{{ line }}:{{ column }}</span>
-            <template v-if="selected">
-              <span class="selection">{{ selectionText }}</span>
-              <span class="compact-selection">{{ t('selectedShort', selected) }}</span>
-            </template>
+    <Teleport v-if="tools" :to="tools">
+      <footer class="tools density-aware">
+        <DialogRoot v-model:open="jumping">
+          <div class="position-space">
+            <DialogTrigger class="toolbar-button position" :title="t('goToLine')" :aria-label="t('goToLine')"
+                           :aria-description="selected ? positionText + ' ' + selectionText : positionText">
+              <span class="coordinates">{{ positionText }}</span>
+              <span class="compact-coordinates">{{ line }}:{{ column }}</span>
+              <template v-if="selected">
+                <span class="selection">{{ selectionText }}</span>
+                <span class="compact-selection">{{ t('selectedShort', selected) }}</span>
+              </template>
+            </DialogTrigger>
+          </div>
+          <DialogPortal>
+            <DialogOverlay class="dialog-overlay" />
+            <DialogContent class="dialog panel jump" :aria-describedby="undefined" @open-auto-focus="showJump"
+                           @close-auto-focus="afterJump">
+              <form class="panel-body" @submit.prevent="jump" @input="invalid = false">
+                <DialogTitle class="font-semibold">{{ t('goToLine') }}</DialogTitle>
+                <div class="flex gap-3 mt-4">
+                  <label>{{ t('line') }}
+                    <input ref="lineInput" v-model="targetLine" required pattern="[0-9]+" inputmode="numeric">
+                  </label>
+                  <label>{{ t('column') }}
+                    <input v-model="targetColumn" placeholder="1" pattern="[0-9]+" inputmode="numeric">
+                  </label>
+                </div>
+                <div class="mt-2 text-sm" aria-live="polite">
+                  <span v-if="invalid" class="text-(--error)">{{ t('outOfRange') }}</span>
+                  <span v-else class="text-(--muted)">{{ t('lines', { count: content.doc.lines }) }}</span>
+                </div>
+                <div class="flex gap-3">
+                  <DialogClose class="secondary-button" type="button">{{ t('cancel') }}</DialogClose>
+                  <button class="primary-button" type="submit">{{ t('go') }}</button>
+                </div>
+              </form>
+            </DialogContent>
+          </DialogPortal>
+        </DialogRoot>
+        <span class="format">
+          {{ language }}
+          <span>{{ content.encoding }}</span>
+          <span v-if="lineEnding">{{ lineEnding }}</span>
+        </span>
+        <button class="toolbar-button" :aria-pressed="wrap" :title="t('wrap')" :aria-label="t('wrap')" @click="wrap = !wrap">
+          <WrapText :size="18" />
+        </button>
+        <DialogRoot>
+          <DialogTrigger class="toolbar-button" :title="t('fileInfo')" :aria-label="t('fileInfo')">
+            <Info :size="18" />
           </DialogTrigger>
-        </div>
-        <DialogPortal>
-          <DialogOverlay class="dialog-overlay" />
-          <DialogContent class="dialog panel jump" :aria-describedby="undefined" @open-auto-focus="showJump"
-                         @close-auto-focus="afterJump">
-            <form class="panel-body" @submit.prevent="jump" @input="invalid = false">
-              <DialogTitle class="font-semibold">{{ t('goToLine') }}</DialogTitle>
-              <div class="flex gap-3 mt-4">
-                <label>{{ t('line') }}
-                  <input ref="lineInput" v-model="targetLine" required pattern="[0-9]+" inputmode="numeric">
-                </label>
-                <label>{{ t('column') }}
-                  <input v-model="targetColumn" placeholder="1" pattern="[0-9]+" inputmode="numeric">
-                </label>
-              </div>
-              <div class="mt-2 text-sm" aria-live="polite">
-                <span v-if="invalid" class="text-(--error)">{{ t('outOfRange') }}</span>
-                <span v-else class="text-(--muted)">{{ t('lines', { count: content.doc.lines }) }}</span>
-              </div>
-              <div class="flex gap-3">
-                <DialogClose class="secondary-button" type="button">{{ t('cancel') }}</DialogClose>
-                <button class="primary-button" type="submit">{{ t('go') }}</button>
-              </div>
-            </form>
-          </DialogContent>
-        </DialogPortal>
-      </DialogRoot>
-      <span class="format">
-        {{ language }}
-        <span>{{ content.encoding }}</span>
-        <span v-if="lineEnding">{{ lineEnding }}</span>
-      </span>
-      <button class="toolbar-button" :aria-pressed="wrap" :title="t('wrap')" :aria-label="t('wrap')" @click="wrap = !wrap">
-        <WrapText :size="18" />
-      </button>
-      <DialogRoot>
-        <DialogTrigger class="toolbar-button" :title="t('fileInfo')" :aria-label="t('fileInfo')">
-          <Info :size="18" />
-        </DialogTrigger>
-        <DialogPortal>
-          <DialogOverlay class="dialog-overlay" />
-          <DialogContent class="dialog file-info">
-            <header>
-              <DialogTitle><bdi>{{ name }}</bdi></DialogTitle>
-              <DialogClose class="toolbar-button" :aria-label="t('close')"><X :size="19" /></DialogClose>
-            </header>
-            <DialogDescription class="directory"><bdi>{{ directory }}</bdi></DialogDescription>
-            <dl>
-              <dt>{{ t('size') }}</dt><dd>{{ formatSize(source.size) }}</dd>
-              <dt>{{ t('modified') }}</dt><dd>{{ modifiedDate.format(source.modified) }}</dd>
-            </dl>
-            <dl>
-              <dt>{{ t('languageMode') }}</dt><dd>{{ language }}</dd>
-              <dt>{{ t('encoding') }}</dt><dd>{{ content.encoding }}</dd>
-              <dt>{{ t('lineEnding') }}</dt><dd>{{ lineEnding || t('noLineEnding') }}</dd>
-              <dt>{{ t('lineCount') }}</dt><dd>{{ content.doc.lines }}</dd>
-            </dl>
-          </DialogContent>
-        </DialogPortal>
-      </DialogRoot>
-      <button class="toolbar-button" :title="t('locateFile')" :aria-label="t('locateFile')" @click="emit('locate')">
-        <LocateFixed :size="18" />
-      </button>
-      <button class="toolbar-button" :title="t('moreActions')" :aria-label="t('moreActions')" aria-haspopup="dialog"
-              @click="actions = { anchor: actionAnchor($event) }">
-        <Ellipsis :size="19" />
-      </button>
-    </footer>
+          <DialogPortal>
+            <DialogOverlay class="dialog-overlay" />
+            <DialogContent class="dialog file-info">
+              <header>
+                <DialogTitle><bdi>{{ name }}</bdi></DialogTitle>
+                <DialogClose class="toolbar-button" :aria-label="t('close')"><X :size="19" /></DialogClose>
+              </header>
+              <DialogDescription class="directory"><bdi>{{ directory }}</bdi></DialogDescription>
+              <dl>
+                <dt>{{ t('size') }}</dt><dd>{{ formatSize(source.size) }}</dd>
+                <dt>{{ t('modified') }}</dt><dd>{{ modifiedDate.format(source.modified) }}</dd>
+              </dl>
+              <dl>
+                <dt>{{ t('languageMode') }}</dt><dd>{{ language }}</dd>
+                <dt>{{ t('encoding') }}</dt><dd>{{ content.encoding }}</dd>
+                <dt>{{ t('lineEnding') }}</dt><dd>{{ lineEnding || t('noLineEnding') }}</dd>
+                <dt>{{ t('lineCount') }}</dt><dd>{{ content.doc.lines }}</dd>
+              </dl>
+            </DialogContent>
+          </DialogPortal>
+        </DialogRoot>
+        <button class="toolbar-button" :title="t('locateFile')" :aria-label="t('locateFile')" @click="emit('locate')">
+          <LocateFixed :size="18" />
+        </button>
+        <button class="toolbar-button" :title="t('moreActions')" :aria-label="t('moreActions')" aria-haspopup="dialog"
+                @click="actions = { anchor: actionAnchor($event) }">
+          <Ellipsis :size="19" />
+        </button>
+      </footer>
 
-    <FileActions v-if="actions" :location="location" :item="source.item" :size="source.size"
-                 :anchor="actions.anchor" @close="actions = undefined" />
+      <FileActions v-if="actions" :location="location" :item="source.item" :size="source.size" can-split
+                   :anchor="actions.anchor" @close="actions = undefined" @split="emit('split')" />
+    </Teleport>
   </section>
 </template>
 
@@ -176,7 +179,6 @@ function afterJump(event: Event) {
   min-height: 0;
   display: flex;
   flex-direction: column;
-  container-type: inline-size;
 }
 
 .tools {

@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { ArrowDown, ArrowLeft, ArrowRight, ArrowUp, CopyMinus, ListX, Pin, PinOff, X } from '@lucide/vue'
+import { ArrowDown, ArrowLeft, ArrowRight, ArrowUp, Columns2, CopyMinus, ListX, Pin, PinOff, X } from '@lucide/vue'
 import { computed } from 'vue'
 import { useI18n } from 'vue-i18n'
 
@@ -8,6 +8,7 @@ import type { CloseTabs, ReadingTab } from './tabs'
 const props = defineProps<{ tabs: ReadingTab[]; tab: ReadingTab; vertical?: boolean }>()
 const emit = defineEmits<{
   dismiss: []
+  split: [tab: ReadingTab]
   pin: [tab: ReadingTab]
   move: [tab: ReadingTab, index: number]
   close: [tab: ReadingTab, mode: CloseTabs]
@@ -18,6 +19,7 @@ const index = computed(() => props.tabs.indexOf(props.tab))
 
 <template>
   <div class="tab-actions" @click="emit('dismiss')">
+    <button @click="emit('split', tab)"><Columns2 :size="17" />{{ t('openInOtherPane') }}</button>
     <button @click="emit('pin', tab)">
       <component :is="tab.pinned ? PinOff : Pin" :size="17" />{{ t(tab.pinned ? 'unpinTab' : 'pinTab') }}
     </button>

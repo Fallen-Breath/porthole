@@ -16,7 +16,7 @@ const { t } = useI18n()
     <PopoverPortal>
       <PopoverContent class="file-options density-aware" align="end" :side-offset="5" :collision-padding="8"
                       :aria-label="t('viewOptions')">
-        <div class="choices">
+        <div class="segmented-control">
           <label><input v-model="view" type="radio" value="tree"><ListTree :size="17" />{{ t('fileTree') }}</label>
           <label><input v-model="view" type="radio" value="list"><List :size="17" />{{ t('fileList') }}</label>
         </div>
@@ -27,7 +27,7 @@ const { t } = useI18n()
             {{ t(descending ? 'descending' : 'ascending') }}
           </button>
         </div>
-        <div class="choices">
+        <div class="segmented-control">
           <label v-for="key in sortFields" :key="key">
             <input v-model="sortBy" type="radio" :value="key">{{ t(key) }}
           </label>
@@ -55,7 +55,7 @@ const { t } = useI18n()
   color: var(--ink);
 }
 
-label, button, .sort-title {
+.file-options > label, button, .sort-title {
   display: flex;
   align-items: center;
   justify-content: space-between;
@@ -75,44 +75,8 @@ label, button, .sort-title {
   font-weight: 600;
 }
 
-.choices {
-  display: flex;
-  padding: 3px;
-  border-radius: 10px;
-  background: var(--soft);
-}
-
-.choices + label {
+.segmented-control + label {
   margin-top: 6px;
-}
-
-.choices label {
-  position: relative;
-  flex: 1;
-  justify-content: center;
-  border-radius: 8px;
-  min-height: max(30px, var(--control-size) - 6px);
-  color: var(--muted);
-}
-
-input[type="radio"] {
-  position: absolute;
-  inset: 0;
-  width: 100%;
-  height: 100%;
-  cursor: pointer;
-  opacity: 0;
-}
-
-.choices label:has(:checked) {
-  color: var(--accent);
-  font-weight: 600;
-  background: var(--surface);
-  box-shadow: 0 1px 4px rgb(10 32 69 / 16%);
-}
-
-.choices label:has(:focus-visible) {
-  outline: 2px solid var(--accent);
 }
 
 input[type="checkbox"] {

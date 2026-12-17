@@ -61,7 +61,7 @@ function switchDirectory(next?: Directory) {
         <DirectorySwitcher :root="directory.root" :favorites="favorites" :recent="recent"
                            :opening="opening?.target.root" :failure="openFailure" @cancel="cancelOpen"
                            @open="openRoot(rootLocation($event), 'open')" @choose="choosing = true">
-          {{ rootName }}
+          {{ favorites.byPath.get(directory.root)?.name || rootName }}
         </DirectorySwitcher>
         <FavoriteStar :favorites="favorites" :path="directory.root" />
       </div>

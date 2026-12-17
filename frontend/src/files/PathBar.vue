@@ -23,7 +23,7 @@ const steps = computed(() => {
       items.push({ name, target: rootLocation(prefix) })
     }
   } else {
-    items.push({ name: root, target: rootLocation(root) })
+    items.push({ name: root.split('/').pop() || '/', target: rootLocation(root) })
   }
   let target = rootLocation(root)
   if (path) {

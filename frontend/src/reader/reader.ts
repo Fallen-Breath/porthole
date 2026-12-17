@@ -1,4 +1,4 @@
-import { onScopeDispose, shallowRef, watch } from 'vue'
+import { onScopeDispose, shallowRef, useId, watch, type Ref } from 'vue'
 
 import type { DirectoryEntry } from '../api/directory'
 import { readFile, type FileContent, type FileReadError } from '../api/file'
@@ -10,7 +10,7 @@ import type { ReadingPosition } from './editor'
 
 export const wrap = preference('porthole.reader.wrap', [true, false], true)
 
-interface OpenFile {
+export interface OpenFile {
   path: string
   fromRecent: boolean
   item?: DirectoryEntry
@@ -39,9 +39,12 @@ function fileError(error: ReadError) {
 export function useFileOpening(
   root: string,
   current: (path: string) => Source | undefined,
+  foreground: () => boolean,
+  recentVisible: Ref<boolean>,
   opened: (file: Source, fromRecent: boolean) => void,
 ) {
   const notices = useNotices()
+  const noticeKey = 'open-file-' + useId()
   const pending = shallowRef<OpenFile>()
   const unsupported = shallowRef<{ path: string; item?: DirectoryEntry; message: string; size?: number }>()
   const recentFailure = shallowRef<{ path: string; message: string }>()
@@ -55,7 +58,7 @@ export function useFileOpening(
     pending.value = undefined
     unsupported.value = undefined
     recentFailure.value = undefined
-    notices.close('open-file')
+    notices.close(noticeKey)
   }
   onScopeDispose(cancel)
 
@@ -92,11 +95,12 @@ export function useFileOpening(
       const error = typeof result === 'string' ? result : result.error
       const message = fileError(error)
       if (error === 'binary' || error === 'encoding' || error === 'tooLarge') {
+        if (!foreground()) return notices.show(noticeKey, { path: displayPath(path), message })
         unsupported.value = { path, item: target.item, message, size: typeof result === 'string' ? undefined : result.size }
-      } else if (fromRecent) {
+      } else if (fromRecent && recentVisible.value) {
         recentFailure.value = { path, message }
       } else {
-        notices.show('open-file', { path: displayPath(path), message, retry: () => open(target) })
+        notices.show(noticeKey, { path: displayPath(path), message, retry: () => open(target) })
       }
     } catch (error) {
       if (!signal.aborted) throw error

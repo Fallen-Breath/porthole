@@ -1,40 +1,29 @@
 <script setup lang="ts">
-import { ArrowLeft, BookOpen, Ellipsis, Files, History, LoaderCircle, PanelLeft, X } from '@lucide/vue'
+import { ArrowLeft, BookOpen, Files, History, LoaderCircle, PanelLeft, X } from '@lucide/vue'
 import {
   PopoverContent, PopoverPortal, PopoverRoot, PopoverTrigger, SplitterGroup, SplitterPanel, SplitterResizeHandle,
 } from 'reka-ui'
-import { computed, defineAsyncComponent, h, nextTick, ref, shallowRef, useTemplateRef, watch, watchPostEffect } from 'vue'
+import { computed, nextTick, ref, useTemplateRef, watch, watchPostEffect } from 'vue'
 import { useI18n } from 'vue-i18n'
 
 import HistoryActions from './HistoryActions.vue'
 import type { DirectoryEntry } from './api/directory'
 import { session } from './auth/session'
 import DirectoryList from './files/DirectoryList.vue'
-import FileActionPanel from './files/FileActionPanel.vue'
 import FileActions from './files/FileActions.vue'
 import FileOptions from './files/FileOptions.vue'
 import PathBar from './files/PathBar.vue'
 import RefreshFailure from './files/RefreshFailure.vue'
 import { useFileBrowser } from './files/browser'
 import { displayPath, type Directory, type DirectoryAction, type Location } from './files/directory'
-import { actionAnchor, view } from './files/display'
+import { view } from './files/display'
 import type { RecentFiles as FileHistory } from './history'
 import RecentFiles from './reader/RecentFiles.vue'
-import { useFileOpening } from './reader/reader'
-import OpenFiles from './tabs/OpenFiles.vue'
-import TabActions from './tabs/TabActions.vue'
-import TabBar from './tabs/TabBar.vue'
-import { showTabBar, useTabs, type CloseTabs, type ReadingTab } from './tabs/tabs'
-
-// Start loading the reader while the user browses the directory.
-const sourceViewModule = import('./reader/SourceView.vue')
-const SourceView = defineAsyncComponent({
-  loader: () => sourceViewModule,
-  loadingComponent: () => h(LoaderCircle, {
-    class: 'm-auto animate-spin text-(--muted)',
-    size: 20,
-  }),
-})
+import PaneLayout from './tabs/PaneLayout.vue'
+import ReadingPane from './tabs/ReadingPane.vue'
+import { usePaneLayout } from './tabs/layout'
+import { useReadingPanes } from './tabs/panes'
+import type { CloseTabs, ReadingTab } from './tabs/tabs'
 
 const props = defineProps<{ initial: Directory; recent: FileHistory }>()
 const { t } = useI18n()
@@ -50,36 +39,49 @@ const page = ref<'files' | 'source' | 'recent'>('files')
 const recentPopover = ref(false)
 const managing = ref(false)
 const width = ref(window.innerWidth)
-const wide = computed(() => width.value >= 840)
+const height = ref(window.innerHeight)
+const wide = computed(() => width.value >= 840 && (width.value >= 1040 || height.value >= 420))
 const defaultSidebarWidth = computed(() => Math.min(360, Math.max(320, width.value * 0.3)))
-// Reka rounds flex-grow to three significant digits, making fixed widths jitter on resize.
-const panelWidth = computed(() => panel.value?.getSize() ?? defaultSidebarWidth.value)
-let sidebarWidth: number | undefined
+const sidebarWidth = ref<number>()
+const draggingSidebar = ref(false)
+// Reserve the sidebar during layout, before ResizeObserver runs. A transient full-width
+// reader would clamp the horizontal scroll position of long lines.
+const panelWidth = computed(() => {
+  if (panel.value?.isCollapsed) return '0px'
+  if (draggingSidebar.value) return `${panel.value!.getSize()}px`
+  return sidebarWidth.value ? `${sidebarWidth.value}px` : 'clamp(320px, 30%, 360px)'
+})
 
-const { tabs, active, find, show, activate, move, togglePin, close, setLimit } = useTabs()
-const source = computed(() => active.value?.source)
-const tabBar = useTemplateRef('tabBar')
-const menu = shallowRef<{ tab: ReadingTab; anchor?: DOMRect }>()
 let fromRecent = false
-const { pending, recentFailure, unsupported, open, cancel: cancelFile, cancelRecent } = useFileOpening(
-  root,
-  path => find(path)?.source,
-  (file, recent) => {
-    show(file)
+const recentVisible = computed(() => wide.value ? recentPopover.value : page.value === 'recent')
+const { panes, target, current, source, both, other, activate, select, close, splitTab, open, setLimit } =
+  useReadingPanes(root, recentVisible, (path, recent, foreground) => {
+    props.recent.recordOpen(path)
+    if (!foreground) return
     fromRecent = recent
     if (recent) recentPopover.value = false
     page.value = 'source'
-    props.recent.recordOpen(file.path)
-  },
-)
-const recentVisible = computed(() => wide.value ? recentPopover.value : page.value === 'recent')
+  })
+type Pane = typeof panes[number]
+const area = useTemplateRef('area')
+const tools = useTemplateRef('tools')
+const { solo, direction, split, canFit, canRotate, rotate } = usePaneLayout(area, both, wide)
+const first = computed(() => split.value ? panes[0]! : current.value)
+const topRight = computed(() => split.value && direction.value === 'horizontal' ? panes[1]! : first.value)
+const opening = computed(() => panes.filter(pane => pane.pending && (!pane.pending.fromRecent || !recentVisible.value)))
+const openingPaths = computed(() => opening.value.map(pane => pane.pending!.path))
+const unsupported = computed(() => {
+  const pane = panes.find(pane => pane.unsupported)
+  if (pane?.unsupported) return { ...pane.unsupported, pane }
+})
 const recentList = computed(() => ({
   visible: recentVisible.value,
   current: source.value?.path,
   recent: props.recent,
   managing: managing.value,
-  pending: pending.value?.fromRecent ? pending.value.path : undefined,
-  failure: recentFailure.value,
+  canSplit: !!source.value,
+  pending: panes.flatMap(pane => pane.pending?.fromRecent ? [pane.pending.path] : []),
+  failures: panes.flatMap(pane => pane.recentFailure ? [pane.recentFailure] : []),
 }))
 const readingVisible = computed(() => wide.value || page.value === 'source')
 const visibleFileName = computed(() => readingVisible.value && source.value
@@ -88,11 +90,21 @@ defineExpose({ visibleFileName })
 
 // A smaller window can temporarily constrain the sidebar. Only user resizing changes the preferred width.
 function rememberSidebarWidth() {
-  if (panel.value?.isExpanded) sidebarWidth = panel.value.getSize()
+  if (panel.value?.isExpanded) sidebarWidth.value = panel.value.getSize()
+}
+
+function dragSidebar(dragging: boolean) {
+  draggingSidebar.value = dragging
+  if (!dragging) rememberSidebarWidth()
+}
+
+function resizeSidebarByKey() {
+  // Reka handles the same keydown after this listener.
+  requestAnimationFrame(rememberSidebarWidth)
 }
 
 function restoreSidebarWidth() {
-  panel.value?.resize(sidebarWidth ?? defaultSidebarWidth.value)
+  panel.value?.resize(sidebarWidth.value ?? defaultSidebarWidth.value)
 }
 
 function toggleSidebar() {
@@ -102,9 +114,10 @@ function toggleSidebar() {
 
 watchPostEffect(onCleanup => {
   const resize = new ResizeObserver(([entry]) => {
-    const nextWidth = entry!.contentRect.width
-    if (width.value === nextWidth) return
+    const { width: nextWidth, height: nextHeight } = entry!.contentRect
+    if (width.value === nextWidth && height.value === nextHeight) return
     width.value = nextWidth
+    height.value = nextHeight
     if (wide.value && panel.value?.isExpanded) restoreSidebarWidth()
   })
   resize.observe(browser.value!)
@@ -112,8 +125,8 @@ watchPostEffect(onCleanup => {
 })
 
 watch(wide, () => {
+  if (recentPopover.value || page.value === 'recent') cancelRecent()
   recentPopover.value = false
-  menu.value = undefined
   page.value = source.value ? 'source' : 'files'
 })
 
@@ -122,23 +135,43 @@ watch(() => recentVisible.value && session.state !== 'expired',
 watch(recentVisible, visible => {
   if (visible) return
   managing.value = false
-  cancelRecent()
+  for (const pane of panes) pane.recentFailure = undefined
 })
 
+function cancelRecent(path?: string) {
+  for (const pane of panes) {
+    if (!path || pane.pending?.path === path || pane.recentFailure?.path === path) pane.cancelRecent()
+  }
+}
+
+function manageRecent() {
+  for (const pane of panes) {
+    if (pane.pending) pane.cancel()
+  }
+}
+
+function toggleRecent(visible: boolean) {
+  if (!visible) cancelRecent()
+  recentPopover.value = visible
+}
+
 function files(revealSelection = false) {
-  if (!wide.value) cancelFile()
+  if (!wide.value) {
+    if (page.value === 'recent') cancelRecent()
+    else target.value.cancel()
+  }
   page.value = 'files'
   if (wide.value && panel.value?.isCollapsed) restoreSidebarWidth()
   nextTick(() => list.value?.focus(revealSelection))
 }
 
-function browse(target: Location, action?: DirectoryAction) {
-  if (!wide.value && action !== 'refresh') cancelFile()
-  navigate(target, action)
+function browse(location: Location, action?: DirectoryAction) {
+  if (!wide.value && action !== 'refresh') target.value.cancel()
+  navigate(location, action)
 }
 
 function fold(path: string) {
-  if (!wide.value) cancelFile()
+  if (!wide.value) target.value.cancel()
   collapse(path)
 }
 
@@ -158,38 +191,34 @@ function read() {
   page.value = source.value ? 'source' : 'recent'
 }
 
-function openFile(path: string, item: DirectoryEntry) {
+function openFile(path: string, item: DirectoryEntry, aside = false) {
   selectFile(path)
-  open({ path, item, fromRecent: false })
+  if (aside) solo.value = false
+  open({ path, item, fromRecent: false }, aside)
 }
 
-function openRecent(path: string) {
-  open({ path, fromRecent: true })
+function openRecent(path: string, aside = false) {
+  if (aside) solo.value = false
+  open({ path, fromRecent: true }, aside)
 }
 
-function selectTab(tab: ReadingTab) {
-  cancelFile()
-  if (tab !== active.value) activate(tab)
+function closeTab(pane: Pane, tab: ReadingTab, mode: CloseTabs) {
+  close(pane, tab, mode)
+  if (!wide.value && !source.value) back()
 }
 
-function closeTab(tab: ReadingTab, mode: CloseTabs = 'one') {
-  if (mode !== 'one' || pending.value?.path === tab.source.path) cancelFile()
-  close(tab, mode)
-  if (!wide.value && !active.value) back()
-  else if (menu.value && !tabs.value.includes(menu.value.tab)) nextTick(() => tabBar.value?.focusActive())
-}
-
-function showMenu(tab: ReadingTab, event: MouseEvent | KeyboardEvent) {
-  menu.value = { tab, anchor: actionAnchor(event) }
+// Rotating or switching moves the button to the other pane's header.
+function followButton(event: MouseEvent, selector: string) {
+  if (!event.detail) nextTick(() => area.value?.querySelector<HTMLButtonElement>(selector)?.focus())
 }
 </script>
 
 <template>
   <main ref="browser" class="browser" :class="{ narrow: !wide, reading: page !== 'files' }">
     <SplitterGroup direction="horizontal" class="panes">
-      <SplitterPanel ref="panel" class="explorer" collapsible :collapsed-size="0"
-                     size-unit="px" :min-size="300" :default-size="defaultSidebarWidth"
-                     :style="{ flex: `0 0 ${panelWidth}px` }">
+      <SplitterPanel ref="panel" class="explorer" collapsible size-unit="px"
+                     :min-size="300" :default-size="defaultSidebarWidth"
+                     :style="{ flex: `0 0 ${panelWidth}` }">
         <PathBar :location="directory" :busy="reading.size > 0" :tree="view === 'tree'" @collapse="fold('')"
                  @navigate="browse" @cancel="cancel">
           <RefreshFailure v-if="view === 'tree' && rootRefreshError" :error="rootRefreshError" root
@@ -197,74 +226,88 @@ function showMenu(tab: ReadingTab, event: MouseEvent | KeyboardEvent) {
           <FileOptions />
         </PathBar>
         <DirectoryList ref="list" :directory="directory" :cursor="cursor" @move-cursor="moveCursor"
-                       :revealed-path="revealedPath" :opening="pending?.fromRecent ? undefined : pending?.path"
+                       :revealed-path="revealedPath" :opening="openingPaths" :can-split="!!source"
                        :reading="reading" :branches="view === 'tree' ? branches : undefined"
                        @navigate="browse" @collapse="fold" @retry-refresh="retryRefresh" @open="openFile" />
       </SplitterPanel>
       <SplitterResizeHandle class="grip" :disabled="!wide" :aria-label="t('resizeFiles')"
-                            @dragging="!$event && rememberSidebarWidth()" @keyup.left.right.end="rememberSidebarWidth"
+                            @dragging="dragSidebar" @keydown.left.right.end="resizeSidebarByKey"
                             @keydown.enter.capture.prevent="toggleSidebar" />
       <SplitterPanel class="reader" :min-size="44">
-        <header class="reader-top">
-          <button v-if="wide" class="toolbar-button" :aria-label="t('toggleFiles')" :title="t('toggleFiles')"
-                  @click="toggleSidebar">
-            <PanelLeft :size="18" />
+        <header v-if="!wide && page === 'recent'" class="reader-top">
+          <button class="toolbar-button" :aria-label="t('back')" @click="back"><ArrowLeft :size="19" /></button>
+          <h2>{{ t('recentFiles') }}</h2>
+          <HistoryActions v-model="managing" :recent="recent" @cancel="manageRecent" />
+          <button v-if="source" class="toolbar-button" :title="t('resumeReading')" :aria-label="t('resumeReading')"
+                  @click="cancelRecent(); page = 'source'">
+            <BookOpen :size="19" />
           </button>
-          <button v-else class="toolbar-button" :aria-label="t('back')" @click="back">
-            <ArrowLeft :size="19" />
-          </button>
-          <template v-if="page === 'recent'">
-            <h2>{{ t('recentFiles') }}</h2>
-            <HistoryActions v-model="managing" :recent="recent" @cancel="pending && cancelFile()" />
-            <button v-if="source" class="toolbar-button" :title="t('resumeReading')" :aria-label="t('resumeReading')"
-                    @click="page = 'source'">
-              <BookOpen :size="19" />
-            </button>
-          </template>
-          <template v-else>
-            <OpenFiles v-if="active" v-slot="{ tab, dismiss }" :tabs="tabs" :active="active" :wide="wide"
-                       @select="selectTab" @limit="setLimit" @menu="showMenu">
-              <TabActions :tabs="tabs" :tab="tab" vertical @dismiss="dismiss"
-                          @pin="togglePin" @move="move" @close="closeTab" />
-            </OpenFiles>
-            <button v-if="wide && active" class="toolbar-button ml-auto" :aria-label="t('tabActions')" :title="t('tabActions')"
-                    @click="showMenu(active, $event)">
-              <Ellipsis :size="19" />
-            </button>
-            <PopoverRoot v-if="wide" v-model:open="recentPopover">
-              <PopoverTrigger class="toolbar-button" :class="{ 'ml-auto': !active }"
-                              :title="t('recentFiles')" :aria-label="t('recentFiles')">
-                <History :size="18" />
-              </PopoverTrigger>
-              <PopoverPortal>
-                <PopoverContent class="workspace-popover recent-popover" align="end" :side-offset="4" :collision-padding="8"
-                                :aria-label="t('recentFiles')">
-                  <header class="reader-top density-aware">
-                    <h2>{{ t('recentFiles') }}</h2>
-                    <HistoryActions v-model="managing" :recent="recent" @cancel="pending?.fromRecent && cancelRecent()" />
-                  </header>
-                  <RecentFiles v-bind="recentList" @open="openRecent" @cancel="cancelRecent" />
-                </PopoverContent>
-              </PopoverPortal>
-            </PopoverRoot>
-            <button v-else class="toolbar-button ml-auto" :title="t('recentFiles')" :aria-label="t('recentFiles')" @click="page = 'recent'">
-              <History :size="18" />
-            </button>
-          </template>
         </header>
-
         <RecentFiles v-if="!wide" v-bind="recentList" @open="openRecent" @cancel="cancelRecent" />
-        <TabBar v-if="wide && active && showTabBar" ref="tabBar" :tabs="tabs" :active="active"
-                @select="selectTab" @move="move" @close="closeTab" @menu="showMenu" />
-        <SourceView v-if="source && readingVisible" :key="source.path + ':' + source.version"
-                    :root="root" :source="source" @locate="locateSource" />
+
+        <!-- Apply visibility before child mounted hooks measure the editor width. -->
+        <div ref="area" class="reading-area" :class="{ hidden: !readingVisible }">
+          <SplitterGroup :direction="direction">
+            <template v-for="pane in panes" :key="pane.index">
+              <SplitterResizeHandle v-if="pane.index" v-show="split" :disabled="!split || !readingVisible"
+                                    class="divider" :aria-label="t('resizePanes')" />
+              <SplitterPanel class="reading-panel" :class="{ hidden: !split && current !== pane }" :min-size="28">
+                <ReadingPane v-if="readingVisible && (split || current === pane)"
+                             :root="root" :group="pane.group" :other-tabs="other(pane).group.tabs"
+                             :wide="wide" :split="split" :current="current === pane" :tools="tools"
+                             @activate="activate(pane)" @select="select(pane, $event)" @limit="setLimit"
+                             @close="(tab, mode) => closeTab(pane, tab, mode)" @locate="locateSource"
+                             @split="solo = false; splitTab(pane, $event)">
+                  <template v-if="pane === first" #start>
+                    <button v-if="wide" class="toolbar-button" :aria-label="t('toggleFiles')" :title="t('toggleFiles')"
+                            @click="toggleSidebar">
+                      <PanelLeft :size="18" />
+                    </button>
+                    <button v-else class="toolbar-button" :aria-label="t('back')" @click="back">
+                      <ArrowLeft :size="19" />
+                    </button>
+                  </template>
+                  <template #end="{ open: compare }">
+                    <PaneLayout v-if="pane.group.active" :both="both" :solo="solo" :direction="direction"
+                                :can-fit="canFit" :can-rotate="pane === topRight && canRotate"
+                                @split="compare(pane.group.active)" @maximize="activate(pane); solo = true"
+                                @restore="solo = false" @rotate="rotate(); followButton($event, '.rotate-panes')"
+                                @switch="activate(other(pane)); followButton($event, '.pane-action')" />
+                    <PopoverRoot v-if="wide && pane === topRight" :open="recentPopover" @update:open="toggleRecent">
+                      <PopoverTrigger class="toolbar-button" :title="t('recentFiles')" :aria-label="t('recentFiles')">
+                        <History :size="18" />
+                      </PopoverTrigger>
+                      <PopoverPortal>
+                        <PopoverContent class="workspace-popover recent-popover" align="end" :side-offset="4"
+                                        :collision-padding="8" :aria-label="t('recentFiles')">
+                          <header class="reader-top density-aware">
+                            <h2>{{ t('recentFiles') }}</h2>
+                            <HistoryActions v-model="managing" :recent="recent" @cancel="cancelRecent" />
+                          </header>
+                          <RecentFiles v-bind="recentList" @open="openRecent" @cancel="cancelRecent" />
+                        </PopoverContent>
+                      </PopoverPortal>
+                    </PopoverRoot>
+                    <button v-else-if="pane === topRight" class="toolbar-button" :title="t('recentFiles')"
+                            :aria-label="t('recentFiles')" @click="page = 'recent'">
+                      <History :size="18" />
+                    </button>
+                  </template>
+                </ReadingPane>
+              </SplitterPanel>
+            </template>
+          </SplitterGroup>
+        </div>
+        <div ref="tools" class="reader-tools" />
       </SplitterPanel>
     </SplitterGroup>
 
-    <div v-if="pending && !pending.fromRecent" class="opening" role="status">
-      <LoaderCircle class="shrink-0 animate-spin" :size="16" />
-      <bdi>{{ displayPath(pending.path) }}</bdi>
-      <button class="toolbar-button" :aria-label="t('stopLoading')" @click="cancelFile"><X :size="17" /></button>
+    <div v-if="opening.length" class="openings">
+      <div v-for="pane in opening" :key="pane.index" class="opening" role="status">
+        <LoaderCircle class="shrink-0 animate-spin" :size="16" />
+        <bdi>{{ displayPath(pane.pending!.path) }}</bdi>
+        <button class="toolbar-button" :aria-label="t('stopLoading')" @click="pane.cancel"><X :size="17" /></button>
+      </div>
     </div>
     <nav v-if="!wide" class="pages">
       <button :aria-current="page === 'files' ? 'page' : undefined" @click="files()">
@@ -274,18 +317,16 @@ function showMenu(tab: ReadingTab, event: MouseEvent | KeyboardEvent) {
         <BookOpen :size="19" />{{ t('reading') }}
       </button>
     </nav>
-    <FileActions v-if="unsupported" :location="{ root, path: unsupported.path }" :item="unsupported.item"
-                 :message="unsupported.message" :size="unsupported.size" @close="cancelFile" />
-    <FileActionPanel v-if="menu && tabs.includes(menu.tab)" :name="menu.tab.source.path" :anchor="menu.anchor"
-                     @close="menu = undefined">
-      <TabActions :tabs="tabs" :tab="menu.tab" @dismiss="menu = undefined"
-                  @pin="togglePin" @move="move" @close="closeTab" />
-    </FileActionPanel>
+    <FileActions v-if="unsupported" :key="unsupported.pane.index"
+                 :location="{ root, path: unsupported.path }" :item="unsupported.item"
+                 :message="unsupported.message" :size="unsupported.size" @close="unsupported.pane.cancel" />
   </main>
 </template>
 
 <style scoped>
 .browser {
+  --workspace-bar-height: 48px;
+  container-type: size;
   position: relative;
   display: flex;
   flex-direction: column;
@@ -307,9 +348,8 @@ function showMenu(tab: ReadingTab, event: MouseEvent | KeyboardEvent) {
   min-width: 0;
 }
 
-.browser:not(.narrow) .explorer[data-state="collapsed"] {
-  visibility: hidden;
-}
+.explorer { max-width: 56%; }
+.browser:not(.narrow) .explorer[data-state="collapsed"] { visibility: hidden; }
 
 .grip {
   width: 5px;
@@ -322,8 +362,69 @@ function showMenu(tab: ReadingTab, event: MouseEvent | KeyboardEvent) {
   background: var(--accent);
 }
 
+.reading-area {
+  flex: 1;
+  min-height: 0;
+  container-type: size;
+}
+
+.reader-tools { container-type: inline-size; }
+
+.reading-panel {
+  min-width: 0;
+  min-height: 0;
+}
+
+[data-orientation="horizontal"] > .reading-panel { min-width: min(250px, 48cqw); }
+[data-orientation="vertical"] > .reading-panel { min-height: min(135px, 48cqh); }
+
+.browser:not(.narrow) [data-orientation="vertical"] > .reading-panel { min-height: min(175px, 48cqh); }
+
+.divider {
+  position: relative;
+  flex: 0 0 9px;
+  display: grid;
+  place-items: center;
+  background: var(--page);
+  color: var(--input-border);
+  border: solid var(--border);
+}
+
+.divider::before {
+  content: '';
+  border-radius: 2px;
+  background: currentColor;
+}
+
+.divider[data-orientation="horizontal"] { border-width: 0 1px; }
+.divider[data-orientation="vertical"] { border-width: 1px 0; }
+.divider[data-orientation="horizontal"]::before { width: 3px; height: 36px; }
+.divider[data-orientation="vertical"]::before { width: 36px; height: 3px; }
+.divider:focus-visible, .divider[data-state="drag"], .divider:hover { color: var(--accent); }
+
+/* Separate the touch targets at the junction with the sidebar handle. */
+.browser:not(.narrow) .divider[data-orientation="vertical"] {
+  margin-left: 36px;
+}
+
+.browser:not(.narrow) .divider[data-orientation="vertical"]::after {
+  content: '';
+  position: absolute;
+  right: 100%;
+  inset-block: -1px;
+  width: 36px;
+  border-block: inherit;
+  background: inherit;
+  pointer-events: none;
+}
+
 .explorer > .path-bar, .reader-top {
-  min-height: 51px;
+  min-height: var(--workspace-bar-height);
+}
+
+.explorer > .path-bar {
+  align-items: center;
+  padding-block: 0;
 }
 
 .reader-top {
@@ -348,7 +449,7 @@ h2 {
   text-overflow: ellipsis;
 }
 
-.reader-top .toolbar-button[data-state="open"] {
+.reader .toolbar-button[data-state="open"] {
   color: var(--accent);
   background: var(--soft);
 }
@@ -374,14 +475,22 @@ h2 {
   scrollbar-width: none;
 }
 
-.opening {
+.openings {
   position: absolute;
   bottom: 54px;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  align-self: center;
+  max-width: min(440px, 92%);
+}
+
+.opening {
   display: flex;
   align-items: center;
   gap: 10px;
   align-self: center;
-  max-width: min(440px, 92%);
+  max-width: 100%;
   padding-left: 16px;
   border: 1px solid var(--border);
   border-radius: 12px;
@@ -413,13 +522,13 @@ h2 {
   background: var(--soft);
 }
 
-.narrow .grip {
-  display: none;
-}
-
-.narrow .explorer, .narrow .reader {
-  position: absolute;
-  inset: 0;
+@container (width < 840px) or ((width < 1040px) and (height < 420px)) {
+  .grip { display: none; }
+  .explorer { max-width: none; }
+  .explorer, .reader {
+    position: absolute;
+    inset: 0;
+  }
 }
 
 .narrow.reading .explorer, .narrow:not(.reading) .reader {
