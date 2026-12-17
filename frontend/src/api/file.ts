@@ -2,7 +2,7 @@ import { fileErrors, type DirectoryRequest } from './directory'
 
 export interface FileContent {
   text: string
-  version: string
+  etag: string
   modified: number // Unix milliseconds
   size: number
 }
@@ -18,18 +18,18 @@ interface FileFailure {
 export async function readFile(
   { root, path }: Required<DirectoryRequest>,
   signal: AbortSignal,
-  version?: string,
-): Promise<FileContent | 'unchanged' | 'unauthenticated' | 'unavailable' | 'connection' | FileFailure> {
+  etag?: string,
+): Promise<FileContent | 'notModified' | 'unauthenticated' | 'unavailable' | 'connection' | FileFailure> {
   try {
     const url = `/api/file?root=${encodeURIComponent(root)}&path=${encodeURIComponent(path)}`
     const response = await fetch(url, {
-      headers: version ? { 'If-None-Match': version } : {},
+      headers: etag ? { 'If-None-Match': etag } : {},
       redirect: 'manual',
       cache: 'no-store',
       signal,
     })
     if (response.status === 401) return 'unauthenticated'
-    if (response.status === 304 && version) return 'unchanged'
+    if (response.status === 304 && etag) return 'notModified'
     const type = response.headers.get('Content-Type')
     if (!response.ok) {
       if (!type?.startsWith('application/json')) return 'unavailable'
@@ -43,7 +43,7 @@ export async function readFile(
     const bytes = await response.arrayBuffer()
     // Preserve even the leading BOM for the reader's encoding and position mapping.
     const text = new TextDecoder('utf-8', { ignoreBOM: true }).decode(bytes)
-    return { text, version: tag, modified: Number(modified), size: bytes.byteLength }
+    return { text, etag: tag, modified: Number(modified), size: bytes.byteLength }
   } catch (cause) {
     signal.throwIfAborted()
     if (cause instanceof URIError) return { error: 'invalidPath' }

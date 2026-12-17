@@ -22,18 +22,18 @@ var (
 
 type regularFile struct {
 	*os.File
-	version fileVersion
+	metadata fileMetadata
 }
 
-type fileVersion struct {
+type fileMetadata struct {
 	id       fileID
 	size     int64
 	modified unix.Timespec
 	changed  unix.Timespec
 }
 
-func versionOf(stat *unix.Stat_t) fileVersion {
-	return fileVersion{identity(stat), stat.Size, stat.Mtim, stat.Ctim}
+func metadataOf(stat *unix.Stat_t) fileMetadata {
+	return fileMetadata{identity(stat), stat.Size, stat.Mtim, stat.Ctim}
 }
 
 func openRegularFile(ctx context.Context, req fileRequest) (*regularFile, error) {
@@ -66,54 +66,56 @@ func openRegularFile(ctx context.Context, req fileRequest) (*regularFile, error)
 		file.Close()
 		return nil, errInvalidPath
 	}
-	return &regularFile{file, versionOf(&stat)}, nil
+	return &regularFile{file, metadataOf(&stat)}, nil
 }
 
-func (f *regularFile) checkVersion() error {
+// Equal-length edits within one filesystem timestamp tick can share this tag.
+func (f *regularFile) weakETag() string {
+	hash := sha256.New()
+	fmt.Fprint(hash, f.Name(), "\x00", f.metadata)
+	return fmt.Sprintf(`W/"%x"`, hash.Sum(nil))
+}
+
+func (f *regularFile) checkMetadata() error {
 	var stat unix.Stat_t
 	if err := unix.Fstat(int(f.Fd()), &stat); err != nil {
 		return err
 	}
-	if versionOf(&stat) != f.version {
+	if metadataOf(&stat) != f.metadata {
 		return errChanged
 	}
 	if err := unix.Stat(f.Name(), &stat); err != nil {
 		return err
 	}
-	if versionOf(&stat) != f.version {
+	if metadataOf(&stat) != f.metadata {
 		return errChanged
 	}
 	return nil
 }
 
-func (f *regularFile) readSource(ctx context.Context) ([]byte, string, error) {
+func (f *regularFile) readSource(ctx context.Context) ([]byte, error) {
 	const maxSourceSize = 1 << 20
-	if f.version.size > maxSourceSize {
-		return nil, "", errTooLarge
+	if f.metadata.size > maxSourceSize {
+		return nil, errTooLarge
 	}
 	if err := ctx.Err(); err != nil {
-		return nil, "", err
+		return nil, err
 	}
-	data := make([]byte, f.version.size)
+	data := make([]byte, f.metadata.size)
 	if _, err := io.ReadFull(f, data); err != nil {
 		if err == io.EOF || err == io.ErrUnexpectedEOF {
 			err = errChanged
 		}
-		return nil, "", err
+		return nil, err
 	}
-	if err := f.checkVersion(); err != nil {
-		return nil, "", err
+	if err := f.checkMetadata(); err != nil {
+		return nil, err
 	}
 	if bytes.IndexByte(data, 0) >= 0 {
-		return nil, "", errBinary
+		return nil, errBinary
 	}
 	if !utf8.Valid(data) {
-		return nil, "", errEncoding
+		return nil, errEncoding
 	}
-
-	// Equal-length edits can happen within one filesystem timestamp tick.
-	hash := sha256.New()
-	fmt.Fprint(hash, f.Name(), "\x00", f.version)
-	hash.Write(data)
-	return data, fmt.Sprintf(`"%x"`, hash.Sum(nil)), nil
+	return data, nil
 }

@@ -68,7 +68,8 @@ const tools = useTemplateRef('tools')
 const { solo, direction, split, canFit, canRotate, rotate } = usePaneLayout(area, both, wide)
 const first = computed(() => split.value ? panes[0]! : current.value)
 const topRight = computed(() => split.value && direction.value === 'horizontal' ? panes[1]! : first.value)
-const opening = computed(() => panes.filter(pane => pane.pending && (!pane.pending.fromRecent || !recentVisible.value)))
+const opening = computed(() => panes.filter(pane => pane.pending?.from === 'files' ||
+  (pane.pending?.from === 'recent' && !recentVisible.value)))
 const openingPaths = computed(() => opening.value.map(pane => pane.pending!.path))
 const unsupported = computed(() => {
   const pane = panes.find(pane => pane.unsupported)
@@ -80,7 +81,7 @@ const recentList = computed(() => ({
   recent: props.recent,
   managing: managing.value,
   canSplit: !!source.value,
-  pending: panes.flatMap(pane => pane.pending?.fromRecent ? [pane.pending.path] : []),
+  pending: panes.flatMap(pane => pane.pending?.from === 'recent' ? [pane.pending.path] : []),
   failures: panes.flatMap(pane => pane.recentFailure ? [pane.recentFailure] : []),
 }))
 const readingVisible = computed(() => wide.value || page.value === 'source')
@@ -194,12 +195,12 @@ function read() {
 function openFile(path: string, item: DirectoryEntry, aside = false) {
   selectFile(path)
   if (aside) solo.value = false
-  open({ path, item, fromRecent: false }, aside)
+  open({ path, item, from: 'files' }, aside)
 }
 
 function openRecent(path: string, aside = false) {
   if (aside) solo.value = false
-  open({ path, fromRecent: true }, aside)
+  open({ path, from: 'recent' }, aside)
 }
 
 function closeTab(pane: Pane, tab: ReadingTab, mode: CloseTabs) {
@@ -255,6 +256,9 @@ function followButton(event: MouseEvent, selector: string) {
                 <ReadingPane v-if="readingVisible && (split || current === pane)"
                              :root="root" :group="pane.group" :other-tabs="other(pane).group.tabs"
                              :wide="wide" :split="split" :current="current === pane" :tools="tools"
+                             :refreshing="pane.pending?.from === 'refresh'"
+                             :refreshed="pane.refreshed"
+                             @refresh="path => pane.open({ path, from: 'refresh' })"
                              @activate="activate(pane)" @select="select(pane, $event)" @limit="setLimit"
                              @close="(tab, mode) => closeTab(pane, tab, mode)" @locate="locateSource"
                              @split="solo = false; splitTab(pane, $event)">

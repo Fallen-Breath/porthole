@@ -1,24 +1,72 @@
 import { foldedRanges } from '@codemirror/language'
-import { countColumn, Text, type EditorState } from '@codemirror/state'
+import { ChangeSet, countColumn, EditorSelection, Text, type ChangeSpec, type EditorState } from '@codemirror/state'
 import { Decoration, EditorView, lineNumbers, ViewPlugin, type ViewUpdate } from '@codemirror/view'
+import { diffLines } from 'diff'
 
 export const tabSize = 4
 
-export function readingPosition(view: EditorView) {
-  const { left, top } = view.scrollDOM.getBoundingClientRect()
+export function readingPosition(view: EditorView, text: string) {
+  const { left, top, height } = view.scrollDOM.getBoundingClientRect()
   // Reading coordinates applies any pending scroll before we take the snapshot.
   const firstVisible = view.posAtCoords({ x: left, y: top + view.defaultLineHeight / 2 }, false)
   return {
+    text,
     selection: view.state.selection,
     folds: foldedRanges(view.state),
     scroll: view.scrollSnapshot(),
     // A pixel offset within a wrapped line only applies to the same layout.
     wrapWidth: view.lineWrapping ? view.dom.clientWidth : 0,
     firstVisible,
+    center: view.posAtCoords({ x: left, y: top + Math.min(height, view.contentHeight) / 2 }, false),
+    scrollLeft: view.scrollDOM.scrollLeft,
   }
 }
 
 export type ReadingPosition = ReturnType<typeof readingPosition>
+
+export function restorePosition(position: ReadingPosition | undefined, source: ReturnType<typeof sourceDocument>) {
+  if (!position || position.text === source.text) return position
+
+  // Compare in CodeMirror's coordinates, without the BOM or extra CR in CRLF.
+  const before = position.text.replace(/^\uFEFF/, '').replaceAll('\r\n', '\n')
+  const after = source.doc.toString()
+  if (before === after) return { ...position, text: source.text }
+
+  const { center, scrollLeft } = position
+  const parts = diffLines(before, after, { timeout: 25 })
+  if (!parts?.some(part => !part.added && !part.removed)) {
+    const line = before.slice(0, center).split('\n').length
+    const nearby = source.doc.line(Math.min(line, source.doc.lines)).from
+    return {
+      center: nearby, scrollLeft,
+      selection: EditorSelection.single(nearby), folds: Decoration.none,
+    }
+  }
+
+  const edits: ChangeSpec[] = []
+  let offset = 0
+  for (const { value, added, removed } of parts) {
+    if (added) {
+      edits.push({ from: offset, insert: value })
+      continue
+    }
+    const end = offset + value.length
+    if (removed) edits.push({ from: offset, to: end })
+    offset = end
+  }
+
+  const changes = ChangeSet.of(edits, before.length, '\n')
+  const { from, to } = position.selection.main
+  let selection = position.selection.map(changes, 1)
+  if (from !== to && before.slice(from, to) !== after.slice(selection.main.from, selection.main.to)) {
+    selection = EditorSelection.single(selection.main.head)
+  }
+  const folds = position.folds.update({ filter: (start, end) => !changes.touchesRange(start, end) }).map(changes)
+  // An insertion at the anchor belongs before the text the user was reading.
+  return { center: changes.mapPos(center, 1), scrollLeft, selection, folds }
+}
+
+export type InitialPosition = ReturnType<typeof restorePosition>
 
 function needsNarrowTabs(line: string) {
   let count = 0
@@ -90,7 +138,7 @@ export function sourceDocument(text: string) {
     return source.slice(originalOffset(from), originalOffset(to))
   }
 
-  return { doc, encoding: bom ? 'UTF-8 BOM' : 'UTF-8', newline, cursorPosition, copyText, limitedTabs, indents } as const
+  return { text, doc, encoding: bom ? 'UTF-8 BOM' : 'UTF-8', newline, cursorPosition, copyText, limitedTabs, indents } as const
 }
 
 export function jumpTo(view: EditorView, number: number, column: number) {

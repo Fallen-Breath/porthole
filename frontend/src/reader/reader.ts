@@ -12,7 +12,7 @@ export const wrap = preference('porthole.reader.wrap', [true, false], true)
 
 export interface OpenFile {
   path: string
-  fromRecent: boolean
+  from: 'files' | 'recent' | 'refresh'
   item?: DirectoryEntry
 }
 
@@ -20,11 +20,12 @@ export interface Source extends FileContent {
   path: string
   item?: DirectoryEntry
   position?: ReadingPosition
+  refreshError?: ReadError
 }
 
 type ReadError = FileReadError | 'connection' | 'unavailable'
 
-function fileError(error: ReadError) {
+export function fileError(error: ReadError) {
   switch (error) {
     case 'changed': return 'fileChanged'
     case 'tooLarge': return 'largeFile'
@@ -46,15 +47,19 @@ export function useFileOpening(
   const notices = useNotices()
   const noticeKey = 'open-file-' + useId()
   const pending = shallowRef<OpenFile>()
+  const refreshed = shallowRef<Source>()
+  let refreshTimer: number | undefined
   const unsupported = shallowRef<{ path: string; item?: DirectoryEntry; message: string; size?: number }>()
   const recentFailure = shallowRef<{ path: string; message: string }>()
 
   function cancelRecent() {
-    if (pending.value?.fromRecent) pending.value = undefined
+    if (pending.value?.from === 'recent') pending.value = undefined
     recentFailure.value = undefined
   }
 
   function cancel() {
+    window.clearTimeout(refreshTimer)
+    refreshed.value = undefined
     pending.value = undefined
     unsupported.value = undefined
     recentFailure.value = undefined
@@ -63,7 +68,7 @@ export function useFileOpening(
   onScopeDispose(cancel)
 
   function open(target: OpenFile) {
-    if (pending.value?.path === target.path && pending.value.fromRecent === target.fromRecent) return
+    if (pending.value?.path === target.path && pending.value.from === target.from) return
     cancel()
     pending.value = target
   }
@@ -75,29 +80,42 @@ export function useFileOpening(
     if (state === 'expired') return session.requestLogin()
     if (state !== 'authenticated' && state !== 'disabled') return
 
-    const { path, fromRecent } = target
+    const { path, from } = target
     const previous = current(path)
     const controller = new AbortController()
     onCleanup(() => controller.abort())
     const { signal } = controller
     try {
-      const result = await readFile({ root, path }, signal, previous?.version)
+      // A manual refresh must pick up edits that the weak ETag can miss.
+      const result = await readFile({ root, path }, signal, from === 'refresh' ? undefined : previous?.etag)
       if (signal.aborted || pending.value !== target) return
       if (result === 'unauthenticated') return session.expire()
 
       pending.value = undefined
-      if (result === 'unchanged' || (typeof result !== 'string' && 'text' in result)) {
-        const content = result === 'unchanged' ? previous! : result
-        opened({ ...content, path, item: target.item }, fromRecent)
+      if (result === 'notModified' || (typeof result !== 'string' && 'text' in result)) {
+        const content = result === 'notModified' ? previous! : result
+        if (from === 'refresh') {
+          Object.assign(previous!, content, { refreshError: undefined })
+          refreshed.value = previous
+          refreshTimer = window.setTimeout(() => { refreshed.value = undefined }, 800)
+        } else {
+          opened({ ...content, path, item: target.item, position: previous?.position, refreshError: undefined }, from === 'recent')
+        }
         return
       }
 
       const error = typeof result === 'string' ? result : result.error
       const message = fileError(error)
-      if (error === 'binary' || error === 'encoding' || error === 'tooLarge') {
+      if (previous) previous.refreshError = error
+      if (from === 'refresh') {
+        notices.show(noticeKey, {
+          path: displayPath(path), message, retry: () => open(target),
+          resolved: () => current(path) !== previous,
+        })
+      } else if (error === 'binary' || error === 'encoding' || error === 'tooLarge') {
         if (!foreground()) return notices.show(noticeKey, { path: displayPath(path), message })
         unsupported.value = { path, item: target.item, message, size: typeof result === 'string' ? undefined : result.size }
-      } else if (fromRecent && recentVisible.value) {
+      } else if (from === 'recent' && recentVisible.value) {
         recentFailure.value = { path, message }
       } else {
         notices.show(noticeKey, { path: displayPath(path), message, retry: () => open(target) })
@@ -107,5 +125,5 @@ export function useFileOpening(
     }
   })
 
-  return { pending, unsupported, recentFailure, open, cancel, cancelRecent }
+  return { pending, refreshed, unsupported, recentFailure, open, cancel, cancelRecent }
 }

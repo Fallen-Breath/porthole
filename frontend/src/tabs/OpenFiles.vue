@@ -22,7 +22,8 @@ const { t } = useI18n()
 const rows = computed(() => props.tabs.map(tab => {
   const path = displayPath(tab.source.path)
   const start = path.lastIndexOf('/') + 1
-  return { tab, path, directory: path.slice(0, start), name: path.slice(start) }
+  const missing = tab.source.refreshError === 'notFound'
+  return { tab, path, missing, directory: path.slice(0, start), name: path.slice(start) }
 }))
 const list = useTemplateRef('list')
 const back = useTemplateRef('back')
@@ -131,13 +132,14 @@ function escape(event: KeyboardEvent) {
           </button>
         </header>
         <ul v-show="!inline && !editing" ref="list">
-          <li v-for="({ tab, path, directory, name }, index) in rows" :key="tab.source.path"
+          <li v-for="({ tab, path, directory, name, missing }, index) in rows" :key="tab.source.path"
               :class="{ current: tab === active, managing: menu?.tab === tab }"
               @contextmenu.prevent="manage(tab, $event)" @keydown="keydown($event, tab, index)">
-            <button class="item" :aria-current="tab === active || undefined" :aria-label="path"
+            <button class="item" :aria-current="tab === active || undefined"
+                    :aria-label="missing ? path + ' ' + t('fileMissing') : path"
                     :aria-description="tab.pinned ? t('pinned') : undefined" @click="toggle(false); emit('select', tab)">
               <component :is="tab.pinned ? Pin : fileIcon(tab.source.path)" :class="{ pin: tab.pinned }" :size="17" />
-              <bdi><span>{{ directory }}</span>{{ name }}</bdi>
+              <bdi><span class="directory">{{ directory }}</span><span :class="{ 'line-through': missing }">{{ name }}</span></bdi>
             </button>
             <button class="toolbar-button" :aria-label="t('tabActions') + ' ' + path"
                     :title="t('tabActions')" @click="manage(tab, $event)">
@@ -235,8 +237,8 @@ li {
   color: var(--ink);
 }
 
-.item bdi span { font-weight: 400; color: var(--muted); }
-.item .pin, .current .item bdi, .current .item bdi span { color: var(--accent); }
+.item .directory { font-weight: 400; color: var(--muted); }
+.item .pin, .current .item bdi, .current .item .directory { color: var(--accent); }
 .current bdi { font-weight: 650; }
 
 .current, .toolbar-button[data-state="open"] {

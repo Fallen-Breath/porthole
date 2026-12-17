@@ -15,45 +15,50 @@ import (
 func TestReopenSource(t *testing.T) {
 	root := t.TempDir()
 	path := root + "/source"
-	read := func(version, want string) string {
+	read := func(previousTag, want string) string {
 		t.Helper()
-		w := request(files.ReadFile, root, "source", version)
+		w := request(files.ReadFile, root, "source", previousTag)
 		tag := w.Header().Get("ETag")
-		if w.Code != http.StatusOK || w.Body.String() != want || tag == "" || tag == version {
-			t.Fatalf("got HTTP %d, body=%q, ETag=%q, want %q with a new version", w.Code, w.Body, tag, want)
+		if w.Code != http.StatusOK || w.Body.String() != want || tag == "" || tag == previousTag {
+			t.Fatalf("got HTTP %d, body=%q, ETag=%q, want %q with a tag different from %q", w.Code, w.Body, tag, want, previousTag)
 		}
 		return tag
 	}
 
-	writeFile(t, path, "one")
-	info, err := os.Stat(path)
-	if err != nil {
-		t.Fatal(err)
-	}
-	version := read("", "one")
-	w := request(files.ReadFile, root, "source", version)
+	writeFile(t, path, "first")
+	tag := read("", "first")
+	w := request(files.ReadFile, root, "source", tag)
 	if w.Code != http.StatusNotModified || w.Body.Len() != 0 {
 		t.Fatalf("unchanged source returned HTTP %d, body=%q", w.Code, w.Body)
 	}
 
+	writeFile(t, path, "one")
+	read(tag, "one")
+
+	// An unconditional refresh must see an equal-length edit even if the weak ETag matches.
+	info, err := os.Stat(path)
+	if err != nil {
+		t.Fatal(err)
+	}
 	writeFile(t, path, "two")
 	if err := os.Chtimes(path, time.Time{}, info.ModTime()); err != nil {
 		t.Fatal(err)
 	}
-	version = read(version, "two")
+	tag = read("", "two")
+
 	writeFile(t, root+"/new", "six")
 	if err := os.Rename(root+"/new", path); err != nil {
 		t.Fatal(err)
 	}
-	version = read(version, "six")
+	tag = read(tag, "six")
 	if err := os.Remove(path); err != nil {
 		t.Fatal(err)
 	}
-	checkFailure(t, request(files.ReadFile, root, "source", version), "notFound")
+	checkFailure(t, request(files.ReadFile, root, "source", tag), "notFound")
 	if err := os.Mkdir(path, 0700); err != nil {
 		t.Fatal(err)
 	}
-	if w := request(files.ReadFile, root, "source", version); w.Code < 400 {
+	if w := request(files.ReadFile, root, "source", tag); w.Code < 400 {
 		t.Fatalf("source replaced with a directory returned HTTP %d", w.Code)
 	}
 }

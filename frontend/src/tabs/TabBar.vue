@@ -32,7 +32,10 @@ const labels = computed(() => {
       depth = Math.max(depth, shared)
     }
     const directory = depth ? parts.slice(-1 - depth, -1).join('/') || '.' : ''
-    return { tab, name: displayPath(parts.at(-1)!), directory: displayPath(directory), path: displayPath(tab.source.path) }
+    const missing = tab.source.refreshError === 'notFound'
+    return {
+      tab, missing, name: displayPath(parts.at(-1)!), directory: displayPath(directory), path: displayPath(tab.source.path),
+    }
   })
 })
 
@@ -124,16 +127,17 @@ function drop(event: DragEvent) {
 <template>
   <nav ref="bar" class="tab-bar" :aria-label="t('readingTabs')" @wheel="scrollHorizontally"
        @dragover="dragOver" @drop="drop" @dragend="endDrag">
-    <div v-for="({ tab, name, directory, path }, index) in labels" :key="tab.source.path"
+    <div v-for="({ tab, name, directory, path, missing }, index) in labels" :key="tab.source.path"
          class="tab" :class="{ active: tab === active, before: insertion === index, after: insertion === index + 1 }"
          @contextmenu.prevent="emit('menu', tab, $event)" @keydown="keydown($event, index)">
       <button class="select" :aria-current="tab === active || undefined" :tabindex="tab === active ? 0 : -1"
-              :title="path" :aria-label="path" :aria-description="tab.pinned ? t('pinned') : undefined"
+              :title="path" :aria-label="missing ? path + ' ' + t('fileMissing') : path"
+              :aria-description="tab.pinned ? t('pinned') : undefined"
               @click="emit('select', tab)" @pointerdown="prepareDrag" @dragstart="startDrag($event, tab)">
         <component :is="tab.pinned ? Pin : fileIcon(tab.source.path)" :size="16" class="shrink-0"
                    :class="{ pin: tab.pinned }" />
         <span>
-          <bdi>{{ name }}</bdi>
+          <bdi :class="{ 'line-through': missing }">{{ name }}</bdi>
           <bdi v-if="directory" class="directory">{{ directory }}</bdi>
         </span>
       </button>

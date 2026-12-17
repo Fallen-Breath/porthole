@@ -33,7 +33,8 @@ export function useTabGroups() {
       tab.lastUsed = ++sequence
     }
 
-    function show(source: Source) {
+    function show(file: Source) {
+      const source = shallowReactive(file)
       const tab = find(source.path)
       if (tab) {
         tab.source = source

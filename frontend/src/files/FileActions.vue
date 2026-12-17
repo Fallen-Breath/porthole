@@ -24,8 +24,10 @@ const { t } = useI18n()
 const name = props.item?.name ?? props.location.path.split('/').pop()!
 const folder = props.item && isFolder(props.item)
 const file = computed(() => !props.item || (props.item.info?.kind === 'file' && !props.item.error))
-const bytes = props.size ?? props.item?.info?.size
-const size = bytes === undefined ? '' : formatSize(bytes)
+const size = computed(() => {
+  const bytes = props.size ?? props.item?.info?.size
+  return bytes === undefined ? '' : formatSize(bytes)
+})
 const copies = [
   { key: folder ? 'copyFolderName' : 'copyFileName', value: name },
   { key: 'copyAbsolute', value: absolutePath(props.location) },

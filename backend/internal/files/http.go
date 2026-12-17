@@ -72,19 +72,21 @@ func ReadFile(w http.ResponseWriter, r *http.Request) {
 	}
 	defer file.Close()
 
-	data, tag, err := file.readSource(r.Context())
-	if err != nil {
-		writeFileError(w, err, fileFailure{Size: file.version.size})
-		return
-	}
-	w.Header().Set("ETag", tag)
+	tag := file.weakETag()
 	if r.Header.Get("If-None-Match") == tag {
+		w.Header().Set("ETag", tag)
 		w.WriteHeader(http.StatusNotModified)
 		return
 	}
+	data, err := file.readSource(r.Context())
+	if err != nil {
+		writeFileError(w, err, fileFailure{Size: file.metadata.size})
+		return
+	}
+	w.Header().Set("ETag", tag)
 	w.Header().Set("Content-Type", "text/plain; charset=utf-8")
 	w.Header().Set("Content-Length", strconv.Itoa(len(data)))
-	w.Header().Set("X-File-Modified", strconv.FormatInt(time.Unix(file.version.modified.Unix()).UnixMilli(), 10))
+	w.Header().Set("X-File-Modified", strconv.FormatInt(time.Unix(file.metadata.modified.Unix()).UnixMilli(), 10))
 	if _, err := w.Write(data); err != nil {
 		panic(http.ErrAbortHandler)
 	}
@@ -102,13 +104,13 @@ func Download(w http.ResponseWriter, r *http.Request) {
 	name := strings.ReplaceAll(url.QueryEscape(filepath.Base(file.Name())), "+", "%20")
 	w.Header().Set("Content-Type", "application/octet-stream")
 	w.Header().Set("Content-Disposition", "attachment; filename*=UTF-8''"+name)
-	w.Header().Set("Content-Length", strconv.FormatInt(file.version.size, 10))
+	w.Header().Set("Content-Length", strconv.FormatInt(file.metadata.size, 10))
 	if r.Method == http.MethodHead {
 		return
 	}
 
 	// A growing file must still finish downloading at its initial length.
-	if _, err := io.CopyN(w, file.File, file.version.size); err != nil {
+	if _, err := io.CopyN(w, file.File, file.metadata.size); err != nil {
 		panic(http.ErrAbortHandler)
 	}
 }

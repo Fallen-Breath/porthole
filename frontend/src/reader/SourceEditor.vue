@@ -10,19 +10,18 @@ import { onBeforeUnmount, onMounted, useTemplateRef, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
 
 import {
-  indentation, jumpTo, numberGutter, readingPosition, tabSize, type ReadingPosition, type sourceDocument,
+  indentation, jumpTo, numberGutter, readingPosition, tabSize, type InitialPosition, type sourceDocument,
 } from './editor'
 import { highlighting } from './syntax'
 
 const props = defineProps<{
   source: ReturnType<typeof sourceDocument>
-  initial?: ReadingPosition
+  initial?: InitialPosition
   syntax: LanguageDescription | null
   wrap: boolean
 }>()
 const emit = defineEmits<{
   position: [line: number, column: number, selected: number]
-  save: [position: ReadingPosition]
   syntaxError: []
 }>()
 const { t, locale } = useI18n()
@@ -57,7 +56,7 @@ function focus() {
 }
 
 function snapshot() {
-  return readingPosition(view)
+  return readingPosition(view, source.text)
 }
 
 defineExpose({ jump, focus, snapshot })
@@ -66,13 +65,19 @@ onMounted(async () => {
   const { doc, cursorPosition } = source
   const parent = host.value!
   const wrapWidth = props.wrap ? parent.clientWidth : 0
+  let scrollTo
+  if (initial && 'scroll' in initial) {
+    scrollTo = initial.wrapWidth !== wrapWidth
+      ? EditorView.scrollIntoView(initial.firstVisible, { y: 'start', x: 'start', yMargin: 0 })
+      : initial.scroll
+  } else if (initial) {
+    scrollTo = EditorView.scrollIntoView(initial.center, { y: 'center' })
+  }
   view = new EditorView({
     doc,
     parent,
     selection: initial?.selection,
-    scrollTo: initial && initial.wrapWidth !== wrapWidth
-      ? EditorView.scrollIntoView(initial.firstVisible, { y: 'start', x: 'start', yMargin: 0 })
-      : initial?.scroll,
+    scrollTo,
     extensions: [
       EditorState.readOnly.of(true),
       EditorView.editable.of(false),
@@ -124,6 +129,11 @@ onMounted(async () => {
       }),
     ],
   })
+  if (initial && !('scroll' in initial) && !props.wrap && initial.scrollLeft) {
+    // Apply the pending vertical jump before restoring the horizontal offset.
+    view.coordsAtPos(initial.center)
+    view.scrollDOM.scrollLeft = initial.scrollLeft
+  }
   emit('position', ...cursorPosition(view.state))
   if (!syntax || syntax.support) return
   try {
@@ -143,10 +153,7 @@ watch(locale, () => {
   view.dispatch({ effects: labels.reconfigure(translations()) })
   view.dispatch({ effects: scroll })
 })
-onBeforeUnmount(() => {
-  emit('save', snapshot())
-  view.destroy()
-})
+onBeforeUnmount(() => view.destroy())
 </script>
 
 <template>

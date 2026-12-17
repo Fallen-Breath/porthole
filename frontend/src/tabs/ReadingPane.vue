@@ -28,6 +28,8 @@ const props = defineProps<{
   wide: boolean
   current: boolean
   split: boolean
+  refreshing: boolean
+  refreshed?: Source
   tools: HTMLElement | null
 }>()
 const emit = defineEmits<{
@@ -37,6 +39,7 @@ const emit = defineEmits<{
   split: [source: Source]
   limit: [limit: number]
   locate: []
+  refresh: [path: string]
 }>()
 const tabBar = useTemplateRef('tabBar')
 const reader = useTemplateRef('reader')
@@ -88,8 +91,10 @@ watch(() => props.group.tabs, tabs => {
       </div>
       <slot name="end" :open="openInOtherPane" />
     </header>
-    <SourceView v-if="group.active" ref="reader" :key="group.active.source.path + ':' + group.active.source.version"
-                :root="root" :source="group.active.source" :tools="current ? tools : null"
+    <SourceView v-if="group.active" ref="reader" :key="group.active.source.path"
+                :root="root" :source="group.active.source" :tools="current ? tools : null" :refreshing="refreshing"
+                :refreshed="refreshed === group.active.source"
+                @refresh="emit('refresh', group.active.source.path)"
                 @pointerdown="emit('activate')" @focusin="emit('activate')" @locate="emit('locate')"
                 @split="openInOtherPane(group.active)" />
     <FileActionPanel v-if="menu" :name="menu.tab.source.path" :anchor="menu.anchor" @close="menu = undefined">

@@ -1,9 +1,9 @@
 <script setup lang="ts">
-import { Ellipsis, Info, LocateFixed, WrapText, X } from '@lucide/vue'
+import { Check, Ellipsis, Info, LocateFixed, RefreshCw, TriangleAlert, WrapText, X } from '@lucide/vue'
 import {
   DialogClose, DialogContent, DialogDescription, DialogOverlay, DialogPortal, DialogRoot, DialogTitle, DialogTrigger,
 } from 'reka-ui'
-import { computed, nextTick, onMounted, ref, shallowRef, useTemplateRef } from 'vue'
+import { computed, nextTick, onBeforeUnmount, ref, shallowRef, useTemplateRef, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
 
 import FileActions from '../files/FileActions.vue'
@@ -11,12 +11,18 @@ import { absolutePath, displayPath } from '../files/directory'
 import { actionAnchor, formatSize, modifiedDate } from '../files/display'
 import { useNotices } from '../notices'
 import SourceEditor from './SourceEditor.vue'
-import { sourceDocument } from './editor'
-import { wrap, type Source } from './reader'
+import { restorePosition, sourceDocument, type InitialPosition } from './editor'
+import { fileError, wrap, type Source } from './reader'
 import { detectLanguage } from './syntax'
 
-const props = defineProps<{ root: string; source: Source; tools?: HTMLElement | null }>()
-const emit = defineEmits<{ locate: []; split: [] }>()
+const props = defineProps<{
+  root: string
+  source: Source
+  refreshing: boolean
+  refreshed: boolean
+  tools?: HTMLElement | null
+}>()
+const emit = defineEmits<{ locate: []; split: []; refresh: [] }>()
 const { t } = useI18n()
 const notices = useNotices()
 const editor = useTemplateRef('editor')
@@ -37,15 +43,27 @@ const path = absolutePath(location)
 const separator = path.lastIndexOf('/')
 const name = displayPath(path.slice(separator + 1))
 const directory = displayPath(path.slice(0, separator) || '/')
-const content = sourceDocument(props.source.text)
-const syntax = detectLanguage(props.source.path, content.doc.line(1).text)
-const language = computed(() => syntax?.name || t('plainText'))
+const text = computed(() => props.source.text)
+const content = computed(() => sourceDocument(text.value))
+const syntax = computed(() => detectLanguage(location.path, content.value.doc.line(1).text))
+const language = computed(() => syntax.value?.name || t('plainText'))
 const lineEnding = computed(() => {
-  if (content.newline === 'none') return ''
-  return content.newline === 'mixed' ? t('mixed') : content.newline
+  const { newline } = content.value
+  if (newline === 'none') return ''
+  return newline === 'mixed' ? t('mixed') : newline
 })
-onMounted(() => {
-  if (content.limitedTabs.size) notices.show('tabs', { message: 'narrowTabs' })
+const refreshTitle = computed(() => props.source.refreshError
+  ? t('staleFile', { reason: t(fileError(props.source.refreshError)) }) : t('refreshFile'))
+const initial = shallowRef<InitialPosition>()
+
+watch(content, document => {
+  // The old editor is still mounted here, including any reading done during the request.
+  initial.value = restorePosition(editor.value?.snapshot() ?? props.source.position, document)
+  props.source.position = undefined
+  if (document.limitedTabs.size) notices.show('tabs', { message: 'narrowTabs' })
+}, { immediate: true })
+onBeforeUnmount(() => {
+  props.source.position = editor.value?.snapshot()
 })
 let jumped = false
 
@@ -82,8 +100,8 @@ function afterJump(event: Event) {
 
 <template>
   <section class="source-view">
-    <SourceEditor ref="editor" :source="content" :initial="source.position" :syntax="syntax" :wrap="wrap"
-                  @position="position" @save="source.position = $event"
+    <SourceEditor ref="editor" :key="text" :source="content" :initial="initial" :syntax="syntax" :wrap="wrap"
+                  @position="position"
                   @syntax-error="notices.show('syntax', { message: 'syntaxError' })" />
     <Teleport v-if="tools" :to="tools">
       <footer class="tools density-aware">
@@ -130,6 +148,13 @@ function afterJump(event: Event) {
           <span>{{ content.encoding }}</span>
           <span v-if="lineEnding">{{ lineEnding }}</span>
         </span>
+        <button class="toolbar-button refresh" :title="refreshTitle" :aria-label="t('refreshFile')"
+                :aria-description="source.refreshError && refreshTitle" :aria-busy="refreshing"
+                :aria-disabled="refreshing" @click="emit('refresh')">
+          <Check v-if="refreshed" class="text-(--accent)" :size="17" />
+          <RefreshCw v-else :class="{ 'animate-spin': refreshing }" :size="17" />
+          <TriangleAlert v-if="source.refreshError" class="stale" :size="14" />
+        </button>
         <button class="toolbar-button" :aria-pressed="wrap" :title="t('wrap')" :aria-label="t('wrap')" @click="wrap = !wrap">
           <WrapText :size="18" />
         </button>
@@ -229,6 +254,18 @@ function afterJump(event: Event) {
 
 .tools [aria-pressed="true"] {
   color: var(--accent);
+}
+
+.refresh {
+  position: relative;
+}
+
+.stale {
+  position: absolute;
+  bottom: 4px;
+  right: 3px;
+  background: var(--surface);
+  color: var(--warning);
 }
 
 .format {
