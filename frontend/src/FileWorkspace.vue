@@ -94,7 +94,7 @@ const recentList = computed(() => ({
 const readingVisible = computed(() => wide.value || page.value === 'source')
 const visibleFileName = computed(() => readingVisible.value && source.value
   ? displayPath(source.value.path.split('/').pop()!) : undefined)
-defineExpose({ visibleFileName, wide, canBack: navigation.canBack, canForward: navigation.canForward, traverse })
+defineExpose({ visibleFileName, traverse })
 
 // A smaller window can temporarily constrain the sidebar. Only user resizing changes the preferred width.
 function rememberSidebarWidth() {

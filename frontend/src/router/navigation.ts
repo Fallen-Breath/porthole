@@ -1,4 +1,4 @@
-import { computed, inject, onScopeDispose, provide, ref, type InjectionKey } from 'vue'
+import { inject, onScopeDispose, provide, type InjectionKey } from 'vue'
 import { useRouter } from 'vue-router'
 
 import type { ViewPosition } from '../reader/editor'
@@ -67,7 +67,6 @@ type Bookmark = {
 export interface NavigationSnapshot {
   position: number
   step: number
-  first: number
   last: number
   arrived: boolean
   bookmarks: [number, Bookmark][]
@@ -84,37 +83,33 @@ export function useNavigation(
     snapshotAtExit.position === router.options.history.state.position ? snapshotAtExit : undefined
   const bookmarks = new Map(saved?.bookmarks)
   let displayed = saved?.arrived ? initial : undefined
-  const step = ref(initial?.step ?? -1)
-  const first = ref(saved?.first ?? initial?.step ?? 0)
-  const last = ref(saved?.last ?? step.value)
-  const canBack = computed(() => step.value > first.value)
-  const canForward = computed(() => step.value < last.value)
+  let step = initial?.step ?? -1
+  let last = saved?.last ?? step
 
   function snapshot(): NavigationSnapshot {
     return {
       position: router.options.history.state.position as number,
-      step: step.value, first: first.value, last: last.value, arrived: !!displayed,
+      step, last, arrived: !!displayed,
       bookmarks: [...bookmarks],
     }
   }
 
   function traverse(visit: Visit, delta: number) {
     // The same root can have been opened again after visiting a different root.
-    if (visit.step - step.value !== delta) return false
+    if (visit.step - step !== delta) return false
     displayed = undefined
-    step.value = visit.step
-    first.value = Math.min(first.value, visit.step)
-    last.value = Math.max(last.value, visit.step)
+    step = visit.step
+    last = Math.max(last, step)
     return true
   }
 
   function record(target: Destination, recent = false) {
     const origin = displayed?.kind === 'directory' ? displayed.step : displayed && bookmarks.get(displayed.step)?.origin
-    const next = step.value + 1
-    for (let i = next; i <= last.value; i++) bookmarks.delete(i)
-    step.value = last.value = next
-    displayed = { ...target, step: next }
-    bookmarks.set(next, target.kind === 'file' ? { origin: recent ? 'recent' : origin } : {})
+    step++
+    for (let i = step; i <= last; i++) bookmarks.delete(i)
+    last = step
+    displayed = { ...target, step }
+    bookmarks.set(step, target.kind === 'file' ? { origin: recent ? 'recent' : origin } : {})
     write(displayed)
   }
 
@@ -124,13 +119,13 @@ export function useNavigation(
   }
 
   function returnTo(origin: number) {
-    router.go(origin - step.value)
+    router.go(origin - step)
   }
 
   return {
     get displayed() { return displayed },
     get current() { return displayed && bookmarks.get(displayed.step) },
-    get destination() { return bookmarks.get(step.value) },
-    canBack, canForward, snapshot, record, traverse, restored, returnTo,
+    get destination() { return bookmarks.get(step) },
+    snapshot, record, traverse, restored, returnTo,
   }
 }

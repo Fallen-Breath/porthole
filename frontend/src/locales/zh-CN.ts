@@ -8,7 +8,6 @@ export default {
     apply: '应用',
     go: '前往',
     back: '返回',
-    forward: '前进',
     moreActions: '更多操作',
     refresh: '刷新',
     refreshFailed: '刷新失败',

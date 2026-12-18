@@ -8,7 +8,6 @@ export default {
     apply: 'Apply',
     go: 'Go',
     back: 'Back',
-    forward: 'Forward',
     moreActions: 'More actions',
     refresh: 'Refresh',
     refreshFailed: 'Refresh failed',

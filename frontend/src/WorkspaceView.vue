@@ -1,9 +1,8 @@
 <script setup lang="ts">
-import { ArrowLeft, ArrowRight, LoaderCircle } from '@lucide/vue'
+import { LoaderCircle } from '@lucide/vue'
 import { DialogRoot, ToastProvider } from 'reka-ui'
 import { computed, onScopeDispose, ref, shallowRef, useTemplateRef, watch, watchPostEffect } from 'vue'
 import { useI18n } from 'vue-i18n'
-import { useRouter } from 'vue-router'
 
 import SiteHeader from './SiteHeader.vue'
 import { session } from './auth/session'
@@ -22,7 +21,6 @@ import { useAddress, type Arrival } from './router/navigation'
 import { clearWorkspace, readWorkspace } from './workspaceStorage'
 
 const { t } = useI18n()
-const router = useRouter()
 const arrival = shallowRef<Arrival>()
 const choosing = ref(false)
 const favorites = useFavorites()
@@ -101,12 +99,6 @@ function home() {
           {{ favorites.byPath.get(directory.root)?.name || rootName }}
         </DirectorySwitcher>
         <FavoriteStar :favorites="favorites" :path="directory.root" />
-        <nav v-if="workspace?.wide" class="ml-3 flex shrink-0">
-          <button class="toolbar-button" :aria-label="t('common.back')" :title="t('common.back')"
-                  :disabled="!workspace.canBack" @click="router.back()"><ArrowLeft :size="19" /></button>
-          <button class="toolbar-button" :aria-label="t('common.forward')" :title="t('common.forward')"
-                  :disabled="!workspace.canForward" @click="router.forward()"><ArrowRight :size="19" /></button>
-        </nav>
       </div>
     </SiteHeader>
 
