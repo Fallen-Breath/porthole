@@ -10,7 +10,6 @@ import HistoryActions from './HistoryActions.vue'
 import type { DirectoryEntry } from './api/directory'
 import { session } from './auth/session'
 import DirectoryList from './files/DirectoryList.vue'
-import FileActions from './files/FileActions.vue'
 import FileOptions from './files/FileOptions.vue'
 import PathBar from './files/PathBar.vue'
 import RefreshFailure from './files/RefreshFailure.vue'
@@ -79,10 +78,6 @@ const { solo, preferred, direction, split, canFit, canRotate, rotate } = usePane
 const first = computed(() => split.value ? panes[0]! : current.value)
 const topRight = computed(() => split.value && direction.value === 'horizontal' ? panes[1]! : first.value)
 const openingPaths = computed(() => visibleOpenings.value.map(({ request }) => request.path))
-const unsupported = computed(() => {
-  const pane = panes.find(pane => pane.unsupported)
-  if (pane?.unsupported) return { ...pane.unsupported, pane }
-})
 const recentList = computed(() => ({
   visible: recentVisible.value,
   current: source.value?.path,
@@ -232,7 +227,11 @@ function showFile({ recent, link, visit }: {
     arrived(position) {
       if (destination.value !== next) return
       destination.value = undefined
-      if (!position) return notices.show('position', { message: 'reader.jump.outOfRange', path: displayPath(path) })
+      if (!position && link?.position) {
+        const content = panes[pane]!.group.active?.source.content
+        if (content && 'text' in content) notices.show('position', { message: 'reader.jump.outOfRange', path: displayPath(path) })
+        return
+      }
       if (visit) navigation.restored(visit)
       else navigation.record({ kind: 'file', pane, path, position }, recent)
     },
@@ -563,9 +562,6 @@ function followButton(event: MouseEvent, selector: string) {
         <BookOpen :size="19" />{{ t('workspace.reading') }}
       </button>
     </nav>
-    <FileActions v-if="unsupported" :key="unsupported.pane.index"
-                 :location="{ root, path: unsupported.path }" :item="unsupported.item"
-                 :message="unsupported.message" :size="unsupported.size" @close="unsupported.pane.cancel" />
   </main>
 </template>
 

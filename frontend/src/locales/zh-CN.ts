@@ -287,8 +287,8 @@ export default {
     error: {
       notFound: '文件不存在',
       changed: '读取时文件发生变化',
-      tooLarge: '文件较大，暂不支持阅读',
-      binary: '二进制文件',
+      tooLarge: '文件过大，无法预览',
+      binary: '无法预览二进制文件',
       encoding: '暂不支持此编码',
       notFile: '无法作为文件打开',
       syntax: '语法高亮不可用',

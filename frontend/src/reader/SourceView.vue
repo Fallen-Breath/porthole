@@ -6,6 +6,7 @@ import {
 import { computed, nextTick, onBeforeUnmount, ref, shallowRef, useTemplateRef, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
 
+import type { FileContent } from '../api/file'
 import FileActions from '../files/FileActions.vue'
 import { absolutePath, displayPath } from '../files/directory'
 import { actionAnchor, formatSize, modifiedDate } from '../files/display'
@@ -19,6 +20,7 @@ import { detectLanguage } from './syntax'
 const props = defineProps<{
   root: string
   source: Source
+  file: FileContent
   target?: ReadingTarget
   refreshing: boolean
   refreshed: boolean
@@ -54,8 +56,7 @@ const path = absolutePath(location)
 const separator = path.lastIndexOf('/')
 const name = displayPath(path.slice(separator + 1))
 const directory = displayPath(path.slice(0, separator) || '/')
-const file = computed(() => props.source.content!)
-const text = computed(() => file.value.text)
+const text = computed(() => props.file.text)
 const content = computed(() => sourceDocument(text.value))
 const syntax = computed(() => detectLanguage(location.path, content.value.doc.line(1).text))
 const language = computed(() => syntax.value?.name || t('reader.info.plainText'))

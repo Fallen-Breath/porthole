@@ -287,8 +287,8 @@ export default {
     error: {
       notFound: 'File not found',
       changed: 'File changed while reading',
-      tooLarge: 'File too large to display',
-      binary: 'Binary file',
+      tooLarge: 'File too large to preview',
+      binary: 'Cannot preview binary files',
       encoding: 'Unsupported text encoding',
       notFile: 'Cannot open as a file',
       syntax: 'Syntax highlighting unavailable',

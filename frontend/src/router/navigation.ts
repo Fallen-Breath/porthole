@@ -8,7 +8,7 @@ const visitSchemaVersion = 1
 
 type Destination =
   | { kind: 'directory'; path: string }
-  | { kind: 'file'; path: string; pane: number; position: ViewPosition }
+  | { kind: 'file'; path: string; pane: number; position?: ViewPosition }
 
 export type Visit = Destination & { step: number }
 export type Arrival = { root: string; file?: FileLink; visit?: Visit }

@@ -3,16 +3,15 @@ import {
   ArrowRight, Check, Columns2, Download, ExternalLink, FileSymlink, FileText, Folder, FolderRoot,
   FolderTree, Link, LoaderCircle, MapPin,
 } from '@lucide/vue'
-import { computed, nextTick, ref, useTemplateRef, watch } from 'vue'
+import { computed, nextTick, ref, useTemplateRef } from 'vue'
 import { useI18n } from 'vue-i18n'
 
 import type { DirectoryEntry } from '../api/directory'
-import { prepareDownload } from '../api/download'
-import { onLoginDismissed, session } from '../auth/session'
 import { copyText } from '../clipboard'
 import { fileLink } from '../router/links'
 import { absolutePath, displayPath, isFolder, missingLinkTarget, type Location } from './directory'
 import { formatSize } from './display'
+import { useDownload } from './download'
 import FileActionPanel from './FileActionPanel.vue'
 
 const props = defineProps<{
@@ -20,7 +19,6 @@ const props = defineProps<{
   canSplit?: boolean
   item?: DirectoryEntry
   location: Location
-  message?: string
   position?: { line: number; column: number }
   size?: number
 }>()
@@ -59,9 +57,7 @@ const copies = computed(() => {
 const copied = ref('')
 const manual = ref('')
 const field = useTemplateRef('field')
-const downloading = ref(false)
-const downloadLabel = computed(() => t(downloading.value ? 'files.cancelDownload' : 'files.download'))
-const failure = ref('')
+const { downloading, downloadLabel, failure } = useDownload(props.location, () => emit('close'))
 
 async function copy(kind: string, value: string) {
   copied.value = ''
@@ -77,46 +73,16 @@ async function copy(kind: string, value: string) {
   field.value.focus()
   window.getSelection()?.selectAllChildren(field.value)
 }
-
-onLoginDismissed(() => { downloading.value = false })
-
-watch([downloading, () => session.state], async ([active, state], _, onCleanup) => {
-  if (!active) return
-  if (state === 'expired') return session.requestLogin()
-  if (state !== 'authenticated' && state !== 'disabled') return
-  failure.value = ''
-  const controller = new AbortController()
-  onCleanup(() => controller.abort())
-  const { signal } = controller
-  try {
-    const result = await prepareDownload(props.location, signal)
-    if (signal.aborted) return
-    if (result === 'unauthenticated') return session.expire()
-    downloading.value = false
-    if (typeof result === 'string') {
-      failure.value = result
-      return
-    }
-    const link = document.createElement('a')
-    link.href = result.url
-    link.download = name
-    link.click()
-    emit('close')
-  } catch (error) {
-    if (!signal.aborted) throw error
-  }
-})
 </script>
 
 <template>
   <FileActionPanel :anchor="anchor" :name="name" :item="item" @close="emit('close')">
-    <div v-if="item?.link || item?.error || message" class="details">
+    <div v-if="item?.link || item?.error" class="details">
       <div v-if="item?.link" class="link-target">
         <ArrowRight :size="15" class="mt-0.5 shrink-0" :aria-label="t('files.link.target')" />
         <bdi>{{ item.link.target ? displayPath(item.link.target) : t('files.link.unavailable') }}</bdi>
       </div>
-      <p v-if="message" class="text-(--ink)">{{ t(message) }}</p>
-      <p v-else-if="item && missingLinkTarget(item)" class="text-(--warning)">{{ t('files.link.missing') }}</p>
+      <p v-if="missingLinkTarget(item)" class="text-(--warning)">{{ t('files.link.missing') }}</p>
       <p v-else-if="item?.error" class="text-(--error)">{{ t('files.error.' + item.error) }}</p>
     </div>
     <button v-if="canSplit && file" class="action" @click="emit('split'); emit('close')">

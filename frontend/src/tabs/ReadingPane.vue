@@ -15,12 +15,13 @@ function reloadPage() {
 </script>
 
 <script setup lang="ts">
-import { nextTick, useTemplateRef, watch } from 'vue'
+import { computed, nextTick, useTemplateRef, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
 
 import { session } from '../auth/session'
 import FileActionPanel from '../files/FileActionPanel.vue'
 import { actionAnchor } from '../files/display'
+import UnsupportedView from '../reader/UnsupportedView.vue'
 import type { ViewPosition } from '../reader/editor'
 import { fileError, type ReadingTarget, type Source } from '../reader/reader'
 import OpenFiles from './OpenFiles.vue'
@@ -54,6 +55,7 @@ const emit = defineEmits<{
   jump: [before: ViewPosition, after: ViewPosition]
 }>()
 const { t } = useI18n()
+const content = computed(() => props.group.active?.source.content)
 const tabBar = useTemplateRef('tabBar')
 const reader = useTemplateRef('reader')
 defineExpose({
@@ -110,18 +112,22 @@ watch(() => props.group.tabs, tabs => {
       </div>
       <slot name="end" :open="openInOtherPane" />
     </header>
-    <component v-if="group.active?.source.content && SourceView" :is="SourceView" ref="reader" :key="group.active.source.path"
-               :root="root" :source="group.active.source" :tools="current ? tools : null" :refreshing="refreshing"
+    <UnsupportedView v-if="group.active && content && 'error' in content" :key="group.active.source.path"
+                     :location="{ root, path: group.active.source.path }" :file="content" :target="target"
+                     @pointerdown="emit('activate')" @focusin="emit('activate')" />
+    <component v-else-if="group.active && content && 'text' in content && SourceView" :is="SourceView"
+               ref="reader" :key="group.active.source.path" :root="root" :source="group.active.source" :file="content"
+               :tools="current ? tools : null" :refreshing="refreshing"
                :refreshed="refreshed === group.active.source"
                :target="target" @refresh="emit('refresh', group.active.source.path)"
                @jump="(before, after) => emit('jump', before, after)"
                @pointerdown="emit('activate')" @focusin="emit('activate')" @locate="emit('locate')"
                @split="openInOtherPane(group.active)" />
-    <div v-else-if="group.active?.source.content && SourceView === null" class="folder-error m-auto justify-center text-center">
+    <div v-else-if="content && SourceView === null" class="folder-error m-auto justify-center text-center">
       <span role="alert">{{ t('reader.loadFailed') }}</span>
       <button @click="reloadPage">{{ t('reader.reloadPage') }}</button>
     </div>
-    <div v-else-if="group.active && (loading || group.active.source.content)" class="panel-wait m-auto" aria-busy="true">
+    <div v-else-if="group.active && (loading || content)" class="panel-wait m-auto" aria-busy="true">
       <LoaderCircle class="animate-spin" :size="20" />
     </div>
     <div v-else-if="group.active" class="folder-error m-auto justify-center text-center">

@@ -38,7 +38,6 @@ export function useReadingPanes(
     const pending = shallowRef<OpenFile>()
     const refreshed = shallowRef<Source>()
     let refreshTimer: number | undefined
-    const unsupported = shallowRef<{ path: string; item?: DirectoryEntry; message: string; size?: number }>()
     const recentFailure = shallowRef<{ path: string; message: string }>()
 
     const opening = computed(() => {
@@ -47,7 +46,7 @@ export function useReadingPanes(
     })
 
     function cancelOpening() {
-      if (opening.value || unsupported.value) cancel()
+      if (opening.value) cancel()
     }
 
     function cancelRecent(path?: string) {
@@ -66,7 +65,6 @@ export function useReadingPanes(
       window.clearTimeout(refreshTimer)
       refreshed.value = undefined
       pending.value = undefined
-      unsupported.value = undefined
       recentFailure.value = undefined
       notices.close(noticeKey)
       notices.close(navigationKey)
@@ -93,14 +91,17 @@ export function useReadingPanes(
       const { signal } = controller
       try {
         // A manual refresh must pick up edits that the weak ETag can miss.
-        const etag = from === 'files' || from === 'recent' ? previous?.content?.etag : undefined
+        const cached = previous?.content
+        const etag = (from === 'files' || from === 'recent') && cached && 'text' in cached ? cached.etag : undefined
         const result = await readFile({ root, path }, signal, etag)
         if (signal.aborted || pending.value !== request) return
         if (result === 'unauthenticated') return session.expire()
 
         pending.value = undefined
-        if (result === 'notModified' || (typeof result !== 'string' && 'text' in result)) {
-          const content = result === 'notModified' ? previous!.content! : result
+        const content = result === 'notModified' ? cached! : result
+        // A refresh that can no longer display the file must leave the old text in place.
+        if (typeof content !== 'string' && (from !== 'refresh' || 'text' in content)) {
+          if (previous && 'error' in content) previous.position = undefined
           if (from === 'refresh' || from === 'resume') {
             if (!previous) return
             previous.content = content
@@ -115,7 +116,7 @@ export function useReadingPanes(
           return
         }
 
-        const error = typeof result === 'string' ? result : result.error
+        const error = typeof content === 'string' ? content : content.error
         const message = fileError(error)
         if (previous) previous.refreshError = error
         if (from === 'resume') return
@@ -124,9 +125,6 @@ export function useReadingPanes(
             path: displayPath(path), message, retry: () => open(request),
             resolved: () => group.find(path)?.source !== previous,
           })
-        } else if (error === 'binary' || error === 'encoding' || error === 'tooLarge') {
-          if (target.value.group !== group) return notices.show(noticeKey, { path: displayPath(path), message })
-          unsupported.value = { path, item: request.item, message, size: typeof result === 'string' ? undefined : result.size }
         } else if (from === 'recent' && recentVisible.value) {
           recentFailure.value = { path, message }
         } else if (from === 'navigation') {
@@ -140,7 +138,7 @@ export function useReadingPanes(
     })
 
     return proxyRefs({
-      index, group, pending, opening, refreshed, unsupported, recentFailure,
+      index, group, pending, opening, refreshed, recentFailure,
       open, cancel, cancelOpening, cancelRecent, cancelNavigation,
     })
   }

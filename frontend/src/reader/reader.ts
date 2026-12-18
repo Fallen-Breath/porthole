@@ -1,5 +1,5 @@
 import type { DirectoryEntry } from '../api/directory'
-import type { FileContent, FileReadError } from '../api/file'
+import type { FileContent, FileReadError, UnsupportedFile } from '../api/file'
 import { preference } from '../preferences'
 import type { ReadingPosition, ViewPosition } from './editor'
 
@@ -11,14 +11,14 @@ export interface ReadingTarget {
 }
 
 export interface Source {
-  content?: FileContent
+  content?: FileContent | UnsupportedFile
   path: string
   item?: DirectoryEntry
   position?: ReadingPosition | ViewPosition
   refreshError?: ReadError
 }
 
-type ReadError = FileReadError | 'connection' | 'unavailable'
+type ReadError = FileReadError | UnsupportedFile['error'] | 'connection' | 'unavailable'
 
 export function fileError(error: ReadError) {
   switch (error) {
