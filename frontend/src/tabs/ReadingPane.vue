@@ -117,7 +117,7 @@ watch(() => props.group.tabs, tabs => {
                      @pointerdown="emit('activate')" @focusin="emit('activate')" />
     <component v-else-if="group.active && content && 'text' in content && SourceView" :is="SourceView"
                ref="reader" :key="group.active.source.path" :root="root" :source="group.active.source" :file="content"
-               :tools="current ? tools : null" :refreshing="refreshing"
+               :tools="current ? tools : null" :wide="wide" :refreshing="refreshing"
                :refreshed="refreshed === group.active.source"
                :target="target" @refresh="emit('refresh', group.active.source.path)"
                @jump="(before, after) => emit('jump', before, after)"

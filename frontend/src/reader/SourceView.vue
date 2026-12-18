@@ -1,17 +1,15 @@
 <script setup lang="ts">
 import { Check, Ellipsis, Info, LocateFixed, RefreshCw, TriangleAlert, WrapText, X } from '@lucide/vue'
-import {
-  DialogClose, DialogDescription, DialogOverlay, DialogPortal, DialogRoot, DialogTitle, DialogTrigger,
-} from 'reka-ui'
+import { DialogClose, DialogDescription, DialogTitle } from 'reka-ui'
 import { computed, nextTick, onBeforeUnmount, ref, shallowRef, useTemplateRef, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
 
 import type { FileContent } from '../api/file'
 import FileActions from '../files/FileActions.vue'
 import { absolutePath, displayPath } from '../files/directory'
-import { actionAnchor, formatSize, modifiedDate } from '../files/display'
+import { actionAnchor, fileIcon, formatSize, modifiedDate } from '../files/display'
 import { useNotices } from '../notices'
-import { DialogContent } from '../overlays'
+import ReaderTool from './ReaderTool.vue'
 import SourceEditor from './SourceEditor.vue'
 import { restorePosition, sourceDocument, type InitialPosition, type ViewPosition } from './editor'
 import { fileError, wrap, type ReadingTarget, type Source } from './reader'
@@ -19,6 +17,7 @@ import { detectLanguage } from './syntax'
 
 const props = defineProps<{
   root: string
+  wide: boolean
   source: Source
   file: FileContent
   target?: ReadingTarget
@@ -47,7 +46,6 @@ const selected = ref(0)
 const positionText = computed(() => t('reader.position', { line: line.value, column: column.value }))
 const selectionText = computed(() => selected.value ? t('reader.selectedCharacters', selected.value) : '')
 const actions = shallowRef<{ anchor?: DOMRect }>()
-const jumping = ref(false)
 const targetLine = ref('')
 const targetColumn = ref('')
 const invalid = ref(false)
@@ -98,7 +96,7 @@ function showJump(event: Event) {
   nextTick(() => lineInput.value?.select())
 }
 
-function jump() {
+function jump(close: () => void) {
   const before = editor.value!.position()
   if (!editor.value!.jump(Number(targetLine.value), Number(targetColumn.value || 1))) {
     invalid.value = true
@@ -106,7 +104,7 @@ function jump() {
   }
   emit('jump', before, editor.value!.position())
   jumped = true
-  jumping.value = false
+  close()
 }
 
 function afterJump(event: Event) {
@@ -124,26 +122,24 @@ function afterJump(event: Event) {
                   @syntax-error="notices.show('syntax', { message: 'reader.error.syntax' })" />
     <Teleport v-if="tools" :to="tools">
       <footer class="tools density-aware">
-        <DialogRoot v-model:open="jumping">
-          <div class="position-space">
-            <DialogTrigger class="toolbar-button position"
-                           :title="t('reader.jump.title')" :aria-label="t('reader.jump.title')"
-                           :aria-description="selected ? positionText + ' ' + selectionText : positionText">
-              <span class="coordinates">{{ positionText }}</span>
-              <span class="compact-coordinates">{{ line }}:{{ column }}</span>
-              <template v-if="selected">
-                <span class="selection">{{ selectionText }}</span>
-                <span class="compact-selection">{{ t('reader.selectedShort', selected) }}</span>
-              </template>
-            </DialogTrigger>
-          </div>
-          <DialogPortal>
-            <DialogOverlay class="dialog-overlay" />
-            <DialogContent class="dialog panel jump" :aria-describedby="undefined" @open-auto-focus="showJump"
-                           @close-auto-focus="afterJump">
-              <form class="panel-body" @submit.prevent="jump" @input="invalid = false">
-                <DialogTitle class="font-semibold">{{ t('reader.jump.title') }}</DialogTitle>
-                <div class="flex gap-3 mt-4">
+        <div class="position-space">
+          <ReaderTool :wide="wide" align="start" :aria-describedby="undefined"
+                      @open-auto-focus="showJump" @close-auto-focus="afterJump">
+            <template #trigger>
+              <button class="toolbar-button position" :title="t('reader.jump.title')" :aria-label="t('reader.jump.title')"
+                      :aria-description="selected ? positionText + ' ' + selectionText : positionText">
+                <span class="coordinates">{{ positionText }}</span>
+                <span class="compact-coordinates">{{ line }}:{{ column }}</span>
+                <template v-if="selected">
+                  <span class="selection">{{ selectionText }}</span>
+                  <span class="compact-selection">{{ t('reader.selectedShort', selected) }}</span>
+                </template>
+              </button>
+            </template>
+            <template #default="{ popover, close }">
+              <form class="jump" :class="{ 'panel panel-body': !popover }" @submit.prevent="jump(close)" @input="invalid = false">
+                <DialogTitle v-if="!popover" class="font-semibold">{{ t('reader.jump.title') }}</DialogTitle>
+                <div class="jump-fields">
                   <label>{{ t('reader.jump.line') }}
                     <input ref="lineInput" v-model="targetLine" required pattern="[0-9]+" inputmode="numeric">
                   </label>
@@ -151,18 +147,23 @@ function afterJump(event: Event) {
                     <input v-model="targetColumn" placeholder="1" pattern="[0-9]+" inputmode="numeric">
                   </label>
                 </div>
-                <div class="mt-2 text-sm" aria-live="polite">
-                  <span v-if="invalid" class="text-(--error)">{{ t('reader.jump.outOfRange') }}</span>
-                  <span v-else class="text-(--muted)">{{ t('reader.jump.lines', { count: content.doc.lines }) }}</span>
+                <div class="jump-summary">
+                  <template v-if="popover">
+                    <component :is="fileIcon(source.path)" :size="16" aria-hidden="true" />
+                    <bdi :title="displayPath(source.path)">{{ name }}</bdi>
+                  </template>
+                  <span aria-live="polite" :class="{ 'text-(--error)': invalid }">
+                    {{ invalid ? t('reader.jump.outOfRange') : t('reader.jump.lines', { count: content.doc.lines }) }}
+                  </span>
                 </div>
                 <div class="flex gap-3">
-                  <DialogClose class="secondary-button" type="button">{{ t('common.cancel') }}</DialogClose>
-                  <button class="primary-button" type="submit">{{ t('common.go') }}</button>
+                  <DialogClose v-if="!popover" class="secondary-button" type="button">{{ t('common.cancel') }}</DialogClose>
+                  <button :class="popover ? 'toolbar-button go' : 'primary-button'" type="submit">{{ t('common.go') }}</button>
                 </div>
               </form>
-            </DialogContent>
-          </DialogPortal>
-        </DialogRoot>
+            </template>
+          </ReaderTool>
+        </div>
         <span class="format">
           {{ language }}
           <span>{{ content.encoding }}</span>
@@ -179,18 +180,19 @@ function afterJump(event: Event) {
                 :aria-label="t('reader.wrap')" @click="wrap = !wrap">
           <WrapText :size="18" />
         </button>
-        <DialogRoot>
-          <DialogTrigger class="toolbar-button" :title="t('reader.info.title')" :aria-label="t('reader.info.title')">
-            <Info :size="18" />
-          </DialogTrigger>
-          <DialogPortal>
-            <DialogOverlay class="dialog-overlay" />
-            <DialogContent class="dialog file-info">
+        <ReaderTool :wide="wide" align="end">
+          <template #trigger>
+            <button class="toolbar-button" :title="t('reader.info.title')" :aria-label="t('reader.info.title')">
+              <Info :size="18" />
+            </button>
+          </template>
+          <template #default="{ popover }">
+            <section class="file-info">
               <header>
-                <DialogTitle><bdi>{{ name }}</bdi></DialogTitle>
-                <DialogClose class="toolbar-button" :aria-label="t('common.close')"><X :size="19" /></DialogClose>
+                <component :is="popover ? 'h2' : DialogTitle"><bdi>{{ name }}</bdi></component>
+                <DialogClose v-if="!popover" class="toolbar-button" :aria-label="t('common.close')"><X :size="19" /></DialogClose>
               </header>
-              <DialogDescription class="directory"><bdi>{{ directory }}</bdi></DialogDescription>
+              <component :is="popover ? 'p' : DialogDescription" class="directory"><bdi>{{ directory }}</bdi></component>
               <dl>
                 <dt>{{ t('files.fields.size') }}</dt><dd>{{ formatSize(file.size) }}</dd>
                 <dt>{{ t('files.fields.modified') }}</dt><dd>{{ modifiedDate.format(file.modified) }}</dd>
@@ -201,9 +203,9 @@ function afterJump(event: Event) {
                 <dt>{{ t('reader.info.lineEnding') }}</dt><dd>{{ lineEnding || t('reader.info.noLineEnding') }}</dd>
                 <dt>{{ t('reader.info.lineCount') }}</dt><dd>{{ content.doc.lines }}</dd>
               </dl>
-            </DialogContent>
-          </DialogPortal>
-        </DialogRoot>
+            </section>
+          </template>
+        </ReaderTool>
         <button class="toolbar-button" :title="t('files.locate')" :aria-label="t('files.locate')" @click="emit('locate')">
           <LocateFixed :size="18" />
         </button>
@@ -278,6 +280,11 @@ function afterJump(event: Event) {
   color: var(--accent);
 }
 
+.tools button[data-state="open"] {
+  background: var(--soft);
+  color: var(--accent);
+}
+
 .refresh {
   position: relative;
 }
@@ -302,13 +309,30 @@ function afterJump(event: Event) {
   .format { display: flex; }
 }
 
-.file-info {
-  width: min(420px, 100vw - 28px);
-  height: fit-content;
-  max-height: calc(100dvh - 28px);
+.workspace-popover {
+  max-height: var(--reka-popover-content-available-height);
   overflow-y: auto;
-  padding: 8px 20px 18px;
+  overscroll-behavior: contain;
+}
+
+.dialog {
+  height: fit-content;
+  overflow-y: auto;
+}
+
+.file-info {
   overflow-wrap: anywhere;
+}
+
+.dialog.file-info {
+  width: min(420px, 100vw - 28px);
+  max-height: calc(100dvh - 28px);
+  padding: 8px 20px 18px;
+}
+
+.workspace-popover.file-info {
+  width: min(352px, 100vw - 16px);
+  padding: 14px 16px;
 }
 
 .file-info header {
@@ -316,9 +340,11 @@ function afterJump(event: Event) {
   align-items: center;
   justify-content: space-between;
   gap: 12px;
-  margin-right: -12px;
   font-weight: 650;
 }
+
+.dialog.file-info header { margin-right: -12px; }
+.workspace-popover.file-info header { font-size: 15px; }
 
 .file-info bdi {
   white-space: pre-wrap;
@@ -331,6 +357,11 @@ function afterJump(event: Event) {
   overflow-y: auto;
 }
 
+.workspace-popover .directory {
+  font-size: 12px;
+  margin-top: 3px;
+}
+
 .file-info dl {
   display: grid;
   grid-template-columns: auto minmax(0, 1fr);
@@ -341,14 +372,30 @@ function afterJump(event: Event) {
   font-size: 14px;
 }
 
+.workspace-popover.file-info dl {
+  margin-top: 11px;
+  padding-top: 11px;
+  gap: 7px 16px;
+}
+
 .file-info dt { color: var(--muted); }
 .file-info dd { text-align: right; }
 
-.jump {
+.dialog.jump {
   width: min(360px, 100vw - 28px);
-  height: fit-content;
   max-height: 100dvh;
-  overflow-y: auto;
+}
+
+.jump-fields {
+  display: flex;
+  gap: 12px;
+  margin-top: 16px;
+}
+
+.jump-summary {
+  color: var(--muted);
+  font-size: 14px;
+  margin-top: 8px;
 }
 
 label {
@@ -365,5 +412,78 @@ input {
   border-radius: 8px;
   font-size: 16px;
   outline-color: var(--accent);
+}
+
+.workspace-popover.jump {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  align-items: center;
+  gap: 13px 8px;
+  width: min(336px, 100vw - 16px);
+  padding-bottom: 16px;
+  font-size: 14px;
+}
+
+.workspace-popover .jump-summary {
+  grid-area: 1 / 1 / 2 / -1;
+  display: flex;
+  align-items: center;
+  min-height: var(--control-size);
+  gap: 8px;
+  margin: 0;
+  padding-inline: 10px;
+  border-bottom: 1px solid var(--border);
+}
+
+.jump-summary svg { flex: none; }
+.jump-summary bdi {
+  min-width: 0;
+  flex: 1;
+  font-weight: 650;
+  color: var(--ink);
+  overflow: hidden;
+  white-space: pre;
+  text-overflow: ellipsis;
+}
+
+.workspace-popover .jump-summary span { font-size: 13px; }
+
+.workspace-popover .jump-fields {
+  margin: 0 0 0 10px;
+  gap: 16px;
+}
+
+.workspace-popover label {
+  display: flex;
+  align-items: center;
+  flex: 1 1 auto;
+  gap: 10px;
+  color: var(--muted);
+}
+
+.workspace-popover input {
+  flex: 1;
+  width: 6ch;
+  min-width: 0;
+  height: max(36px, var(--control-size));
+  padding: 0 6px;
+  margin: 0;
+  text-align: center;
+  color: var(--ink);
+  font-size: 14px;
+  font-variant-numeric: tabular-nums;
+  outline: none;
+}
+
+.workspace-popover input::placeholder { color: var(--subtle); }
+.workspace-popover input:focus {
+  border-color: var(--accent);
+  box-shadow: 0 0 0 3px color-mix(in srgb, var(--accent) 14%, transparent);
+}
+
+.go {
+  color: var(--accent);
+  font-weight: 600;
+  padding-inline: 10px;
 }
 </style>
