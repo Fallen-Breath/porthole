@@ -81,10 +81,23 @@ const visible = computed(() => list.value.getVirtualItems().map(slot => ({
   slot, row: model.value.rows[slot.index]!,
 })))
 
+function scrollTop() {
+  return viewport.value?.scrollTop ?? 0
+}
+
+const scrollRequest = shallowRef<{ offset: number }>()
+
+function restoreScroll(offset: number) {
+  scrollRequest.value = { offset }
+}
+
 // Wait for the virtualizer to attach when leaving an empty folder.
-watch([active, selected, () => props.folderPrefix, tree, () => absolutePath(root.value)], async () => {
+watch([
+  scrollRequest, active, selected, () => props.folderPrefix, tree, () => absolutePath(root.value),
+], async ([request], [previous]) => {
   await nextTick()
-  if (active.value >= 0) list.value.scrollToIndex(active.value)
+  if (request && request !== previous) list.value.scrollToOffset(request.offset)
+  else if (active.value >= 0) list.value.scrollToIndex(active.value)
   else {
     list.value.scrollToOffset(0)
     focusRow()
@@ -93,7 +106,7 @@ watch([active, selected, () => props.folderPrefix, tree, () => absolutePath(root
 
 // Preserve the first visible row even when the selected entry has scrolled out of view.
 watch(rowHeight, async (height, previous) => {
-  const top = (viewport.value?.scrollTop ?? 0) / previous
+  const top = scrollTop() / previous
   list.value.measure()
   await nextTick()
   if (viewport.value) list.value.scrollToOffset(top * height)
@@ -105,9 +118,11 @@ function select(path: string) {
   emit('navigate', { root: props.directory.root, path })
 }
 
+let preserveScroll = false
+
 function focusRow() {
   // Pointer focus happens before click. Scrolling here would move the row under the pointer.
-  if (!viewport.value?.matches(':focus-visible')) return
+  if (preserveScroll || !viewport.value?.matches(':focus-visible')) return
   if (active.value >= 0) list.value.scrollToIndex(active.value)
   else if (!props.revealedPath) emit('moveCursor', model.value.rows[0]!.path, 'focus')
 }
@@ -138,11 +153,13 @@ function enter(row: FileRow) {
 }
 
 function focus(revealSelection = false) {
+  preserveScroll = !revealSelection
   viewport.value?.focus({ preventScroll: true })
+  preserveScroll = false
   if (revealSelection && active.value >= 0) list.value.scrollToIndex(active.value)
 }
 
-defineExpose({ focus })
+defineExpose({ focus, scrollTop, restoreScroll })
 
 function keydown(event: KeyboardEvent) {
   if (event.altKey || event.metaKey || event.ctrlKey) return

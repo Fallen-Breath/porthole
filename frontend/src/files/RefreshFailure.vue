@@ -1,8 +1,9 @@
 <script setup lang="ts">
 import { TriangleAlert } from '@lucide/vue'
-import { PopoverClose, PopoverContent, PopoverPortal, PopoverRoot, PopoverTrigger } from 'reka-ui'
+import { PopoverClose, PopoverPortal, PopoverRoot, PopoverTrigger } from 'reka-ui'
 import { useI18n } from 'vue-i18n'
 
+import { PopoverContent } from '../overlays'
 import type { DirectoryFailure } from './directory'
 
 defineProps<{ error: DirectoryFailure['error']; root?: boolean }>()

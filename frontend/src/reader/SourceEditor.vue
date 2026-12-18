@@ -10,13 +10,16 @@ import { onBeforeUnmount, onMounted, useTemplateRef, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
 
 import {
-  indentation, jumpTo, numberGutter, readingPosition, tabSize, type InitialPosition, type sourceDocument,
+  indentation, jumpTo, numberGutter, readingPosition, revisit, tabSize, viewPosition,
+  type InitialPosition, type sourceDocument,
 } from './editor'
+import type { ReadingTarget } from './reader'
 import { highlighting } from './syntax'
 
 const props = defineProps<{
   source: ReturnType<typeof sourceDocument>
   initial?: InitialPosition
+  target?: ReadingTarget
   syntax: LanguageDescription | null
   wrap: boolean
 }>()
@@ -56,10 +59,20 @@ function focus() {
 }
 
 function snapshot() {
-  return readingPosition(view, source.text)
+  return readingPosition(view, source)
 }
 
-defineExpose({ jump, focus, snapshot })
+defineExpose({ jump, focus, snapshot, position: () => viewPosition(view, source) })
+
+function navigate(target?: ReadingTarget) {
+  if (!target) return
+  const position = target.position
+  if (position) {
+    if ('top' in position) revisit(view, position)
+    else if (!jump(position.line, position.column)) return target.arrived()
+  }
+  target.arrived(viewPosition(view, source))
+}
 
 onMounted(async () => {
   const { doc, cursorPosition } = source
@@ -135,6 +148,7 @@ onMounted(async () => {
     view.scrollDOM.scrollLeft = initial.scrollLeft
   }
   emit('position', ...cursorPosition(view.state))
+  watch(() => props.target, navigate, { immediate: true })
   if (!syntax || syntax.support) return
   try {
     const support = await syntax.load()

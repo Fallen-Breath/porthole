@@ -1,8 +1,9 @@
 <script setup lang="ts">
 import { ArrowDown, ArrowUp, List, ListTree, SlidersHorizontal } from '@lucide/vue'
-import { PopoverContent, PopoverPortal, PopoverRoot, PopoverTrigger } from 'reka-ui'
+import { PopoverPortal, PopoverRoot, PopoverTrigger } from 'reka-ui'
 import { useI18n } from 'vue-i18n'
 
+import { PopoverContent } from '../overlays'
 import { compact, descending, foldersFirst, showHidden, sortBy, sortFields, view } from './display'
 
 const { t } = useI18n()

@@ -1,6 +1,6 @@
 import { computed, proxyRefs, shallowRef, type Ref } from 'vue'
 
-import { useFileOpening, type OpenFile, type Source } from '../reader/reader'
+import { useFileOpening, type Source } from '../reader/reader'
 import { useTabGroups, type CloseTabs, type ReadingTab } from './tabs'
 
 export function useReadingPanes(
@@ -11,9 +11,10 @@ export function useReadingPanes(
   const { groups, setLimit } = useTabGroups()
   const panes = groups.map((group, index) => {
     const foreground = (): boolean => target.value.group === group
-    const opening = useFileOpening(root, path => group.find(path)?.source, foreground, recentVisible, (file, recent) => {
+    const opening = useFileOpening(root, path => group.find(path)?.source, foreground, recentVisible, (file, request) => {
       group.show(file)
-      opened(file.path, recent, foreground())
+      if (request.from === 'navigation') request.opened()
+      else opened(file.path, request.from === 'recent', foreground())
     })
     return proxyRefs({ index, group, ...opening })
   })
@@ -34,12 +35,6 @@ export function useReadingPanes(
 
   function other(pane: Pane) {
     return panes[1 - pane.index]!
-  }
-
-  function open(file: OpenFile, aside: boolean) {
-    const pane = aside ? other(current.value) : current.value
-    activate(pane)
-    pane.open(file)
   }
 
   function select(pane: Pane, tab: ReadingTab) {
@@ -65,5 +60,5 @@ export function useReadingPanes(
     if (!pane.group.active && other(pane).group.active) activate(other(pane))
   }
 
-  return { panes, target, current, source, both, other, activate, select, close, splitTab, open, setLimit }
+  return { panes, current, source, both, other, activate, select, close, splitTab, setLimit }
 }

@@ -1,12 +1,13 @@
 <script setup lang="ts">
 import { X } from '@lucide/vue'
 import {
-  DialogClose, DialogContent, DialogOverlay, DialogPortal, DialogRoot, DialogTitle,
-  PopoverContent, PopoverPortal, PopoverRoot,
+  DialogClose, DialogOverlay, DialogPortal, DialogRoot, DialogTitle,
+  PopoverPortal, PopoverRoot,
 } from 'reka-ui'
 import { useI18n } from 'vue-i18n'
 
 import type { DirectoryEntry } from '../api/directory'
+import { DialogContent, PopoverContent } from '../overlays'
 import { displayPath } from './directory'
 import { fileIcon } from './display'
 

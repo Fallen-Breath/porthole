@@ -1,12 +1,13 @@
 <script setup lang="ts">
 import { RefreshCw } from '@lucide/vue'
 import {
-  DialogClose, DialogContent, DialogDescription, DialogOverlay, DialogPortal, DialogRoot, DialogTitle, DialogTrigger,
+  DialogClose, DialogDescription, DialogOverlay, DialogPortal, DialogRoot, DialogTitle, DialogTrigger,
 } from 'reka-ui'
 import { computed, nextTick, useTemplateRef, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
 
 import type { RecentDirectories, RecentFiles } from './history'
+import { DialogContent } from './overlays'
 
 const props = defineProps<{ recent: RecentDirectories | RecentFiles }>()
 const managing = defineModel<boolean>({ required: true })

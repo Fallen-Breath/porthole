@@ -6,14 +6,19 @@ import { onLoginDismissed, session } from '../auth/session'
 import { displayPath } from '../files/directory'
 import { useNotices } from '../notices'
 import { preference } from '../preferences'
-import type { ReadingPosition } from './editor'
+import type { ReadingPosition, ViewPosition } from './editor'
 
 export const wrap = preference('porthole.reader.wrap', [true, false], true)
 
-export interface OpenFile {
-  path: string
-  from: 'files' | 'recent' | 'refresh'
-  item?: DirectoryEntry
+export type OpenFile = { path: string; item?: DirectoryEntry } & (
+  | { from: 'files' | 'recent'; retry: () => void }
+  | { from: 'refresh' }
+  | { from: 'navigation'; opened: () => void }
+)
+
+export interface ReadingTarget {
+  position?: { line: number; column: number } | ViewPosition
+  arrived: (position?: ViewPosition) => void
 }
 
 export interface Source extends FileContent {
@@ -42,10 +47,11 @@ export function useFileOpening(
   current: (path: string) => Source | undefined,
   foreground: () => boolean,
   recentVisible: Ref<boolean>,
-  opened: (file: Source, fromRecent: boolean) => void,
+  opened: (file: Source, request: OpenFile) => void,
 ) {
   const notices = useNotices()
   const noticeKey = 'open-file-' + useId()
+  const navigationKey = noticeKey + '-navigation'
   const pending = shallowRef<OpenFile>()
   const refreshed = shallowRef<Source>()
   let refreshTimer: number | undefined
@@ -57,6 +63,12 @@ export function useFileOpening(
     recentFailure.value = undefined
   }
 
+  function cancelNavigation() {
+    if (pending.value?.from === 'navigation') pending.value = undefined
+    // A failed read has no pending request, but its retry still belongs to the old visit.
+    notices.close(navigationKey)
+  }
+
   function cancel() {
     window.clearTimeout(refreshTimer)
     refreshed.value = undefined
@@ -64,6 +76,7 @@ export function useFileOpening(
     unsupported.value = undefined
     recentFailure.value = undefined
     notices.close(noticeKey)
+    notices.close(navigationKey)
   }
   onScopeDispose(cancel)
 
@@ -87,7 +100,8 @@ export function useFileOpening(
     const { signal } = controller
     try {
       // A manual refresh must pick up edits that the weak ETag can miss.
-      const result = await readFile({ root, path }, signal, from === 'refresh' ? undefined : previous?.etag)
+      const etag = from === 'files' || from === 'recent' ? previous?.etag : undefined
+      const result = await readFile({ root, path }, signal, etag)
       if (signal.aborted || pending.value !== target) return
       if (result === 'unauthenticated') return session.expire()
 
@@ -99,7 +113,7 @@ export function useFileOpening(
           refreshed.value = previous
           refreshTimer = window.setTimeout(() => { refreshed.value = undefined }, 800)
         } else {
-          opened({ ...content, path, item: target.item, position: previous?.position, refreshError: undefined }, from === 'recent')
+          opened({ ...content, path, item: target.item, position: previous?.position, refreshError: undefined }, target)
         }
         return
       }
@@ -117,13 +131,13 @@ export function useFileOpening(
         unsupported.value = { path, item: target.item, message, size: typeof result === 'string' ? undefined : result.size }
       } else if (from === 'recent' && recentVisible.value) {
         recentFailure.value = { path, message }
-      } else {
-        notices.show(noticeKey, { path: displayPath(path), message, retry: () => open(target) })
-      }
+      } else if (from === 'navigation') {
+        notices.show(navigationKey, { path: displayPath(path), message, retry: () => open(target) })
+      } else notices.show(noticeKey, { path: displayPath(path), message, retry: target.retry })
     } catch (error) {
       if (!signal.aborted) throw error
     }
   })
 
-  return { pending, refreshed, unsupported, recentFailure, open, cancel, cancelRecent }
+  return { pending, refreshed, unsupported, recentFailure, open, cancel, cancelRecent, cancelNavigation }
 }

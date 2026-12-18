@@ -75,6 +75,15 @@
   .site-header {
     --title-spacing: 2px;
   }
+
+  .site-header .home-button {
+    margin-inline-start: -4px;
+    padding-inline: 4px;
+  }
+
+  .site-header .home-button + .switch-folder {
+    padding-inline-start: 6px;
+  }
 }
 
 .workspace-popover {

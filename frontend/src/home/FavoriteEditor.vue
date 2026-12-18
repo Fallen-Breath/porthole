@@ -1,11 +1,12 @@
 <script setup lang="ts">
 import { Check, X } from '@lucide/vue'
-import { DialogClose, DialogContent, DialogDescription, DialogOverlay, DialogPortal, DialogRoot, DialogTitle } from 'reka-ui'
+import { DialogClose, DialogDescription, DialogOverlay, DialogPortal, DialogRoot, DialogTitle } from 'reka-ui'
 import { ref, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
 
 import { colors, type Favorite } from '../api/locations'
 import { displayPath } from '../files/directory'
+import { DialogContent } from '../overlays'
 import type { Favorites, SaveError } from './locations'
 
 const props = defineProps<{ item: Favorite; favorites: Favorites }>()

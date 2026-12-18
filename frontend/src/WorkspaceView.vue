@@ -1,7 +1,9 @@
 <script setup lang="ts">
+import { ArrowLeft, ArrowRight, LoaderCircle } from '@lucide/vue'
 import { DialogRoot, ToastProvider } from 'reka-ui'
 import { computed, onScopeDispose, ref, shallowRef, useTemplateRef, watch, watchPostEffect } from 'vue'
 import { useI18n } from 'vue-i18n'
+import { useRouter } from 'vue-router'
 
 import SiteHeader from './SiteHeader.vue'
 import { session } from './auth/session'
@@ -16,11 +18,16 @@ import { useHistory } from './history'
 import { useFavorites } from './home/locations'
 import { pageTitle } from './instance'
 import { appearance } from './preferences'
+import { useAddress, type Arrival } from './router/navigation'
 
 const { t } = useI18n()
+const router = useRouter()
+const arrival = shallowRef<Arrival>()
 const choosing = ref(false)
 const favorites = useFavorites()
-const { pending: opening, failure: openFailure, read: openRoot, cancel: cancelOpen } = useDirectoryReader(switchDirectory)
+const { pending: opening, failure: openFailure, read: openRoot, cancel: cancelOpen, retry } = useDirectoryReader(
+  (next, action) => switchDirectory(next, action === 'locate' ? arrival.value : undefined),
+)
 const directory = shallowRef<Directory>()
 const { directories: recent, files } = useHistory(() => directory.value?.root)
 const rootName = computed(() => directory.value && displayPath(directory.value.root.split('/').pop() || '/'))
@@ -31,23 +38,42 @@ watchPostEffect(() => {
 })
 onScopeDispose(() => { document.title = pageTitle() })
 
+const writeAddress = useAddress((address, delta) => {
+  cancelOpen()
+  if (address?.visit && address.root === directory.value?.root && workspace.value?.traverse(address.visit, delta)) return
+  directory.value = undefined
+  arrival.value = address
+  if (address) openRoot(rootLocation(address.root), 'locate')
+  else if (delta) loadHome()
+})
+
+watch(() => session.state, state => {
+  if (state !== 'authenticated' && state !== 'disabled') return
+  void favorites.load()
+  if (!directory.value && !arrival.value) void recent.load()
+}, { immediate: true })
+
+function switchDirectory(next: Directory, entry?: Arrival) {
+  cancelOpen()
+  choosing.value = false
+  if (next.root !== directory.value?.root) {
+    arrival.value = entry
+    directory.value = next
+  }
+  if (!entry?.visit) recent.recordOpen(next.root)
+}
+
 function loadHome() {
   void favorites.load()
   void recent.load()
 }
 
-watch(() => session.state, state => {
-  if (state !== 'authenticated' && state !== 'disabled') return
-  if (directory.value) void favorites.load()
-  else loadHome()
-}, { immediate: true })
-
-function switchDirectory(next?: Directory) {
+function home() {
   cancelOpen()
-  choosing.value = false
-  if (next?.root !== directory.value?.root) directory.value = next
-  if (next) recent.recordOpen(next.root)
-  else loadHome()
+  arrival.value = undefined
+  directory.value = undefined
+  writeAddress()
+  loadHome()
 }
 </script>
 
@@ -55,7 +81,7 @@ function switchDirectory(next?: Directory) {
   <DialogRoot v-model:open="choosing">
     <SiteHeader>
       <div v-if="directory" class="flex min-w-0 items-center">
-        <button class="shrink-0 min-h-(--control-size) pr-2" :title="t('home')" :aria-label="t('home')" @click="switchDirectory()">
+        <button class="home-button shrink-0 min-h-(--control-size) pr-2" :title="t('home')" :aria-label="t('home')" @click="home">
           <img :src="`/logo.svg#${appearance}`" width="32" height="32" alt="">
         </button>
         <DirectorySwitcher :root="directory.root" :favorites="favorites" :recent="recent"
@@ -64,10 +90,31 @@ function switchDirectory(next?: Directory) {
           {{ favorites.byPath.get(directory.root)?.name || rootName }}
         </DirectorySwitcher>
         <FavoriteStar :favorites="favorites" :path="directory.root" />
+        <nav v-if="workspace?.wide" class="ml-3 flex shrink-0">
+          <button class="toolbar-button" :aria-label="t('back')" :title="t('back')"
+                  :disabled="!workspace.canBack" @click="router.back()"><ArrowLeft :size="19" /></button>
+          <button class="toolbar-button" :aria-label="t('forward')" :title="t('forward')"
+                  :disabled="!workspace.canForward" @click="router.forward()"><ArrowRight :size="19" /></button>
+        </nav>
       </div>
     </SiteHeader>
 
-    <FileWorkspace v-if="directory" ref="workspace" :key="directory.root" :initial="directory" :recent="files" />
+    <FileWorkspace v-if="directory" ref="workspace" :key="directory.root"
+                   :initial="directory" :arrival="arrival" :recent="files" @visit="writeAddress" />
+    <main v-else-if="arrival" class="stage">
+      <div v-if="opening" class="panel-wait m-auto gap-2" aria-busy="true">
+        <LoaderCircle :size="22" class="animate-spin" />
+        <button class="toolbar-button" @click="home">{{ t('cancel') }}</button>
+      </div>
+      <div v-else class="panel panel-body">
+        <bdi class="block whitespace-pre-wrap wrap-anywhere">{{ displayPath(arrival.root) }}</bdi>
+        <p v-if="openFailure" class="mt-2 text-sm text-(--error)" role="alert">{{ t('folderError.' + openFailure.error) }}</p>
+        <div class="mt-5 flex gap-3">
+          <button class="secondary-button" @click="home">{{ t('home') }}</button>
+          <button v-if="openFailure" class="primary-button" @click="retry">{{ t('retry') }}</button>
+        </div>
+      </div>
+    </main>
     <HomeView v-else :favorites="favorites" :recent="recent" :opening="opening?.target.root" :failure="openFailure"
               @open="openRoot(rootLocation($event), 'open')" @cancel="cancelOpen" />
     <ToastProvider v-if="choosing" disable-swipe :label="t('notifications')">

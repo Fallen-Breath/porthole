@@ -1,11 +1,12 @@
 <script setup lang="ts">
 import { ArrowRight, FolderOpen, X } from '@lucide/vue'
-import { DialogClose, DialogContent, DialogOverlay, DialogPortal, DialogTitle } from 'reka-ui'
+import { DialogClose, DialogOverlay, DialogPortal, DialogTitle } from 'reka-ui'
 import { computed, ref, shallowRef, useTemplateRef, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
 
 import { useNotices } from '../notices'
 import NoticeStack from '../notices/NoticeStack.vue'
+import { DialogContent } from '../overlays'
 import DirectoryList from './DirectoryList.vue'
 import PathBar from './PathBar.vue'
 import {

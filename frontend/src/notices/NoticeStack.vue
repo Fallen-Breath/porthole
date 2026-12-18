@@ -18,6 +18,7 @@ watchEffect(() => {
 })
 
 async function retry(id: string, action: NonNullable<Notice['retry']>) {
+  if (!open.value.some(toast => toast.id === id)) return
   update(id, { status: 'loading' })
   try {
     await action()
@@ -36,7 +37,7 @@ function toggle(event: MouseEvent) {
 
 <template>
   <ToastViewport class="notices" :class="{ local }" :label="t('notifications')" />
-  <ToastRoot v-for="toast in toasts" :key="toast.id" :toast="toast"
+  <ToastRoot v-for="toast in toasts" :key="toast.id" :toast="toast" @escape-key-down.prevent="close(toast.id)"
              class="notice" :class="{ front: toast.id === open[0]?.id }">
     <template v-if="toast.data">
       <TriangleAlert class="warning shrink-0" :size="18" aria-hidden="true" />

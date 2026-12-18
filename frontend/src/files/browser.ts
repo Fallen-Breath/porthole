@@ -16,7 +16,14 @@ function parent(path: string) {
   return path.slice(0, Math.max(0, path.lastIndexOf('/')))
 }
 
-export function useFileBrowser(initial: Directory) {
+interface LocateTarget {
+  kind: 'file' | 'directory'
+  path: string
+  cursor: string
+  onLocated?: () => void
+}
+
+export function useFileBrowser(initial: Directory, onNavigate: (path: string) => void) {
   const notices = useNotices()
   const branches = shallowReactive(new Map<string, Directory>([['', initial]]))
   const current = ref('')
@@ -24,6 +31,7 @@ export function useFileBrowser(initial: Directory) {
   const failedRefreshes = computed(() => [...branches.values()].filter(folder => folder.refreshError))
   const cursor = ref('')
   const revealedPath = ref('')
+  let locating: LocateTarget | undefined
   // Multiple folders may expand at once. Only the latest selection follows a compact chain.
   let destination = ''
 
@@ -38,6 +46,7 @@ export function useFileBrowser(initial: Directory) {
   const requests = useDirectoryRequests((next, action) => {
     const { path } = next
     if (view.value === 'list' && action !== 'locate') {
+      if (action !== 'refresh' && path !== current.value) onNavigate(path)
       const selected = action === 'refresh' ? cursor.value : childOnReturn(directory.value, next)
       if (action !== 'refresh') revealedPath.value = selected
       branches.set(path, next)
@@ -72,13 +81,9 @@ export function useFileBrowser(initial: Directory) {
   function failed(problem: DirectoryFailure) {
     const { target, action } = problem
     const notice = directoryNotice(problem)
-    if (action === 'locate') {
-      const path = revealedPath.value
-      notices.show('locate', { ...notice, path: displayPath(target.path), retry: () => locate(path) })
-      return
-    }
+    if (action === 'locate') return locateFailed(target.path, notice.message)
     if (view.value === 'list') {
-      notices.show('list', { ...notice, retry: () => navigate(target, action) })
+      notices.show(action === 'refresh' ? 'refreshList' : 'list', { ...notice, retry: () => navigate(target, action) })
       return
     }
 
@@ -118,11 +123,22 @@ export function useFileBrowser(initial: Directory) {
   }
 
   function cancel() {
+    if (locating) stopLocating()
     requests.stop()
     notices.close('list')
+    notices.close('refreshList')
     notices.close('refreshTree')
-    notices.close('locate')
     destination = ''
+  }
+
+  // Only these operations can change the visit. Tree expansion and refresh are independent.
+  function cancelNavigation() {
+    if (locating?.onLocated) stopLocating()
+    if (view.value !== 'list') return
+    for (const [path, task] of requests.tasks) {
+      if (task.action === 'navigate' || task.action === 'up') requests.cancel(path)
+    }
+    notices.close('list')
   }
 
   onScopeDispose(() => {
@@ -130,49 +146,67 @@ export function useFileBrowser(initial: Directory) {
     branches.clear()
   })
 
-  function locate(path: string) {
+  function locate(path: string, onLocated?: () => void) {
+    reveal({ kind: 'file', path, cursor: path, onLocated })
+  }
+
+  function restoreDirectory(path: string, cursor: string, onLocated: () => void) {
+    if (view.value === 'list' && parent(cursor) !== path) cursor = ''
+    reveal({ kind: 'directory', path, cursor, onLocated })
+  }
+
+  function reveal(target: LocateTarget) {
     stopLocating()
     if (view.value === 'list') cancel()
     destination = ''
-    revealedPath.value = path
+    locating = target
+    revealedPath.value = target.cursor
     followPath()
+  }
+
+  function locateFailed(path: string, message: string) {
+    const target = locating!
+    notices.show('locate', { message, path: displayPath(path || initial.root), retry: () => reveal(target) })
+  }
+
+  function readBranch(path: string) {
+    requests.cancel(path)
+    requests.start({ root: initial.root, path }, 'locate')
   }
 
   // Reuse expanded branches. A missing name may have been added since the last listing.
   function followPath(fresh?: Directory) {
+    const target = locating!
     let path = ''
-    for (const name of revealedPath.value.split('/')) {
+    for (const name of target.path ? target.path.split('/') : []) {
       const folder = branches.get(path)
       const item = folder?.listing.entries.find(entry => entry.name === name)
       const child = path ? path + '/' + name : name
-      const last = child === revealedPath.value
-      if (!item || item.error || (last ? item.info?.kind !== 'file' : !isFolder(item))) {
-        if (!folder || folder !== fresh) {
-          requests.cancel(path)
-          requests.start({ root: initial.root, path }, 'locate')
-          return
-        }
-        notices.show('locate', {
-          message: item?.link && item.error === 'notFound' ? 'targetMissing'
-            : item?.error ? 'folderError.' + item.error : 'locateFailed',
-          path: displayPath(child),
-          retry: () => locate(revealedPath.value),
-        })
-        return
+      const file = target.kind === 'file' && child === target.path
+      if (!item || item.error || (file ? item.info?.kind !== 'file' : !isFolder(item))) {
+        if (!folder || folder !== fresh) return readBranch(path)
+        if (item?.link && item.error === 'notFound') return locateFailed(child, 'targetMissing')
+        if (item?.error) return locateFailed(child, 'folderError.' + item.error)
+        return locateFailed(child, item && !file ? 'folderError.notDirectory' : 'locateFailed')
       }
-      if (view.value === 'tree') {
-        current.value = path
-        cursor.value = child
-      } else if (last) {
-        // Keep the previous list visible until the whole path has been found.
-        showList(path, child)
-      }
+      if (file) break
       path = child
     }
+    if (!branches.has(path)) return readBranch(path)
+
+    locating = undefined
+    if (view.value === 'tree') {
+      current.value = path
+      cursor.value = target.cursor || path
+    } else {
+      showList(path, target.cursor)
+    }
+    target.onLocated?.()
   }
 
   function stopLocating() {
-    if (!revealedPath.value) return
+    if (!locating && !revealedPath.value) return
+    locating = undefined
     for (const [key, task] of requests.tasks) {
       if (task.action === 'locate') requests.cancel(key)
     }
@@ -201,9 +235,9 @@ export function useFileBrowser(initial: Directory) {
     cursor.value = path
     // Entering the list with Tab shouldn't cancel a pending navigation.
     if (source === 'focus') return
-    if (path !== revealedPath.value) stopLocating()
+    if (locating || path !== revealedPath.value) stopLocating()
     destination = ''
-    if (view.value === 'list') requests.stop()
+    if (view.value === 'list') cancelNavigation()
   }
 
   function selectFile(path: string) {
@@ -237,6 +271,6 @@ export function useFileBrowser(initial: Directory) {
 
   return {
     directory, branches, cursor, navigate, collapse, moveCursor, selectFile,
-    reading: requests.tasks, cancel, retryRefresh, locate, revealedPath,
+    reading: requests.tasks, cancel, cancelNavigation, retryRefresh, locate, restoreDirectory, revealedPath,
   }
 }

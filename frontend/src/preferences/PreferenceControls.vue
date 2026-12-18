@@ -1,12 +1,13 @@
 <script setup lang="ts">
 import { Check, ChevronDown, Languages, Monitor, MonitorSmartphone, Moon, Palette, Rows2, Rows4, Sun } from '@lucide/vue'
 import {
-  DropdownMenuContent, DropdownMenuItemIndicator, DropdownMenuLabel, DropdownMenuPortal, DropdownMenuRadioGroup,
+  DropdownMenuItemIndicator, DropdownMenuLabel, DropdownMenuPortal, DropdownMenuRadioGroup,
   DropdownMenuRadioItem, DropdownMenuRoot, DropdownMenuTrigger,
 } from 'reka-ui'
 import { computed, onUnmounted, ref } from 'vue'
 import { useI18n } from 'vue-i18n'
 
+import { DropdownMenuContent } from '../overlays'
 import { currentLocale, densities, density, language, languageNames, locales, theme } from '.'
 
 const { t } = useI18n()

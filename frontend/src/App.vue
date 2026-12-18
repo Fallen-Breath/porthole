@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { LoaderCircle, RefreshCw, X } from '@lucide/vue'
-import { DialogClose, DialogContent, DialogOverlay, DialogPortal, DialogRoot, DialogTitle, ToastProvider } from 'reka-ui'
+import { DialogClose, DialogOverlay, DialogPortal, DialogRoot, DialogTitle, ToastProvider } from 'reka-ui'
 import { computed, onUnmounted } from 'vue'
 import { useI18n } from 'vue-i18n'
 
@@ -9,6 +9,7 @@ import LoginForm from './auth/LoginForm.vue'
 import { monitorSession, session } from './auth/session'
 import NoticeStack from './notices/NoticeStack.vue'
 import SiteHeader from './SiteHeader.vue'
+import { DialogContent } from './overlays'
 
 const { t } = useI18n()
 onUnmounted(monitorSession())

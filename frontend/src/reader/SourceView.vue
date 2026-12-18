@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { Check, Ellipsis, Info, LocateFixed, RefreshCw, TriangleAlert, WrapText, X } from '@lucide/vue'
 import {
-  DialogClose, DialogContent, DialogDescription, DialogOverlay, DialogPortal, DialogRoot, DialogTitle, DialogTrigger,
+  DialogClose, DialogDescription, DialogOverlay, DialogPortal, DialogRoot, DialogTitle, DialogTrigger,
 } from 'reka-ui'
 import { computed, nextTick, onBeforeUnmount, ref, shallowRef, useTemplateRef, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
@@ -10,23 +10,34 @@ import FileActions from '../files/FileActions.vue'
 import { absolutePath, displayPath } from '../files/directory'
 import { actionAnchor, formatSize, modifiedDate } from '../files/display'
 import { useNotices } from '../notices'
+import { DialogContent } from '../overlays'
 import SourceEditor from './SourceEditor.vue'
-import { restorePosition, sourceDocument, type InitialPosition } from './editor'
-import { fileError, wrap, type Source } from './reader'
+import { restorePosition, sourceDocument, type InitialPosition, type ViewPosition } from './editor'
+import { fileError, wrap, type ReadingTarget, type Source } from './reader'
 import { detectLanguage } from './syntax'
 
 const props = defineProps<{
   root: string
   source: Source
+  target?: ReadingTarget
   refreshing: boolean
   refreshed: boolean
   tools?: HTMLElement | null
 }>()
-const emit = defineEmits<{ locate: []; split: []; refresh: [] }>()
+const emit = defineEmits<{
+  locate: []
+  split: []
+  refresh: []
+  jump: [before: ViewPosition, after: ViewPosition]
+}>()
 const { t } = useI18n()
 const notices = useNotices()
 const editor = useTemplateRef('editor')
-defineExpose({ snapshot: () => editor.value?.snapshot() })
+defineExpose({
+  path: props.source.path,
+  snapshot: () => editor.value?.snapshot(),
+  position: () => editor.value?.position(),
+})
 const lineInput = useTemplateRef('lineInput')
 const line = ref(1)
 const column = ref(1)
@@ -83,10 +94,12 @@ function showJump(event: Event) {
 }
 
 function jump() {
-  if (!editor.value?.jump(Number(targetLine.value), Number(targetColumn.value || 1))) {
+  const before = editor.value!.position()
+  if (!editor.value!.jump(Number(targetLine.value), Number(targetColumn.value || 1))) {
     invalid.value = true
     return
   }
+  emit('jump', before, editor.value!.position())
   jumped = true
   jumping.value = false
 }
@@ -101,6 +114,7 @@ function afterJump(event: Event) {
 <template>
   <section class="source-view">
     <SourceEditor ref="editor" :key="text" :source="content" :initial="initial" :syntax="syntax" :wrap="wrap"
+                  :target="target"
                   @position="position"
                   @syntax-error="notices.show('syntax', { message: 'syntaxError' })" />
     <Teleport v-if="tools" :to="tools">
@@ -193,7 +207,7 @@ function afterJump(event: Event) {
       </footer>
 
       <FileActions v-if="actions" :location="location" :item="source.item" :size="source.size" can-split
-                   :anchor="actions.anchor" @close="actions = undefined" @split="emit('split')" />
+                   :position="{ line, column }" :anchor="actions.anchor" @close="actions = undefined" @split="emit('split')" />
     </Teleport>
   </section>
 </template>

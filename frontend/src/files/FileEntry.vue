@@ -115,7 +115,8 @@ function scrollPath(event: Event) {
               <TriangleAlert v-else :size="16" />
             </TooltipTrigger>
             <TooltipPortal>
-              <TooltipContent class="entry-issue-hint" side="bottom" :side-offset="2" :collision-padding="6">
+              <TooltipContent class="entry-issue-hint" side="bottom" :side-offset="2" :collision-padding="6"
+                              @escape-key-down.prevent="hintOpen = false">
                 {{ issue }}
               </TooltipContent>
             </TooltipPortal>

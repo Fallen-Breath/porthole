@@ -3,7 +3,7 @@ import {
   ArrowDown, ArrowUp, Ellipsis, FolderOpen, History, LoaderCircle, Pencil, ShieldOff, Star, X,
 } from '@lucide/vue'
 import {
-  DialogTrigger, DropdownMenuContent, DropdownMenuItem, DropdownMenuPortal, DropdownMenuRoot, DropdownMenuTrigger,
+  DialogTrigger, DropdownMenuItem, DropdownMenuPortal, DropdownMenuRoot, DropdownMenuTrigger,
 } from 'reka-ui'
 import { ref, shallowRef, useTemplateRef } from 'vue'
 import { useI18n } from 'vue-i18n'
@@ -13,6 +13,7 @@ import HistoryActions from '../HistoryActions.vue'
 import type { Favorite } from '../api/locations'
 import { session } from '../auth/session'
 import type { DirectoryFailure } from '../files/directory'
+import { DropdownMenuContent } from '../overlays'
 import { useRecentTime } from '../recentTime'
 import FavoriteEditor from './FavoriteEditor.vue'
 import FavoriteStar from './FavoriteStar.vue'

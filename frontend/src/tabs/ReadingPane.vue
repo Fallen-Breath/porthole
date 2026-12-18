@@ -15,13 +15,16 @@ import { nextTick, shallowRef, useTemplateRef, watch } from 'vue'
 
 import FileActionPanel from '../files/FileActionPanel.vue'
 import { actionAnchor } from '../files/display'
-import type { Source } from '../reader/reader'
+import type { ViewPosition } from '../reader/editor'
+import type { ReadingTarget, Source } from '../reader/reader'
 import OpenFiles from './OpenFiles.vue'
 import TabActions from './TabActions.vue'
 import TabBar from './TabBar.vue'
 import type { CloseTabs, ReadingTab, TabGroup } from './tabs'
 
 const props = defineProps<{
+  index: number
+  target?: ReadingTarget
   root: string
   group: TabGroup
   otherTabs: ReadingTab[]
@@ -40,9 +43,16 @@ const emit = defineEmits<{
   limit: [limit: number]
   locate: []
   refresh: [path: string]
+  jump: [before: ViewPosition, after: ViewPosition]
 }>()
 const tabBar = useTemplateRef('tabBar')
 const reader = useTemplateRef('reader')
+defineExpose({
+  index: props.index,
+  position(path: string) {
+    if (reader.value?.path === path) return reader.value.position()
+  },
+})
 const menu = shallowRef<{ tab: ReadingTab; anchor?: DOMRect }>()
 
 function showMenu(tab: ReadingTab, event: MouseEvent | KeyboardEvent) {
@@ -94,7 +104,8 @@ watch(() => props.group.tabs, tabs => {
     <SourceView v-if="group.active" ref="reader" :key="group.active.source.path"
                 :root="root" :source="group.active.source" :tools="current ? tools : null" :refreshing="refreshing"
                 :refreshed="refreshed === group.active.source"
-                @refresh="emit('refresh', group.active.source.path)"
+                :target="target" @refresh="emit('refresh', group.active.source.path)"
+                @jump="(before, after) => emit('jump', before, after)"
                 @pointerdown="emit('activate')" @focusin="emit('activate')" @locate="emit('locate')"
                 @split="openInOtherPane(group.active)" />
     <FileActionPanel v-if="menu" :name="menu.tab.source.path" :anchor="menu.anchor" @close="menu = undefined">

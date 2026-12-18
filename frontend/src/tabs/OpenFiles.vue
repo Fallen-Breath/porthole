@@ -1,12 +1,13 @@
 <script setup lang="ts">
 import { ArrowLeft, ChevronDown, Ellipsis, Pin, Settings2, X } from '@lucide/vue'
-import { PopoverContent, PopoverPortal, PopoverRoot, PopoverTrigger } from 'reka-ui'
+import { PopoverPortal, PopoverRoot, PopoverTrigger } from 'reka-ui'
 import { computed, nextTick, ref, shallowRef, useTemplateRef, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
 
 import FileActionPanel from '../files/FileActionPanel.vue'
 import { displayPath } from '../files/directory'
 import { actionAnchor, fileIcon } from '../files/display'
+import { PopoverContent } from '../overlays'
 import TabSettings from './TabSettings.vue'
 import type { ReadingTab } from './tabs'
 

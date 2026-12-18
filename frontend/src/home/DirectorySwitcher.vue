@@ -1,12 +1,13 @@
 <script setup lang="ts">
 import { ChevronDown, FolderOpen } from '@lucide/vue'
-import { PopoverContent, PopoverPortal, PopoverRoot, PopoverTrigger } from 'reka-ui'
+import { PopoverPortal, PopoverRoot, PopoverTrigger } from 'reka-ui'
 import { computed, ref, useTemplateRef, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
 
 import { session } from '../auth/session'
 import type { DirectoryFailure } from '../files/directory'
 import type { RecentDirectories } from '../history'
+import { PopoverContent } from '../overlays'
 import LocationRow from './LocationRow.vue'
 import type { Favorites } from './locations'
 

@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { ArrowRight, Check, Columns2, Copy, Download, LoaderCircle } from '@lucide/vue'
+import { ArrowRight, Check, Columns2, Copy, Download, ExternalLink, LoaderCircle } from '@lucide/vue'
 import { computed, nextTick, ref, useTemplateRef, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
 
@@ -7,6 +7,7 @@ import type { DirectoryEntry } from '../api/directory'
 import { prepareDownload } from '../api/download'
 import { onLoginDismissed, session } from '../auth/session'
 import { copyText } from '../clipboard'
+import { fileLink } from '../router/links'
 import { absolutePath, displayPath, type Location } from './directory'
 import { formatSize, isFolder, missingLinkTarget } from './display'
 import FileActionPanel from './FileActionPanel.vue'
@@ -17,6 +18,7 @@ const props = defineProps<{
   item?: DirectoryEntry
   location: Location
   message?: string
+  position?: { line: number; column: number }
   size?: number
 }>()
 const emit = defineEmits<{ close: []; split: [] }>()
@@ -28,12 +30,25 @@ const size = computed(() => {
   const bytes = props.size ?? props.item?.info?.size
   return bytes === undefined ? '' : formatSize(bytes)
 })
-const copies = [
+const paths = [
   { key: folder ? 'copyFolderName' : 'copyFileName', value: name },
   { key: 'copyAbsolute', value: absolutePath(props.location) },
   { key: 'copyRelative', value: props.location.path },
 ]
-if (props.item?.link?.target) copies.push({ key: 'copyTarget', value: props.item.link.target })
+if (props.item?.link?.target) paths.push({ key: 'copyTarget', value: props.item.link.target })
+const url = computed(() => file.value ? fileLink(props.location) : '')
+const copies = computed(() => {
+  const items = paths.map(({ key, value }) => ({ key, value, preview: displayPath(value) }))
+  if (url.value) items.push({ key: 'copyFileLink', value: url.value, preview: '' })
+  if (props.position) {
+    items.push({
+      key: 'copyPositionLink',
+      value: fileLink(props.location, props.position),
+      preview: t('position', props.position),
+    })
+  }
+  return items
+})
 const copied = ref('')
 const manual = ref('')
 const field = useTemplateRef('field')
@@ -99,12 +114,16 @@ watch([downloading, () => session.state], async ([active, state], _, onCleanup) 
     <button v-if="canSplit && file" class="action" @click="emit('split'); emit('close')">
       <Columns2 :size="17" />{{ t('openInOtherPane') }}
     </button>
-    <button v-for="{ key, value } in copies" :key="key" class="action" :aria-label="t(key)" @click="copy(key, value)">
+    <a v-if="url" class="action" :href="url" target="_blank" rel="noopener" @click="emit('close')">
+      <ExternalLink :size="17" />{{ t('openInBrowserTab') }}
+    </a>
+    <button v-for="{ key, value, preview } in copies" :key="key" class="action"
+            :aria-label="t(key)" @click="copy(key, value)">
       <Check v-if="copied === key" :size="17" class="text-(--accent)" />
       <Copy v-else :size="17" />
       <span>{{ t(key) }}</span>
-      <span class="preview" :class="{ target: key === 'copyTarget' }" :title="displayPath(value)">
-        <bdi>{{ displayPath(value) }}</bdi>
+      <span v-if="preview" class="preview" :class="{ target: key === 'copyTarget' }" :title="preview">
+        <bdi>{{ preview }}</bdi>
       </span>
     </button>
     <span class="sr-only" role="status">{{ copied ? t('copied') : '' }}</span>
@@ -185,6 +204,11 @@ bdi {
 
 .action:hover {
   background: var(--soft);
+}
+
+a.action:focus-visible {
+  outline: 3px solid var(--accent);
+  outline-offset: 2px;
 }
 
 .manual {

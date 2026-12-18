@@ -5,12 +5,13 @@ import { diffLines } from 'diff'
 
 export const tabSize = 4
 
-export function readingPosition(view: EditorView, text: string) {
+export function readingPosition(view: EditorView, source: ReturnType<typeof sourceDocument>) {
   const { left, top, height } = view.scrollDOM.getBoundingClientRect()
   // Reading coordinates applies any pending scroll before we take the snapshot.
   const firstVisible = view.posAtCoords({ x: left, y: top + view.defaultLineHeight / 2 }, false)
   return {
-    text,
+    text: source.text,
+    viewport: viewPosition(view, source, firstVisible),
     selection: view.state.selection,
     folds: foldedRanges(view.state),
     scroll: view.scrollSnapshot(),
@@ -141,9 +142,8 @@ export function sourceDocument(text: string) {
   return { text, doc, encoding: bom ? 'UTF-8 BOM' : 'UTF-8', newline, cursorPosition, copyText, limitedTabs, indents } as const
 }
 
-export function jumpTo(view: EditorView, number: number, column: number) {
-  const { doc } = view.state
-  if (!Number.isInteger(number) || number < 1 || number > doc.lines) return false
+function columnOffset(doc: Text, number: number, column: number, clamp = false) {
+  if (!Number.isInteger(number) || number < 1 || number > doc.lines) return
   const line = doc.line(number)
   let anchor = line.from
   let current = 1
@@ -152,9 +152,40 @@ export function jumpTo(view: EditorView, number: number, column: number) {
     anchor += char.length
     current++
   }
-  if (current !== column) return false
+  if (clamp || current === column) return anchor
+}
+
+export function jumpTo(view: EditorView, number: number, column: number) {
+  const anchor = columnOffset(view.state.doc, number, column)
+  if (anchor === undefined) return false
   view.dispatch({ selection: { anchor }, effects: EditorView.scrollIntoView(anchor, { y: 'center' }) })
   return true
+}
+
+export type ViewPosition = { line: number; column: number; top: number; left: number }
+
+export function viewPosition(view: EditorView, source: ReturnType<typeof sourceDocument>, first?: number): ViewPosition {
+  const [line, column] = source.cursorPosition(view.state)
+  if (first === undefined) {
+    const { left, top } = view.scrollDOM.getBoundingClientRect()
+    first = view.posAtCoords({ x: left, y: top + view.defaultLineHeight / 2 }, false)
+  }
+  return { line, column, top: source.doc.lineAt(first).number, left: view.scrollDOM.scrollLeft }
+}
+
+// The cursor may be far outside the viewport. Restore both independently.
+export function revisit(view: EditorView, position: ViewPosition) {
+  const { doc, selection } = view.state
+  const anchor = columnOffset(doc, Math.min(position.line, doc.lines), position.column, true)!
+  const first = doc.line(Math.min(position.top, doc.lines)).from
+  view.dispatch({
+    selection: selection.main.head === anchor ? undefined : { anchor },
+    effects: EditorView.scrollIntoView(first, { y: 'start', yMargin: 0 }),
+  })
+  if (!view.lineWrapping) {
+    view.coordsAtPos(first)
+    view.scrollDOM.scrollLeft = position.left
+  }
 }
 
 function wholeLine(state: EditorState, position: number) {
