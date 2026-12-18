@@ -6,7 +6,7 @@ export interface Directory extends Location {
   refreshError?: DirectoryFailure['error']
 }
 
-export type DirectoryAction = 'initial' | 'navigate' | 'locate' | 'up' | 'refresh' | 'preview' | 'input' | 'open'
+export type DirectoryAction = 'initial' | 'navigate' | 'locate' | 'resume' | 'up' | 'refresh' | 'preview' | 'input' | 'open'
 
 export interface DirectoryRead {
   target: Location

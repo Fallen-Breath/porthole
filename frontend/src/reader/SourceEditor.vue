@@ -11,7 +11,7 @@ import { useI18n } from 'vue-i18n'
 
 import {
   indentation, jumpTo, numberGutter, readingPosition, revisit, tabSize, viewPosition,
-  type InitialPosition, type sourceDocument,
+  type InitialPosition, type sourceDocument, type ViewPosition,
 } from './editor'
 import type { ReadingTarget } from './reader'
 import { highlighting } from './syntax'
@@ -19,6 +19,7 @@ import { highlighting } from './syntax'
 const props = defineProps<{
   source: ReturnType<typeof sourceDocument>
   initial?: InitialPosition
+  viewport?: ViewPosition
   target?: ReadingTarget
   syntax: LanguageDescription | null
   wrap: boolean
@@ -142,6 +143,7 @@ onMounted(async () => {
       }),
     ],
   })
+  if (props.viewport && !props.target?.position) revisit(view, props.viewport)
   if (initial && !('scroll' in initial) && !props.wrap && initial.scrollLeft) {
     // Apply the pending vertical jump before restoring the horizontal offset.
     view.coordsAtPos(initial.center)

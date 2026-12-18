@@ -1,6 +1,7 @@
 import { reactive, shallowRef, watch } from 'vue'
 
 import { parseAuthState, readStatus, submitAuth, type AuthStatus } from '../api/auth'
+import { clearWorkspace } from '../workspaceStorage'
 
 type State = AuthStatus['state'] | 'checking' | 'unavailable' | 'expired'
 type Notice = 'connection' | 'unavailable' | 'cookies' | 'incorrect'
@@ -63,6 +64,7 @@ function stopChecking() {
 }
 
 function clearSession() {
+  clearWorkspace()
   stopChecking()
   session.prompt = false
   session.pending = undefined

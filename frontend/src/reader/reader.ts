@@ -11,8 +11,9 @@ import type { ReadingPosition, ViewPosition } from './editor'
 export const wrap = preference('porthole.reader.wrap', [true, false], true)
 
 export type OpenFile = { path: string; item?: DirectoryEntry } & (
-  | { from: 'files' | 'recent'; retry: () => void }
+  | { from: 'files' | 'recent' | 'tab'; retry: () => void }
   | { from: 'refresh' }
+  | { from: 'resume' }
   | { from: 'navigation'; opened: () => void }
 )
 
@@ -21,10 +22,11 @@ export interface ReadingTarget {
   arrived: (position?: ViewPosition) => void
 }
 
-export interface Source extends FileContent {
+export interface Source {
+  content?: FileContent
   path: string
   item?: DirectoryEntry
-  position?: ReadingPosition
+  position?: ReadingPosition | ViewPosition
   refreshError?: ReadError
 }
 
@@ -100,20 +102,23 @@ export function useFileOpening(
     const { signal } = controller
     try {
       // A manual refresh must pick up edits that the weak ETag can miss.
-      const etag = from === 'files' || from === 'recent' ? previous?.etag : undefined
+      const etag = from === 'files' || from === 'recent' ? previous?.content?.etag : undefined
       const result = await readFile({ root, path }, signal, etag)
       if (signal.aborted || pending.value !== target) return
       if (result === 'unauthenticated') return session.expire()
 
       pending.value = undefined
       if (result === 'notModified' || (typeof result !== 'string' && 'text' in result)) {
-        const content = result === 'notModified' ? previous! : result
-        if (from === 'refresh') {
-          Object.assign(previous!, content, { refreshError: undefined })
+        const content = result === 'notModified' ? previous!.content! : result
+        if (from === 'refresh' || from === 'resume') {
+          if (!previous) return
+          previous.content = content
+          previous.refreshError = undefined
+          if (from === 'resume') return
           refreshed.value = previous
           refreshTimer = window.setTimeout(() => { refreshed.value = undefined }, 800)
         } else {
-          opened({ ...content, path, item: target.item, position: previous?.position, refreshError: undefined }, target)
+          opened({ content, path, item: target.item, position: previous?.position }, target)
         }
         return
       }
@@ -121,6 +126,7 @@ export function useFileOpening(
       const error = typeof result === 'string' ? result : result.error
       const message = fileError(error)
       if (previous) previous.refreshError = error
+      if (from === 'resume') return
       if (from === 'refresh') {
         notices.show(noticeKey, {
           path: displayPath(path), message, retry: () => open(target),

@@ -1,12 +1,17 @@
 import { computed, ref, watch, watchPostEffect, type Ref } from 'vue'
 
-type Direction = 'horizontal' | 'vertical'
+export type Direction = 'horizontal' | 'vertical'
 
-export function usePaneLayout(area: Ref<HTMLElement | null>, both: Ref<boolean>, wide: Ref<boolean>) {
+export function usePaneLayout(
+  area: Ref<HTMLElement | null>,
+  both: Ref<boolean>,
+  wide: Ref<boolean>,
+  saved?: { direction?: Direction; solo: boolean },
+) {
   const width = ref(0)
   const height = ref(0)
-  const preferred = ref<Direction>()
-  const solo = ref(false)
+  const preferred = ref(saved?.direction)
+  const solo = ref(saved?.solo ?? false)
 
   watchPostEffect(onCleanup => {
     if (!area.value) return
@@ -42,5 +47,5 @@ export function usePaneLayout(area: Ref<HTMLElement | null>, both: Ref<boolean>,
     }
   })
 
-  return { solo, direction, split, canFit, canRotate, rotate }
+  return { solo, preferred, direction, split, canFit, canRotate, rotate }
 }

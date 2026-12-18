@@ -4,6 +4,8 @@ import { useRouter } from 'vue-router'
 import type { ViewPosition } from '../reader/editor'
 import { linkedFile, type FileLink } from './links'
 
+const visitSchemaVersion = 1
+
 type Destination =
   | { kind: 'directory'; path: string }
   | { kind: 'file'; path: string; pane: number; position: ViewPosition }
@@ -32,7 +34,8 @@ export function useAddress(open: (address: Arrival | undefined, delta: number) =
     const file = linkedFile(query)
     const home = query.folder === undefined && !file
     const root = typeof query.folder === 'string' ? query.folder : ''
-    const visit = file ? undefined : history.state.visit as Visit | undefined
+    const entry = history.state.visit as (Visit & { schemaVersion: number }) | undefined
+    const visit = !file && entry?.schemaVersion === visitSchemaVersion ? entry : undefined
     incomingLink = !home && !visit
     open(home ? undefined : { root, file, visit }, delta)
   }
@@ -48,7 +51,8 @@ export function useAddress(open: (address: Arrival | undefined, delta: number) =
   // The first successful destination consumes the incoming link, even after a failed read.
   return function write(root?: string, visit?: Visit) {
     void router.push({
-      path: '/', query: { folder: root }, state: { visit: visit ?? null }, force: true, replace: incomingLink,
+      path: '/', query: { folder: root }, force: true, replace: incomingLink,
+      state: { visit: visit ? { ...visit, schemaVersion: visitSchemaVersion } : null },
     })
     incomingLink = false
   }
@@ -60,15 +64,39 @@ type Bookmark = {
   list?: { path: string; cursor: string; offset: number }
 }
 
-export function useNavigation(initial: Visit | undefined, write: (visit: Visit) => void) {
+export interface NavigationSnapshot {
+  position: number
+  step: number
+  first: number
+  last: number
+  arrived: boolean
+  bookmarks: [number, Bookmark][]
+}
+
+export function useNavigation(
+  initial: Visit | undefined,
+  snapshotAtExit: NavigationSnapshot | undefined,
+  write: (visit: Visit) => void,
+) {
   const router = useRouter()
-  const bookmarks = new Map<number, Bookmark>()
-  let displayed: Visit | undefined
+  // A new same-root link may reuse the tabs, but has its own browser history entry.
+  const saved = initial && snapshotAtExit?.step === initial.step &&
+    snapshotAtExit.position === router.options.history.state.position ? snapshotAtExit : undefined
+  const bookmarks = new Map(saved?.bookmarks)
+  let displayed = saved?.arrived ? initial : undefined
   const step = ref(initial?.step ?? -1)
-  const first = ref(initial?.step ?? 0)
-  const last = ref(step.value)
+  const first = ref(saved?.first ?? initial?.step ?? 0)
+  const last = ref(saved?.last ?? step.value)
   const canBack = computed(() => step.value > first.value)
   const canForward = computed(() => step.value < last.value)
+
+  function snapshot(): NavigationSnapshot {
+    return {
+      position: router.options.history.state.position as number,
+      step: step.value, first: first.value, last: last.value, arrived: !!displayed,
+      bookmarks: [...bookmarks],
+    }
+  }
 
   function traverse(visit: Visit, delta: number) {
     // The same root can have been opened again after visiting a different root.
@@ -103,6 +131,6 @@ export function useNavigation(initial: Visit | undefined, write: (visit: Visit) 
     get displayed() { return displayed },
     get current() { return displayed && bookmarks.get(displayed.step) },
     get destination() { return bookmarks.get(step.value) },
-    canBack, canForward, record, traverse, restored, returnTo,
+    canBack, canForward, snapshot, record, traverse, restored, returnTo,
   }
 }

@@ -20,7 +20,16 @@ interface LocateTarget {
   kind: 'file' | 'directory'
   path: string
   cursor: string
+  saved?: BrowserSnapshot
   onLocated?: () => void
+}
+
+export interface BrowserSnapshot {
+  path: string
+  cursor: string
+  revealedPath: string
+  offset: number
+  expanded: string[]
 }
 
 export function useFileBrowser(initial: Directory, onNavigate: (path: string) => void) {
@@ -32,6 +41,7 @@ export function useFileBrowser(initial: Directory, onNavigate: (path: string) =>
   const cursor = ref('')
   const revealedPath = ref('')
   let locating: LocateTarget | undefined
+  let expanding: Set<string> | undefined
   // Multiple folders may expand at once. Only the latest selection follows a compact chain.
   let destination = ''
 
@@ -45,6 +55,11 @@ export function useFileBrowser(initial: Directory, onNavigate: (path: string) =>
 
   const requests = useDirectoryRequests((next, action) => {
     const { path } = next
+    if (action === 'resume') {
+      branches.set(path, next)
+      expandSavedChildren(next)
+      return
+    }
     if (view.value === 'list' && action !== 'locate') {
       if (action !== 'refresh' && path !== current.value) onNavigate(path)
       const selected = action === 'refresh' ? cursor.value : childOnReturn(directory.value, next)
@@ -77,6 +92,54 @@ export function useFileBrowser(initial: Directory, onNavigate: (path: string) =>
       requests.start(child, 'navigate')
     }
   }, failed)
+
+  function listPosition(offset: number) {
+    const saved = locating?.saved
+    return saved ? { path: saved.path, cursor: saved.cursor, offset: saved.offset }
+      : { path: current.value, cursor: cursor.value, offset }
+  }
+
+  function snapshot(offset: number): BrowserSnapshot {
+    return locating?.saved ?? {
+      ...listPosition(offset), revealedPath: revealedPath.value,
+      expanded: [...branches.keys()].filter(path => path !== ''),
+    }
+  }
+
+  function resume(saved: BrowserSnapshot, ready: (offset: number) => void) {
+    const target: LocateTarget = {
+      kind: 'directory', path: saved.path, cursor: saved.cursor, saved,
+      onLocated: () => ready(saved.offset),
+    }
+    if (view.value === 'list') return reveal(target)
+
+    locating = target
+    expanding = new Set(saved.expanded)
+    expandSavedChildren(initial)
+
+    // Inserting rows above the cursor would otherwise scroll it back into view.
+    function finish() {
+      expanding = undefined
+      if (locating !== target) return
+      locating = undefined
+      if (!branches.has(saved.path)) return
+      current.value = saved.path
+      cursor.value = saved.cursor
+      revealedPath.value = saved.revealedPath
+      ready(saved.offset)
+    }
+    if (requests.tasks.size) watch(() => requests.tasks.size === 0, finish, { once: true })
+    else finish()
+  }
+
+  function expandSavedChildren(folder: Directory) {
+    if (!expanding?.size) return
+    for (const item of folder.listing.entries) {
+      if (!isFolder(item) || item.error) continue
+      const child = childOf(folder, item.name)
+      if (expanding.delete(child.path)) requests.start(child, 'resume')
+    }
+  }
 
   function failed(problem: DirectoryFailure) {
     const { target, action } = problem
@@ -151,16 +214,18 @@ export function useFileBrowser(initial: Directory, onNavigate: (path: string) =>
   }
 
   function restoreDirectory(path: string, cursor: string, onLocated: () => void) {
-    if (view.value === 'list' && parent(cursor) !== path) cursor = ''
     reveal({ kind: 'directory', path, cursor, onLocated })
   }
 
   function reveal(target: LocateTarget) {
     stopLocating()
-    if (view.value === 'list') cancel()
+    if (view.value === 'list') {
+      cancel()
+      if (target.kind === 'directory' && parent(target.cursor) !== target.path) target.cursor = ''
+    }
     destination = ''
     locating = target
-    revealedPath.value = target.cursor
+    revealedPath.value = target.saved?.revealedPath ?? target.cursor
     followPath()
   }
 
@@ -270,7 +335,7 @@ export function useFileBrowser(initial: Directory, onNavigate: (path: string) =>
   watch(showHidden, stopLocating)
 
   return {
-    directory, branches, cursor, navigate, collapse, moveCursor, selectFile,
+    directory, branches, cursor, snapshot, resume, listPosition, navigate, collapse, moveCursor, selectFile,
     reading: requests.tasks, cancel, cancelNavigation, retryRefresh, locate, restoreDirectory, revealedPath,
   }
 }

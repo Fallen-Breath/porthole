@@ -1,6 +1,7 @@
 import { computed, proxyRefs, shallowReactive, shallowRef } from 'vue'
 
 import { preference } from '../preferences'
+import type { ViewPosition } from '../reader/editor'
 import type { Source } from '../reader/reader'
 
 export const tabLimit = preference('porthole.reader.tabLimit', saved => {
@@ -17,11 +18,16 @@ export interface ReadingTab {
 export type CloseTabs = 'one' | 'others' | 'all'
 export type TabGroup = ReturnType<typeof useTabGroups>['groups'][number]
 
-export function useTabGroups() {
+export type SavedTab = { path: string; pinned: boolean; lastUsed: number; position?: ViewPosition }
+
+export function useTabGroups(saved?: SavedTab[][]) {
   let sequence = 0
 
-  function createGroup() {
-    const tabs = shallowRef<ReadingTab[]>([])
+  function createGroup(items: SavedTab[] = []) {
+    const tabs = shallowRef<ReadingTab[]>(items.map(({ path, position, pinned, lastUsed }) => {
+      sequence = Math.max(sequence, lastUsed)
+      return shallowReactive({ source: shallowReactive<Source>({ path, position }), pinned, lastUsed })
+    }))
     const active = computed(() => tabs.value.reduce<ReadingTab | undefined>((latest, tab) =>
       !latest || tab.lastUsed > latest.lastUsed ? tab : latest, undefined))
 
@@ -65,7 +71,7 @@ export function useTabGroups() {
     return proxyRefs({ tabs, active, find, activate, show, togglePin, close, move })
   }
 
-  const groups = [createGroup(), createGroup()] as const
+  const groups = [createGroup(saved?.[0]), createGroup(saved?.[1])] as const
 
   function trim() {
     if (!tabLimit.value) return

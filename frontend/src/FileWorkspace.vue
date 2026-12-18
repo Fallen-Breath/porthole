@@ -30,34 +30,38 @@ import ReadingPane from './tabs/ReadingPane.vue'
 import { usePaneLayout } from './tabs/layout'
 import { useReadingPanes } from './tabs/panes'
 import type { CloseTabs, ReadingTab } from './tabs/tabs'
+import { saveOnHide, type WorkspaceSnapshot } from './workspaceStorage'
 
-const props = defineProps<{ initial: Directory; recent: FileHistory; arrival?: Arrival }>()
+const props = defineProps<{ initial: Directory; recent: FileHistory; arrival?: Arrival; saved?: WorkspaceSnapshot }>()
 const emit = defineEmits<{ visit: [root: string, visit: Visit] }>()
 const { t } = useI18n()
 const root = props.initial.root
-const navigation = useNavigation(props.arrival?.visit, visit => emit('visit', root, visit))
+const { visit, file } = props.arrival ?? {}
+const saved = props.saved
+const navigation = useNavigation(visit, saved?.navigation, target => emit('visit', root, target))
 const notices = useNotices()
 const {
   directory, branches, cursor, navigate, collapse, moveCursor, selectFile, reading, cancel, retryRefresh,
-  cancelNavigation: cancelDirectoryNavigation, locate, restoreDirectory, revealedPath,
+  cancelNavigation: cancelDirectoryNavigation, locate, restoreDirectory, revealedPath, snapshot, resume, listPosition,
 } = useFileBrowser(props.initial, recordDirectory)
 const rootRefreshError = computed(() => branches.get('')?.refreshError)
 const browser = useTemplateRef('browser')
 const panel = useTemplateRef('panel')
 const list = useTemplateRef('list')
-const page = ref<'files' | 'source' | 'recent'>('files')
+const page = ref<'files' | 'source' | 'recent'>(navigation.displayed && saved?.reading ? 'source' : 'files')
 const recentPopover = ref(false)
 const managing = ref(false)
 const width = ref(window.innerWidth)
 const height = ref(window.innerHeight)
 const wide = computed(() => width.value >= 840 && (width.value >= 1040 || height.value >= 420))
 const defaultSidebarWidth = computed(() => Math.min(360, Math.max(320, width.value * 0.3)))
-const sidebarWidth = ref<number>()
+const sidebarWidth = ref(saved?.sidebarWidth)
+let ratio = saved?.ratio
 const draggingSidebar = ref(false)
 // Reserve the sidebar during layout, before ResizeObserver runs. A transient full-width
 // reader would clamp the horizontal scroll position of long lines.
 const panelWidth = computed(() => {
-  if (panel.value?.isCollapsed) return '0px'
+  if (panel.value?.isCollapsed ?? saved?.collapsed) return '0px'
   if (draggingSidebar.value) return `${panel.value!.getSize()}px`
   return sidebarWidth.value ? `${sidebarWidth.value}px` : 'clamp(320px, 30%, 360px)'
 })
@@ -65,8 +69,9 @@ const panelWidth = computed(() => {
 const readers = useTemplateRef('readers')
 const recentVisible = computed(() => wide.value ? recentPopover.value : page.value === 'recent')
 const { panes, current, source, both, other, activate, select, close, splitTab, setLimit } =
-  useReadingPanes(root, recentVisible, (path, recent, foreground) => {
-    props.recent.recordOpen(path)
+  useReadingPanes(root, recentVisible, saved, ({ path, from }, foreground) => {
+    const recent = from === 'recent'
+    if (recent || from === 'files') props.recent.recordOpen(path)
     if (!foreground) return
     if (recent) recentPopover.value = false
     showFile({ recent })
@@ -74,12 +79,15 @@ const { panes, current, source, both, other, activate, select, close, splitTab, 
 type Pane = typeof panes[number]
 const area = useTemplateRef('area')
 const tools = useTemplateRef('tools')
-const { solo, direction, split, canFit, canRotate, rotate } = usePaneLayout(area, both, wide)
+const { solo, preferred, direction, split, canFit, canRotate, rotate } = usePaneLayout(area, both, wide, saved)
 const first = computed(() => split.value ? panes[0]! : current.value)
 const topRight = computed(() => split.value && direction.value === 'horizontal' ? panes[1]! : first.value)
-const opening = computed(() => panes.filter(pane => pane.pending?.from === 'files' ||
-  pane.pending?.from === 'navigation' ||
-  (pane.pending?.from === 'recent' && !recentVisible.value)))
+function isOpening(pane: Pane) {
+  const from = pane.pending?.from
+  return from && from !== 'refresh' && from !== 'resume'
+}
+const opening = computed(() => panes.filter(pane => isOpening(pane) &&
+  (pane.pending?.from !== 'recent' || !recentVisible.value)))
 const openingPaths = computed(() => opening.value.map(pane => pane.pending!.path))
 const unsupported = computed(() => {
   const pane = panes.find(pane => pane.unsupported)
@@ -170,19 +178,38 @@ type FileVisit = Extract<Visit, { kind: 'file' }>
 type EditorTarget = ReadingTarget & { pane: number; path: string }
 const destination = shallowRef<EditorTarget>()
 
+function positionOf(pane: Pane, path: string, stored?: Source['position']) {
+  const reader = readers.value?.find(item => item?.index === pane.index)
+  return reader?.position(path) ?? (stored && 'viewport' in stored ? stored.viewport : stored)
+}
+
+saveOnHide(() => {
+  remember()
+  return {
+    root, navigation: navigation.snapshot(), browser: snapshot(list.value!.scrollTop()),
+    tabs: panes.map(pane => pane.group.tabs.map(({ source, pinned, lastUsed }) => ({
+      path: source.path, pinned, lastUsed, position: positionOf(pane, source.path, source.position),
+    }))),
+    active: current.value.index, reading: page.value !== 'files' && !!source.value,
+    solo: solo.value, direction: preferred.value, ratio,
+    sidebarWidth: sidebarWidth.value, collapsed: !!panel.value?.isCollapsed,
+  }
+})
+
 // Take the position from the visit being left, even if focus has since moved to the other pane.
 function remember(beforeJump?: ViewPosition) {
   const previous = navigation.displayed
   const bookmark = navigation.current
   if (!previous || !bookmark) return
   if (previous.kind === 'directory') {
-    bookmark.list = { path: directory.value.path, cursor: cursor.value, offset: list.value!.scrollTop() }
+    bookmark.list = listPosition(list.value!.scrollTop())
     return
   }
   const { pane, path } = previous
-  const reader = readers.value?.find(item => item?.index === pane)
+  // Closing a tab removes it from the group before its reader unmounts.
+  const group = panes[pane]!.group
   const position = beforeJump && pane === current.value.index && path === source.value?.path ? beforeJump
-    : reader?.position(path) ?? panes[pane]!.group.find(path)?.source.position?.viewport
+    : positionOf(panes[pane]!, path, group.find(path)?.source.position)
   if (position) bookmark.position = position
 }
 
@@ -200,7 +227,7 @@ function cancelArrival() {
 }
 
 function cancelOpening(pane: Pane) {
-  if (pane.unsupported || (pane.pending && pane.pending.from !== 'refresh')) pane.cancel()
+  if (pane.unsupported || isOpening(pane)) pane.cancel()
 }
 
 function cancelFileOpenings() {
@@ -314,11 +341,10 @@ function showRecent() {
   page.value = 'recent'
 }
 
-function openFromList(path: string, from: 'files' | 'recent', aside = false, item?: DirectoryEntry) {
-  const pane = aside ? other(current.value) : current.value
+function openPath(pane: Pane, path: string, from: 'files' | 'recent' | 'tab', item?: DirectoryEntry) {
   function choose() {
     cancelArrival()
-    if (aside) solo.value = false
+    if (pane !== current.value) solo.value = false
     activate(pane)
     pane.open({ path, item, from, retry: choose })
   }
@@ -327,24 +353,32 @@ function openFromList(path: string, from: 'files' | 'recent', aside = false, ite
 
 function openFile(path: string, item: DirectoryEntry, aside = false) {
   selectFile(path)
-  openFromList(path, 'files', aside, item)
+  openPath(aside ? other(current.value) : current.value, path, 'files', item)
 }
 
 function openRecent(path: string, aside = false) {
-  openFromList(path, 'recent', aside)
+  openPath(aside ? other(current.value) : current.value, path, 'recent')
 }
 
 function selectTab(pane: Pane, tab: ReadingTab) {
   const changed = pane.group.active !== tab
+  if (!tab.source.content) {
+    if (changed) openPath(pane, tab.source.path, 'tab')
+    return
+  }
   if (changed) cancelArrival()
   select(pane, tab)
   if (changed) showFile()
 }
 
 function compareFile(pane: Pane, file: Source) {
-  cancelArrival()
+  const next = other(pane)
   solo.value = false
-  splitTab(pane, file)
+  const existing = next.group.find(file.path)
+  if (!(existing?.source ?? file).content) return openPath(next, file.path, 'tab')
+  cancelArrival()
+  if (existing) select(next, existing)
+  else splitTab(next, file)
   showFile()
 }
 
@@ -368,7 +402,7 @@ function restore(visit: Visit) {
   if (visit.kind === 'file') {
     const pane = panes[visit.pane]!
     const tab = pane.group.find(visit.path)
-    if (tab) {
+    if (tab?.source.content) {
       select(pane, tab)
       showFile({ visit })
     } else {
@@ -378,17 +412,17 @@ function restore(visit: Visit) {
     return
   }
 
-  const saved = navigation.destination?.list
-  const path = saved?.path ?? visit.path
+  const listBookmark = navigation.destination?.list
+  const path = listBookmark?.path ?? visit.path
   function arrived() {
     showList()
     navigation.restored(visit)
   }
-  if (directory.value.path === path && cursor.value === saved?.cursor) return arrived()
+  if (directory.value.path === path && cursor.value === listBookmark?.cursor) return arrived()
   const child = view.value === 'list' && childOnReturn(directory.value, { root, path })
-  restoreDirectory(path, child || saved?.cursor || '', () => {
+  restoreDirectory(path, child || listBookmark?.cursor || '', () => {
     arrived()
-    if (saved && !child) list.value?.restoreScroll(saved.offset)
+    if (listBookmark && !child) list.value?.restoreScroll(listBookmark.offset)
   })
 }
 
@@ -400,8 +434,20 @@ function traverse(visit: Visit, delta: number) {
 }
 
 onMounted(() => {
-  const { visit, file } = props.arrival ?? {}
-  if (visit) restore(visit)
+  // Only a change of visible tab initiates a read. Failure or dismissal leaves retry to the user.
+  for (const pane of panes) {
+    watch(() => readingVisible.value && (split.value || current.value === pane) ? pane.group.active : undefined,
+      tab => {
+        if (tab && !tab.source.content && !pane.pending) pane.open({ path: tab.source.path, from: 'resume' })
+      }, { immediate: true })
+  }
+
+  if (navigation.displayed && saved) {
+    resume(saved.browser, offset => {
+      const scrolled = view.value === 'tree' && list.value?.scrollTop()
+      list.value?.restoreScroll(scrolled || offset)
+    })
+  } else if (visit) restore(visit)
   else if (file) {
     const pane = current.value
     pane.open({
@@ -425,7 +471,7 @@ function followButton(event: MouseEvent, selector: string) {
   <main ref="browser" class="browser" :class="{ narrow: !wide, reading: page !== 'files' }">
     <SplitterGroup direction="horizontal" class="panes">
       <SplitterPanel ref="panel" class="explorer" collapsible size-unit="px"
-                     :min-size="300" :default-size="defaultSidebarWidth"
+                     :min-size="300" :default-size="saved?.collapsed ? 0 : sidebarWidth ?? defaultSidebarWidth"
                      :style="{ flex: `0 0 ${panelWidth}` }">
         <PathBar :location="directory" :busy="reading.size > 0" :tree="view === 'tree'" @collapse="fold('')"
                  @navigate="browse" @cancel="cancel">
@@ -455,18 +501,20 @@ function followButton(event: MouseEvent, selector: string) {
 
         <!-- Apply visibility before child mounted hooks measure the editor width. -->
         <div ref="area" class="reading-area" :class="{ hidden: !readingVisible }">
-          <SplitterGroup :direction="direction">
+          <SplitterGroup :direction="direction" @layout="sizes => ratio = sizes[0]">
             <template v-for="pane in panes" :key="pane.index">
               <SplitterResizeHandle v-if="pane.index" v-show="split" :disabled="!split || !readingVisible"
                                     class="divider" :aria-label="t('resizePanes')" />
-              <SplitterPanel class="reading-panel" :class="{ hidden: !split && current !== pane }" :min-size="28">
+              <SplitterPanel class="reading-panel" :default-size="pane.index ? undefined : saved?.ratio"
+                             :class="{ hidden: !split && current !== pane }" :min-size="28">
                 <ReadingPane v-if="readingVisible && (split || current === pane)" ref="readers" :index="pane.index"
                              :root="root" :group="pane.group" :other-tabs="other(pane).group.tabs"
                              :wide="wide" :split="split" :current="current === pane" :tools="tools"
-                             :refreshing="pane.pending?.from === 'refresh'"
+                             :loading="!!pane.pending" :refreshing="pane.pending?.from === 'refresh'"
                              :refreshed="pane.refreshed"
                              :target="destination?.pane === pane.index && destination.path === pane.group.active?.source.path
                                ? destination : undefined"
+                             @resume="path => pane.open({ path, from: 'resume' })"
                              @refresh="path => pane.open({ path, from: 'refresh' })"
                              @activate="activate(pane)" @select="selectTab(pane, $event)" @limit="setLimit"
                              @close="(tab, mode) => closeTab(pane, tab, mode)" @locate="locateSource"

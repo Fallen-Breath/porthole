@@ -12,11 +12,12 @@ const SourceView = defineAsyncComponent({
 
 <script setup lang="ts">
 import { nextTick, shallowRef, useTemplateRef, watch } from 'vue'
+import { useI18n } from 'vue-i18n'
 
 import FileActionPanel from '../files/FileActionPanel.vue'
 import { actionAnchor } from '../files/display'
 import type { ViewPosition } from '../reader/editor'
-import type { ReadingTarget, Source } from '../reader/reader'
+import { fileError, type ReadingTarget, type Source } from '../reader/reader'
 import OpenFiles from './OpenFiles.vue'
 import TabActions from './TabActions.vue'
 import TabBar from './TabBar.vue'
@@ -31,6 +32,7 @@ const props = defineProps<{
   wide: boolean
   current: boolean
   split: boolean
+  loading: boolean
   refreshing: boolean
   refreshed?: Source
   tools: HTMLElement | null
@@ -42,9 +44,11 @@ const emit = defineEmits<{
   split: [source: Source]
   limit: [limit: number]
   locate: []
+  resume: [path: string]
   refresh: [path: string]
   jump: [before: ViewPosition, after: ViewPosition]
 }>()
+const { t } = useI18n()
 const tabBar = useTemplateRef('tabBar')
 const reader = useTemplateRef('reader')
 defineExpose({
@@ -72,7 +76,7 @@ function closeTab(tab: ReadingTab, mode: CloseTabs = 'one') {
 
 function openInOtherPane(tab: ReadingTab) {
   const source = tab.source
-  const position = tab === props.group.active ? reader.value?.snapshot() : source.position
+  const position = tab === props.group.active ? reader.value?.snapshot() ?? source.position : source.position
   emit('split', { ...source, position })
 }
 
@@ -101,13 +105,20 @@ watch(() => props.group.tabs, tabs => {
       </div>
       <slot name="end" :open="openInOtherPane" />
     </header>
-    <SourceView v-if="group.active" ref="reader" :key="group.active.source.path"
+    <SourceView v-if="group.active?.source.content" ref="reader" :key="group.active.source.path"
                 :root="root" :source="group.active.source" :tools="current ? tools : null" :refreshing="refreshing"
                 :refreshed="refreshed === group.active.source"
                 :target="target" @refresh="emit('refresh', group.active.source.path)"
                 @jump="(before, after) => emit('jump', before, after)"
                 @pointerdown="emit('activate')" @focusin="emit('activate')" @locate="emit('locate')"
                 @split="openInOtherPane(group.active)" />
+    <div v-else-if="group.active && loading" class="panel-wait m-auto" aria-busy="true">
+      <LoaderCircle class="animate-spin" :size="20" />
+    </div>
+    <div v-else-if="group.active" class="folder-error m-auto justify-center text-center">
+      <span v-if="group.active.source.refreshError" role="alert">{{ t(fileError(group.active.source.refreshError)) }}</span>
+      <button class="min-w-(--control-size)" @click="emit('resume', group.active.source.path)">{{ t('retry') }}</button>
+    </div>
     <FileActionPanel v-if="menu" :name="menu.tab.source.path" :anchor="menu.anchor" @close="menu = undefined">
       <TabActions :tabs="group.tabs" :tab="menu.tab" @dismiss="menu = undefined" @split="openInOtherPane"
                   @pin="group.togglePin" @move="group.move" @close="closeTab" />

@@ -1,20 +1,21 @@
 import { computed, proxyRefs, shallowRef, type Ref } from 'vue'
 
-import { useFileOpening, type Source } from '../reader/reader'
-import { useTabGroups, type CloseTabs, type ReadingTab } from './tabs'
+import { useFileOpening, type OpenFile, type Source } from '../reader/reader'
+import { useTabGroups, type CloseTabs, type ReadingTab, type SavedTab } from './tabs'
 
 export function useReadingPanes(
   root: string,
   recentVisible: Ref<boolean>,
-  opened: (path: string, recent: boolean, foreground: boolean) => void,
+  saved: { tabs: SavedTab[][]; active: number } | undefined,
+  opened: (request: OpenFile, foreground: boolean) => void,
 ) {
-  const { groups, setLimit } = useTabGroups()
+  const { groups, setLimit } = useTabGroups(saved?.tabs)
   const panes = groups.map((group, index) => {
     const foreground = (): boolean => target.value.group === group
     const opening = useFileOpening(root, path => group.find(path)?.source, foreground, recentVisible, (file, request) => {
       group.show(file)
       if (request.from === 'navigation') request.opened()
-      else opened(file.path, request.from === 'recent', foreground())
+      else opened(request, foreground())
     })
     return proxyRefs({ index, group, ...opening })
   })
@@ -22,7 +23,7 @@ export function useReadingPanes(
 
   // A first read into the empty pane can still fail. Keep the existing file visible
   // until the other pane actually has something to show.
-  const target = shallowRef(panes[0]!)
+  const target = shallowRef(panes[saved?.active ?? 0]!)
   const current = computed(() => target.value.group.active ? target.value : panes.find(p => p.group.active) ?? target.value)
   const both = computed(() => panes.every(pane => pane.group.active))
   const source = computed(() => current.value.group.active?.source)
@@ -43,15 +44,10 @@ export function useReadingPanes(
     pane.group.activate(tab)
   }
 
-  function splitTab(origin: Pane, file: Source) {
-    const pane = other(origin)
-    const existing = pane.group.find(file.path)
-    if (existing) select(pane, existing)
-    else {
-      target.value = pane
-      pane.cancel()
-      pane.group.show(file)
-    }
+  function splitTab(pane: Pane, file: Source) {
+    target.value = pane
+    pane.cancel()
+    pane.group.show(file)
   }
 
   function close(pane: Pane, tab: ReadingTab, mode: CloseTabs) {

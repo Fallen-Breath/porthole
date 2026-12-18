@@ -19,13 +19,14 @@ import { useFavorites } from './home/locations'
 import { pageTitle } from './instance'
 import { appearance } from './preferences'
 import { useAddress, type Arrival } from './router/navigation'
+import { clearWorkspace, readWorkspace } from './workspaceStorage'
 
 const { t } = useI18n()
 const router = useRouter()
 const arrival = shallowRef<Arrival>()
 const choosing = ref(false)
 const favorites = useFavorites()
-const { pending: opening, failure: openFailure, read: openRoot, cancel: cancelOpen, retry } = useDirectoryReader(
+const { pending: opening, failure: openFailure, read: openRoot, cancel: cancelOpen } = useDirectoryReader(
   (next, action) => switchDirectory(next, action === 'locate' ? arrival.value : undefined),
 )
 const directory = shallowRef<Directory>()
@@ -38,9 +39,11 @@ watchPostEffect(() => {
 })
 onScopeDispose(() => { document.title = pageTitle() })
 
+const saved = shallowRef(readWorkspace())
 const writeAddress = useAddress((address, delta) => {
   cancelOpen()
   if (address?.visit && address.root === directory.value?.root && workspace.value?.traverse(address.visit, delta)) return
+  if (!address || delta || directory.value || saved.value?.root !== address.root) discardWorkspace()
   directory.value = undefined
   arrival.value = address
   if (address) openRoot(rootLocation(address.root), 'locate')
@@ -53,10 +56,16 @@ watch(() => session.state, state => {
   if (!directory.value && !arrival.value) void recent.load()
 }, { immediate: true })
 
+function discardWorkspace() {
+  saved.value = undefined
+  clearWorkspace()
+}
+
 function switchDirectory(next: Directory, entry?: Arrival) {
   cancelOpen()
   choosing.value = false
   if (next.root !== directory.value?.root) {
+    if (!entry) discardWorkspace()
     arrival.value = entry
     directory.value = next
   }
@@ -69,6 +78,7 @@ function loadHome() {
 }
 
 function home() {
+  discardWorkspace()
   cancelOpen()
   arrival.value = undefined
   directory.value = undefined
@@ -100,7 +110,7 @@ function home() {
     </SiteHeader>
 
     <FileWorkspace v-if="directory" ref="workspace" :key="directory.root"
-                   :initial="directory" :arrival="arrival" :recent="files" @visit="writeAddress" />
+                   :initial="directory" :saved="saved" :arrival="arrival" :recent="files" @visit="writeAddress" />
     <main v-else-if="arrival" class="stage">
       <div v-if="opening" class="panel-wait m-auto gap-2" aria-busy="true">
         <LoaderCircle :size="22" class="animate-spin" />
@@ -111,7 +121,7 @@ function home() {
         <p v-if="openFailure" class="mt-2 text-sm text-(--error)" role="alert">{{ t('folderError.' + openFailure.error) }}</p>
         <div class="mt-5 flex gap-3">
           <button class="secondary-button" @click="home">{{ t('home') }}</button>
-          <button v-if="openFailure" class="primary-button" @click="retry">{{ t('retry') }}</button>
+          <button class="primary-button" @click="openRoot(rootLocation(arrival.root), 'locate')">{{ t('retry') }}</button>
         </div>
       </div>
     </main>

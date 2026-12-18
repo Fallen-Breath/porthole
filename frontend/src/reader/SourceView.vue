@@ -54,7 +54,8 @@ const path = absolutePath(location)
 const separator = path.lastIndexOf('/')
 const name = displayPath(path.slice(separator + 1))
 const directory = displayPath(path.slice(0, separator) || '/')
-const text = computed(() => props.source.text)
+const file = computed(() => props.source.content!)
+const text = computed(() => file.value.text)
 const content = computed(() => sourceDocument(text.value))
 const syntax = computed(() => detectLanguage(location.path, content.value.doc.line(1).text))
 const language = computed(() => syntax.value?.name || t('plainText'))
@@ -66,10 +67,13 @@ const lineEnding = computed(() => {
 const refreshTitle = computed(() => props.source.refreshError
   ? t('staleFile', { reason: t(fileError(props.source.refreshError)) }) : t('refreshFile'))
 const initial = shallowRef<InitialPosition>()
+const viewport = shallowRef<ViewPosition>()
 
 watch(content, document => {
   // The old editor is still mounted here, including any reading done during the request.
-  initial.value = restorePosition(editor.value?.snapshot() ?? props.source.position, document)
+  const position = editor.value?.snapshot() ?? props.source.position
+  viewport.value = position && 'top' in position ? position : undefined
+  initial.value = position && 'top' in position ? undefined : restorePosition(position, document)
   props.source.position = undefined
   if (document.limitedTabs.size) notices.show('tabs', { message: 'narrowTabs' })
 }, { immediate: true })
@@ -113,7 +117,7 @@ function afterJump(event: Event) {
 
 <template>
   <section class="source-view">
-    <SourceEditor ref="editor" :key="text" :source="content" :initial="initial" :syntax="syntax" :wrap="wrap"
+    <SourceEditor ref="editor" :key="text" :source="content" :initial="initial" :viewport="viewport" :syntax="syntax" :wrap="wrap"
                   :target="target"
                   @position="position"
                   @syntax-error="notices.show('syntax', { message: 'syntaxError' })" />
@@ -185,8 +189,8 @@ function afterJump(event: Event) {
               </header>
               <DialogDescription class="directory"><bdi>{{ directory }}</bdi></DialogDescription>
               <dl>
-                <dt>{{ t('size') }}</dt><dd>{{ formatSize(source.size) }}</dd>
-                <dt>{{ t('modified') }}</dt><dd>{{ modifiedDate.format(source.modified) }}</dd>
+                <dt>{{ t('size') }}</dt><dd>{{ formatSize(file.size) }}</dd>
+                <dt>{{ t('modified') }}</dt><dd>{{ modifiedDate.format(file.modified) }}</dd>
               </dl>
               <dl>
                 <dt>{{ t('languageMode') }}</dt><dd>{{ language }}</dd>
@@ -206,7 +210,7 @@ function afterJump(event: Event) {
         </button>
       </footer>
 
-      <FileActions v-if="actions" :location="location" :item="source.item" :size="source.size" can-split
+      <FileActions v-if="actions" :location="location" :item="source.item" :size="file.size" can-split
                    :position="{ line, column }" :anchor="actions.anchor" @close="actions = undefined" @split="emit('split')" />
     </Teleport>
   </section>
