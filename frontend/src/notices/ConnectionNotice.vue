@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { CloudOff, LoaderCircle, X } from '@lucide/vue'
+import { CloudOff, LoaderCircle, TriangleAlert, X } from '@lucide/vue'
 import { ref } from 'vue'
 import { useI18n } from 'vue-i18n'
 
@@ -13,13 +13,14 @@ const dismissed = ref(false)
 
 <template>
   <div v-if="!dismissed" class="connection-notice">
-    <CloudOff class="shrink-0 text-(--warning)" :size="18" aria-hidden="true" />
-    <span role="status">{{ message }}</span>
-    <button class="toolbar-button retry" :disabled="busy" :aria-busy="busy" @click="emit('retry')">
-      <span :class="{ 'opacity-0': busy }">{{ t('retryConnection') }}</span>
+    <component :is="message === 'signOutFailed' ? TriangleAlert : CloudOff"
+               class="shrink-0 text-(--warning)" :size="18" aria-hidden="true" />
+    <span role="status">{{ t(message) }}</span>
+    <button class="retry relative" :disabled="busy" :aria-busy="busy" @click="emit('retry')">
+      <span :class="{ 'opacity-0': busy }">{{ t('retry') }}</span>
       <LoaderCircle v-if="busy" class="absolute animate-spin" :size="18" />
     </button>
-    <button class="toolbar-button" :aria-label="t('close')" @click="dismissed = true">
+    <button class="notice-close" :aria-label="t('close')" @click="dismissed = true">
       <X :size="18" />
     </button>
   </div>
@@ -34,7 +35,6 @@ const dismissed = ref(false)
   transform: translateX(-50%);
   display: flex;
   align-items: center;
-  gap: 8px;
   width: max-content;
   max-width: calc(100% - 16px);
   padding: 1px 2px 1px 14px;
@@ -46,11 +46,8 @@ const dismissed = ref(false)
   font-size: 14px;
 }
 
-.connection-notice .retry {
-  flex: none;
-  padding-inline: 4px;
-  color: var(--accent);
-  font-weight: 650;
+.connection-notice [role="status"] {
+  margin-inline: 8px;
 }
 
 @media (width < 76rem) {

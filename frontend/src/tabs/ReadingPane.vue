@@ -1,19 +1,24 @@
 <script lang="ts">
 import { LoaderCircle } from '@lucide/vue'
-import { defineAsyncComponent, h } from 'vue'
+import { shallowRef } from 'vue'
 
-// Begin fetching the editor while the directory is still visible.
-const sourceViewModule = import('../reader/SourceView.vue')
-const SourceView = defineAsyncComponent({
-  loader: () => sourceViewModule,
-  loadingComponent: () => h(LoaderCircle, { class: 'm-auto animate-spin text-(--muted)', size: 20 }),
-})
+// Preload once for both panes. Undefined means loading, null means the page needs a reload.
+const SourceView = shallowRef<typeof import('../reader/SourceView.vue').default | null>()
+import('../reader/SourceView.vue').then(
+  module => { SourceView.value = module.default },
+  () => { SourceView.value = null },
+)
+
+function reloadPage() {
+  window.location.reload()
+}
 </script>
 
 <script setup lang="ts">
-import { nextTick, shallowRef, useTemplateRef, watch } from 'vue'
+import { nextTick, useTemplateRef, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
 
+import { session } from '../auth/session'
 import FileActionPanel from '../files/FileActionPanel.vue'
 import { actionAnchor } from '../files/display'
 import type { ViewPosition } from '../reader/editor'
@@ -105,19 +110,25 @@ watch(() => props.group.tabs, tabs => {
       </div>
       <slot name="end" :open="openInOtherPane" />
     </header>
-    <SourceView v-if="group.active?.source.content" ref="reader" :key="group.active.source.path"
-                :root="root" :source="group.active.source" :tools="current ? tools : null" :refreshing="refreshing"
-                :refreshed="refreshed === group.active.source"
-                :target="target" @refresh="emit('refresh', group.active.source.path)"
-                @jump="(before, after) => emit('jump', before, after)"
-                @pointerdown="emit('activate')" @focusin="emit('activate')" @locate="emit('locate')"
-                @split="openInOtherPane(group.active)" />
-    <div v-else-if="group.active && loading" class="panel-wait m-auto" aria-busy="true">
+    <component v-if="group.active?.source.content && SourceView" :is="SourceView" ref="reader" :key="group.active.source.path"
+               :root="root" :source="group.active.source" :tools="current ? tools : null" :refreshing="refreshing"
+               :refreshed="refreshed === group.active.source"
+               :target="target" @refresh="emit('refresh', group.active.source.path)"
+               @jump="(before, after) => emit('jump', before, after)"
+               @pointerdown="emit('activate')" @focusin="emit('activate')" @locate="emit('locate')"
+               @split="openInOtherPane(group.active)" />
+    <div v-else-if="group.active?.source.content && SourceView === null" class="folder-error m-auto justify-center text-center">
+      <span role="alert">{{ t('readerFailed') }}</span>
+      <button @click="reloadPage">{{ t('reloadPage') }}</button>
+    </div>
+    <div v-else-if="group.active && (loading || group.active.source.content)" class="panel-wait m-auto" aria-busy="true">
       <LoaderCircle class="animate-spin" :size="20" />
     </div>
     <div v-else-if="group.active" class="folder-error m-auto justify-center text-center">
       <span v-if="group.active.source.refreshError" role="alert">{{ t(fileError(group.active.source.refreshError)) }}</span>
-      <button class="min-w-(--control-size)" @click="emit('resume', group.active.source.path)">{{ t('retry') }}</button>
+      <button @click="emit('resume', group.active.source.path)">
+        {{ t(session.state === 'expired' ? 'signInAgain' : 'retry') }}
+      </button>
     </div>
     <FileActionPanel v-if="menu" :name="menu.tab.source.path" :anchor="menu.anchor" @close="menu = undefined">
       <TabActions :tabs="group.tabs" :tab="menu.tab" @dismiss="menu = undefined" @split="openInOtherPane"

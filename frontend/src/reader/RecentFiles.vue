@@ -33,7 +33,7 @@ function remove(path: string) {
 <template>
   <section v-show="visible" class="recent-files">
     <div v-if="recent.loadFailed" class="folder-error" role="alert">
-      {{ t(recent.items ? 'refreshFailed' : 'loadRecentFailed') }}
+      {{ t(recent.items ? 'refreshFailed' : 'loadRecentFilesFailed') }}
       <button @click="recent.load">{{ t('retry') }}</button>
     </div>
     <ul v-if="recent.items?.length" class="density-aware">

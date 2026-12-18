@@ -35,5 +35,6 @@ const { t } = useI18n()
     </div>
   </header>
   <ConnectionNotice v-if="session.state === 'authenticated' && session.notice"
-                    :message="t(session.notice)" :busy="session.busy" @retry="session.check()" />
+                    :message="session.notice" :busy="session.busy"
+                    @retry="session.notice === 'signOutFailed' ? session.logout() : session.check()" />
 </template>

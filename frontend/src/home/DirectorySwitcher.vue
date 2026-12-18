@@ -66,18 +66,16 @@ function toggle(open: boolean) {
         </button>
         <div class="shortcuts">
           <template v-for="{ title, list, error, items } in groups" :key="title">
+            <h3 v-if="items?.length || list.loadFailed">{{ t(title) }}</h3>
             <div v-if="list.loadFailed" class="folder-error" role="alert">
               {{ t(list.items ? 'refreshFailed' : error) }} <button @click="list.load">{{ t('retry') }}</button>
             </div>
-            <template v-if="items?.length">
-              <h3>{{ t(title) }}</h3>
-              <ul class="density-aware">
-                <LocationRow v-for="{ path } in items" :key="path" class="shortcut"
-                             :path="path" :favorite="favorites.byPath.get(path)" :current="path === root"
-                             :opening="opening" :failure="failure" @cancel="emit('cancel')"
-                             @open="path === root ? toggle(false) : emit('open', path)" />
-              </ul>
-            </template>
+            <ul v-if="items?.length" class="density-aware">
+              <LocationRow v-for="{ path } in items" :key="path" class="shortcut"
+                           :path="path" :favorite="favorites.byPath.get(path)" :current="path === root"
+                           :opening="opening" :failure="failure" @cancel="emit('cancel')"
+                           @open="path === root ? toggle(false) : emit('open', path)" />
+            </ul>
           </template>
         </div>
       </PopoverContent>
@@ -133,5 +131,9 @@ h3 {
   font-size: 12px;
   font-weight: 600;
   color: var(--muted);
+}
+
+.folder-error {
+  padding: 0 10px;
 }
 </style>

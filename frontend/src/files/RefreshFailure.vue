@@ -23,7 +23,7 @@ const { t } = useI18n()
       <PopoverContent as-child :side-offset="4" :collision-padding="8">
         <div class="workspace-popover refresh-retry density-aware" :aria-label="t(root ? 'rootRefreshFailed' : 'refreshFailed')">
           {{ t('folderError.' + error) }}
-          <PopoverClose class="toolbar-button" @click="emit('retry')">{{ t('retry') }}</PopoverClose>
+          <PopoverClose class="retry" @click="emit('retry')">{{ t('retry') }}</PopoverClose>
         </div>
       </PopoverContent>
     </PopoverPortal>
@@ -47,9 +47,5 @@ const { t } = useI18n()
   width: fit-content;
   padding: 3px 4px 3px 12px;
   font-size: 14px;
-}
-
-.refresh-retry button {
-  color: var(--accent);
 }
 </style>

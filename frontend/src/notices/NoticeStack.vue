@@ -59,7 +59,7 @@ function toggle(event: MouseEvent) {
               @pointerdown.prevent @click="toggle">
         {{ open.length }}<ChevronUp :size="15" />
       </button>
-      <ToastClose :aria-label="t('close')"><X :size="18" /></ToastClose>
+      <ToastClose class="notice-close" :aria-label="t('close')"><X :size="18" /></ToastClose>
     </template>
   </ToastRoot>
 </template>
@@ -68,9 +68,10 @@ function toggle(event: MouseEvent) {
 .notices {
   --notice-bg: #fcfdff;
   --notice-warning: #a25908;
+  --notice-bottom: max(12px, env(safe-area-inset-bottom));
   position: fixed;
   z-index: 10;
-  bottom: max(12px, env(safe-area-inset-bottom));
+  bottom: var(--notice-bottom);
   left: 50%;
   transform: translateX(-50%);
   width: min(440px, 100% - 24px);
@@ -90,13 +91,22 @@ html[data-theme="dark"] .notices {
   position: absolute;
 }
 
+/* Leave room for navigation and one row of reader or loading controls. */
+.browser.narrow ~ * .notices {
+  --notice-bottom: calc(env(safe-area-inset-bottom) + 56px);
+}
+
+.browser.narrow:has(.reader-tools .tools, .openings) ~ * .notices {
+  --notice-bottom: calc(env(safe-area-inset-bottom) + 102px);
+}
+
 .notices[data-expanded]:has(.count) {
   pointer-events: auto;
 }
 
 @media (max-height: 540px) {
   .notices[data-expanded]:has(.count) {
-    max-height: calc(100% - 24px);
+    max-height: calc(100% - var(--notice-bottom) - 12px);
     overflow-y: auto;
     overscroll-behavior: contain;
     scrollbar-width: thin;
@@ -109,7 +119,6 @@ html[data-theme="dark"] .notices {
   flex: none;
   order: var(--reka-toast-index);
   z-index: calc(4 - var(--reka-toast-index));
-  gap: 4px;
   width: 100%;
   max-width: 100%;
   padding: 4px 4px 4px 14px;
@@ -125,7 +134,6 @@ html[data-theme="dark"] .notices {
 
 .notice:only-child {
   width: max-content;
-  gap: 8px;
 }
 
 .notice .warning {
@@ -148,7 +156,7 @@ html[data-theme="dark"] .notices {
 .notice .message {
   min-width: 0;
   flex: 1;
-  padding-inline: 4px;
+  padding-inline: 8px;
   overflow-wrap: anywhere;
 }
 
@@ -168,7 +176,7 @@ html[data-theme="dark"] .notices {
   color: var(--muted);
 }
 
-.notice button {
+.notice .count {
   color: var(--muted);
   flex: none;
   display: flex;
@@ -177,10 +185,8 @@ html[data-theme="dark"] .notices {
   min-width: 44px;
   min-height: 44px;
   border-radius: 8px;
-}
-
-.notice button:hover {
-  background: var(--selected);
+  gap: 4px;
+  font-variant-numeric: tabular-nums;
 }
 
 .notice button:focus-visible {
@@ -188,18 +194,11 @@ html[data-theme="dark"] .notices {
   outline-offset: -2px;
 }
 
-.notice .count {
-  gap: 4px;
-  font-variant-numeric: tabular-nums;
+@media (hover: hover) {
+  .notice .count:hover { color: var(--accent); }
 }
 
 .notice[data-expanded] .count svg {
   transform: rotate(180deg);
-}
-
-.notice .retry {
-  color: var(--accent);
-  font-weight: 650;
-  padding-inline: 4px;
 }
 </style>

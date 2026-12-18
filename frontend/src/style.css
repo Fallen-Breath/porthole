@@ -305,16 +305,47 @@ main.panel-wait {
   display: flex;
   align-items: center;
   flex-wrap: wrap;
-  gap: 6px 14px;
+  gap: 6px 8px;
   padding: 8px 18px;
   color: var(--error);
   font-size: 14px;
 }
 
-.folder-error button {
+.folder-error button, .retry, .notice-close {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex: none;
+  min-width: 44px;
+  min-height: 44px;
+  padding-inline: 4px;
+  border-radius: 8px;
   color: var(--accent);
-  text-decoration: underline;
-  min-height: 36px;
+  font-size: 14px;
+  font-weight: 500;
+}
+
+.notice-close {
+  color: var(--muted);
+}
+
+.notice-close svg {
+  box-sizing: content-box;
+  padding: 5px;
+  border-radius: 7px;
+}
+
+@media (hover: hover) {
+  .folder-error button:hover, .retry:hover:not(:disabled) {
+    color: var(--hover);
+    text-decoration: underline;
+    text-underline-offset: 4px;
+  }
+
+  .notice-close:hover svg {
+    color: var(--accent);
+    background: color-mix(in srgb, currentColor 12%, transparent);
+  }
 }
 
 .dialog-overlay {

@@ -121,7 +121,9 @@ function home() {
         <p v-if="openFailure" class="mt-2 text-sm text-(--error)" role="alert">{{ t('folderError.' + openFailure.error) }}</p>
         <div class="mt-5 flex gap-3">
           <button class="secondary-button" @click="home">{{ t('home') }}</button>
-          <button class="primary-button" @click="openRoot(rootLocation(arrival.root), 'locate')">{{ t('retry') }}</button>
+          <button class="primary-button" @click="openRoot(rootLocation(arrival.root), 'locate')">
+            {{ t(session.state === 'expired' ? 'signInAgain' : 'retry') }}
+          </button>
         </div>
       </div>
     </main>

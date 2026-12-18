@@ -4,7 +4,7 @@ import { parseAuthState, readStatus, submitAuth, type AuthStatus } from '../api/
 import { clearWorkspace } from '../workspaceStorage'
 
 type State = AuthStatus['state'] | 'checking' | 'unavailable' | 'expired'
-type Notice = 'connection' | 'unavailable' | 'cookies' | 'incorrect'
+type Notice = 'connection' | 'unavailable' | 'cookies' | 'incorrect' | 'signOutFailed' | 'signOutUnknown'
 type Action = 'initial' | 'status' | 'sync' | 'login' | 'logout'
 
 const channel = new BroadcastChannel('porthole.session')
@@ -109,21 +109,23 @@ async function update(action: Action, password?: string) {
     const initial = action === 'initial' ? parseAuthState(document.documentElement.dataset.portholeAuth) : undefined
     const state = initial ?? await readStatus(signal)
     if (signal.aborted) return
+    // A lost logout response needs a status check, never an automatic second write.
+    const checkingLogout = action === 'logout' || session.notice === 'signOutUnknown'
     if (state === 'connection' || state === 'unavailable') {
-      session.notice = state
+      session.notice = checkingLogout ? 'signOutUnknown' : state
       if (session.state === 'checking') session.state = 'unavailable'
       return
     }
-    if (action === 'logout' && state === 'unauthenticated') return completeLogout()
+    if (checkingLogout && state === 'unauthenticated') return completeLogout()
     const expired = state === 'unauthenticated' &&
       (previous === 'authenticated' || previous === 'disabled' || previous === 'expired')
     session.state = expired ? 'expired' : state
     if (!expired) session.prompt = false
     if (state === 'unauthenticated') {
       if (action === 'login') session.notice = writeFailure ?? 'cookies'
-      else if (session.notice === 'connection' || session.notice === 'unavailable') session.notice = undefined
-    } else if (action === 'logout' && writeFailure) {
-      session.notice = writeFailure
+      else if (session.notice !== 'incorrect' && session.notice !== 'cookies') session.notice = undefined
+    } else if (checkingLogout && state === 'authenticated') {
+      session.notice = 'signOutFailed'
     } else {
       session.notice = undefined
     }
