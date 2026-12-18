@@ -212,7 +212,7 @@ function keydown(event: KeyboardEvent) {
 
 <template>
   <div class="directory-list">
-    <FileActions v-if="actions" v-bind="actions" :can-split="canSplit"
+    <FileActions v-if="actions" :key="actions.location.path" v-bind="actions" :can-split="canSplit"
                  @split="emit('open', actions.location.path, actions.item, true)" @close="actions = undefined" />
     <div v-if="filtered" class="empty" role="status">
       {{ t('files.status.onlyHidden') }}
