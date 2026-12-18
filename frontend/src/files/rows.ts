@@ -1,6 +1,6 @@
 import type { DirectoryEntry } from '../api/directory'
 import { childOf, type Directory } from './directory'
-import { compactChild, visibleEntries } from './display'
+import { compactChild, visibleEntries } from './listing'
 
 export interface Part {
   path: string

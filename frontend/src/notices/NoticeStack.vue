@@ -65,7 +65,7 @@ function toggle(event: MouseEvent) {
 
 <style>
 .notice-area {
-  --notice-bottom: calc(env(safe-area-inset-bottom) + 12px + var(--nav-height, 0px) + var(--tools-height, 0px));
+  --notice-bottom: calc(env(safe-area-inset-bottom) + 12px + var(--notice-offset, 0px));
   position: fixed;
   z-index: 10;
   bottom: var(--notice-bottom);
@@ -82,14 +82,6 @@ function toggle(event: MouseEvent) {
 .notice-area.local {
   position: absolute;
   --notice-bottom: 12px;
-}
-
-.browser.narrow ~ .notice-area {
-  --nav-height: var(--page-nav-height);
-}
-
-.browser:has(.reader-tools .tools) ~ .notice-area {
-  --tools-height: calc(var(--control-size) + 1px);
 }
 
 /* Let the toast viewport shrink above any file loads on short screens. */

@@ -10,8 +10,8 @@ import { useNotices } from '../notices'
 import { compactDensity } from '../preferences'
 import FileActions from './FileActions.vue'
 import FileEntry from './FileEntry.vue'
-import { absolutePath, type Directory, type Location } from './directory'
-import { isFolder, matchingFolders, showHidden, visibleEntries } from './display'
+import { absolutePath, isFolder, type Directory, type Location } from './directory'
+import { matchingFolders, showHidden, visibleEntries } from './listing'
 import { fileRows, type FileRow, type Part } from './rows'
 
 const props = defineProps<{

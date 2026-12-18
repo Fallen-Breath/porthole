@@ -2,11 +2,11 @@ import { computed, onScopeDispose, ref, shallowReactive, watch } from 'vue'
 
 import { useNotices } from '../notices'
 import {
-  childOf, childOnReturn, directoryNotice, displayPath,
+  childOf, childOnReturn, directoryNotice, displayPath, isFolder,
   type Directory, type DirectoryAction, type DirectoryFailure, type Location,
 } from './directory'
 import { useDirectoryRequests } from './directoryRequests'
-import { compactChild, isFolder, showHidden, view } from './display'
+import { compactChild, showHidden, view } from './listing'
 
 function within(path: string, ancestor: string) {
   return !ancestor || path === ancestor || path.startsWith(ancestor + '/')

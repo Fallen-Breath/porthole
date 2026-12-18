@@ -300,6 +300,18 @@ main.panel-wait {
   height: 100dvh;
 }
 
+.browser ~ #page-notices {
+  --notice-offset: calc(var(--nav-height, 0px) + var(--tools-height, 0px));
+}
+
+.browser.narrow ~ #page-notices {
+  --nav-height: var(--page-nav-height);
+}
+
+.browser:has(.reader-tools > *) ~ #page-notices {
+  --tools-height: calc(var(--control-size) + 1px);
+}
+
 .home:has(~ * .notices .notice) {
   margin-bottom: max(150px, env(safe-area-inset-bottom));
 }

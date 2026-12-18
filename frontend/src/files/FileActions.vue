@@ -11,8 +11,8 @@ import { prepareDownload } from '../api/download'
 import { onLoginDismissed, session } from '../auth/session'
 import { copyText } from '../clipboard'
 import { fileLink } from '../router/links'
-import { absolutePath, displayPath, type Location } from './directory'
-import { formatSize, isFolder, missingLinkTarget } from './display'
+import { absolutePath, displayPath, isFolder, missingLinkTarget, type Location } from './directory'
+import { formatSize } from './display'
 import FileActionPanel from './FileActionPanel.vue'
 
 const props = defineProps<{

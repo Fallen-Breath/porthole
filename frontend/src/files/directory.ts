@@ -1,4 +1,4 @@
-import type { DirectoryListing, DirectoryRequest, FileError } from '../api/directory'
+import type { DirectoryEntry, DirectoryListing, DirectoryRequest, FileError } from '../api/directory'
 
 export type Location = Required<DirectoryRequest>
 export interface Directory extends Location {
@@ -15,6 +15,14 @@ export interface DirectoryRead {
 
 export interface DirectoryFailure extends DirectoryRead {
   error: FileError | 'unavailable' | 'connection'
+}
+
+export function isFolder(item: DirectoryEntry) {
+  return item.info?.kind === 'directory'
+}
+
+export function missingLinkTarget(item: DirectoryEntry) {
+  return !!item.link && item.error === 'notFound'
 }
 
 export function absolutePath({ root, path }: Location) {

@@ -16,7 +16,7 @@ import PathBar from './files/PathBar.vue'
 import RefreshFailure from './files/RefreshFailure.vue'
 import { useFileBrowser } from './files/browser'
 import { childOnReturn, displayPath, type Directory, type DirectoryAction, type Location } from './files/directory'
-import { view } from './files/display'
+import { view } from './files/listing'
 import type { RecentFiles as FileHistory } from './history'
 import { useNotices } from './notices'
 import { PopoverContent } from './overlays'
@@ -68,27 +68,17 @@ const panelWidth = computed(() => {
 
 const readers = useTemplateRef('readers')
 const recentVisible = computed(() => wide.value ? recentPopover.value : page.value === 'recent')
-const { panes, current, source, both, other, activate, select, close, splitTab, setLimit } =
-  useReadingPanes(root, recentVisible, saved, ({ path, from }, foreground) => {
-    const recent = from === 'recent'
-    if (recent || from === 'files') props.recent.recordOpen(path)
-    if (!foreground) return
-    if (recent) recentPopover.value = false
-    showFile({ recent })
-  })
+const {
+  panes, current, source, both, other, activate, select, close, splitTab, setLimit,
+  visibleOpenings, recentReads, cancelRecent, cancelOpenings,
+} = useReadingPanes(root, recentVisible, saved)
 type Pane = typeof panes[number]
 const area = useTemplateRef('area')
 const tools = useTemplateRef('tools')
 const { solo, preferred, direction, split, canFit, canRotate, rotate } = usePaneLayout(area, both, wide, saved)
 const first = computed(() => split.value ? panes[0]! : current.value)
 const topRight = computed(() => split.value && direction.value === 'horizontal' ? panes[1]! : first.value)
-function isOpening(pane: Pane) {
-  const from = pane.pending?.from
-  return from && from !== 'refresh' && from !== 'resume'
-}
-const opening = computed(() => panes.filter(pane => isOpening(pane) &&
-  (pane.pending?.from !== 'recent' || !recentVisible.value)))
-const openingPaths = computed(() => opening.value.map(pane => pane.pending!.path))
+const openingPaths = computed(() => visibleOpenings.value.map(({ request }) => request.path))
 const unsupported = computed(() => {
   const pane = panes.find(pane => pane.unsupported)
   if (pane?.unsupported) return { ...pane.unsupported, pane }
@@ -99,8 +89,7 @@ const recentList = computed(() => ({
   recent: props.recent,
   managing: managing.value,
   canSplit: !!source.value,
-  pending: panes.flatMap(pane => pane.pending?.from === 'recent' ? [pane.pending.path] : []),
-  failures: panes.flatMap(pane => pane.recentFailure ? [pane.recentFailure] : []),
+  ...recentReads.value,
 }))
 const readingVisible = computed(() => wide.value || page.value === 'source')
 const visibleFileName = computed(() => readingVisible.value && source.value
@@ -152,20 +141,12 @@ watch(wide, () => {
 watch(() => recentVisible.value && session.state !== 'expired',
   visible => { if (visible) void props.recent.load() }, { immediate: true })
 watch(recentVisible, visible => {
-  if (visible) return
-  managing.value = false
-  for (const pane of panes) pane.recentFailure = undefined
+  if (!visible) managing.value = false
 })
-
-function cancelRecent(path?: string) {
-  for (const pane of panes) {
-    if (!path || pane.pending?.path === path || pane.recentFailure?.path === path) pane.cancelRecent()
-  }
-}
 
 function manageRecent() {
   for (const pane of panes) {
-    if (isOpening(pane)) pane.cancel()
+    if (pane.opening) pane.cancel()
   }
 }
 
@@ -226,15 +207,9 @@ function cancelArrival() {
   cancelFileNavigation()
 }
 
-function cancelOpening(pane: Pane) {
-  if (pane.unsupported || isOpening(pane)) pane.cancel()
-}
-
 function cancelFileOpenings() {
   cancelFileNavigation()
-  for (const pane of panes) cancelOpening(pane)
-  // An empty pane may have been waiting for its first file.
-  activate(current.value)
+  cancelOpenings()
 }
 
 function leavePage() {
@@ -267,7 +242,7 @@ function showFile({ recent, link, visit }: {
 
 function jumped(before: ViewPosition, position: ViewPosition) {
   cancelArrival()
-  cancelOpening(current.value)
+  current.value.cancelOpening()
   activate(current.value)
   remember(before)
   navigation.record({ kind: 'file', pane: current.value.index, path: source.value!.path, position })
@@ -345,7 +320,16 @@ function openPath(pane: Pane, path: string, from: 'files' | 'recent' | 'tab', it
     cancelArrival()
     if (pane !== current.value) solo.value = false
     activate(pane)
-    pane.open({ path, item, from, retrying, retry: () => choose(true) })
+    pane.open({
+      path, item, from, retrying, retry: () => choose(true),
+      opened(foreground) {
+        const recent = from === 'recent'
+        if (recent || from === 'files') props.recent.recordOpen(path)
+        if (!foreground) return
+        if (recent) recentPopover.value = false
+        showFile({ recent })
+      },
+    })
   }
   choose()
 }
@@ -386,7 +370,7 @@ function closeTab(pane: Pane, tab: ReadingTab, mode: CloseTabs) {
   close(pane, tab, mode)
   if (source.value === previous) return
   cancelArrival()
-  cancelOpening(pane)
+  pane.cancelOpening()
   if (source.value) showFile()
   else if (wide.value) recordDirectory()
   else {
@@ -564,10 +548,10 @@ function followButton(event: MouseEvent, selector: string) {
     </SplitterGroup>
 
     <Teleport defer to="#page-notices">
-      <div v-for="pane in opening" :key="pane.index" class="notice-card opening" role="status"
-           :class="{ delayed: !pane.pending!.retrying }">
+      <div v-for="{ pane, request } in visibleOpenings" :key="pane.index" class="notice-card opening" role="status"
+           :class="{ delayed: !request.retrying }">
         <LoaderCircle class="shrink-0 animate-spin" :size="18" />
-        <bdi>{{ displayPath(pane.pending!.path) }}</bdi>
+        <bdi>{{ displayPath(request.path) }}</bdi>
         <button class="notice-close" :aria-label="t('files.stopLoading')" @click="pane.cancel"><X :size="18" /></button>
       </div>
     </Teleport>

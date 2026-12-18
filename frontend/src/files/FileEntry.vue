@@ -4,8 +4,9 @@ import { TooltipContent, TooltipPortal, TooltipRoot, TooltipTrigger } from 'reka
 import { computed, ref, useTemplateRef, watchPostEffect } from 'vue'
 import { useI18n } from 'vue-i18n'
 
-import { displayPath } from './directory'
-import { actionAnchor, fileIcon, formatSize, isFolder, missingLinkTarget, modifiedDate, showHidden } from './display'
+import { displayPath, isFolder, missingLinkTarget } from './directory'
+import { actionAnchor, fileIcon, formatSize, modifiedDate } from './display'
+import { showHidden } from './listing'
 import RefreshFailure from './RefreshFailure.vue'
 import type { FileRow, Part } from './rows'
 

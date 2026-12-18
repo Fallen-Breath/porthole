@@ -4,7 +4,7 @@ import { PopoverPortal, PopoverRoot, PopoverTrigger } from 'reka-ui'
 import { useI18n } from 'vue-i18n'
 
 import { PopoverContent } from '../overlays'
-import { compact, descending, foldersFirst, showHidden, sortBy, sortFields, view } from './display'
+import { compact, descending, foldersFirst, showHidden, sortBy, sortFields, view } from './listing'
 
 const { t } = useI18n()
 </script>
