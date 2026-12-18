@@ -16,7 +16,7 @@ const densityIcons = { auto: MonitorSmartphone, comfortable: Rows2, compact: Row
 
 const wide = window.matchMedia('(min-width: 48rem)')
 const narrow = ref(!wide.matches)
-const menuLabel = computed(() => narrow.value ? 'appearance' : 'uiDensity')
+const menuLabel = computed(() => t(narrow.value ? 'preferences.appearance' : 'preferences.density.title'))
 
 function updateLayout() {
   narrow.value = !wide.matches
@@ -28,7 +28,7 @@ onUnmounted(() => wide.removeEventListener('change', updateLayout))
 <template>
   <div class="flex shrink-0 items-center gap-1 sm:gap-3">
     <DropdownMenuRoot :modal="false">
-      <DropdownMenuTrigger class="toolbar-button" :aria-label="t('language')" :title="t('language')">
+      <DropdownMenuTrigger class="toolbar-button" :aria-label="t('preferences.language')" :title="t('preferences.language')">
         <Languages :size="19" />
         <template v-if="!narrow">
           <span>{{ languageNames[currentLocale] }}</span>
@@ -39,7 +39,7 @@ onUnmounted(() => wide.removeEventListener('change', updateLayout))
         <DropdownMenuContent class="preference-menu" align="end" :side-offset="6" :collision-padding="8">
           <DropdownMenuRadioGroup v-model="language">
             <DropdownMenuRadioItem class="preference-item" value="auto">
-              {{ t('automatic') }}
+              {{ t('preferences.automatic') }}
               <DropdownMenuItemIndicator><Check :size="17" /></DropdownMenuItemIndicator>
             </DropdownMenuRadioItem>
             <DropdownMenuRadioItem v-for="code in locales" :key="code" class="preference-item"
@@ -53,36 +53,36 @@ onUnmounted(() => wide.removeEventListener('change', updateLayout))
     </DropdownMenuRoot>
 
     <div class="flex" :class="{ 'theme-controls': !narrow }">
-      <div v-if="!narrow" class="theme-switch" role="radiogroup" :aria-label="t('theme')">
-        <label v-for="(icon, option) in themes" :key="option" :title="t(option)">
-          <input v-model="theme" type="radio" name="theme" :value="option" :aria-label="t(option)">
+      <div v-if="!narrow" class="theme-switch" role="radiogroup" :aria-label="t('preferences.theme.title')">
+        <label v-for="(icon, option) in themes" :key="option" :title="t('preferences.theme.' + option)">
+          <input v-model="theme" type="radio" name="theme" :value="option" :aria-label="t('preferences.theme.' + option)">
           <component :is="icon" :size="18" />
         </label>
       </div>
-      <DropdownMenuRoot :key="menuLabel" :modal="false">
+      <DropdownMenuRoot :key="narrow ? 'narrow' : 'wide'" :modal="false">
         <DropdownMenuTrigger :class="narrow ? 'toolbar-button' : 'density-button'"
-                             :aria-label="t(menuLabel)" :title="t(menuLabel)">
+                             :aria-label="menuLabel" :title="menuLabel">
           <Palette v-if="narrow" :size="20" />
           <ChevronDown v-else :size="16" />
         </DropdownMenuTrigger>
         <DropdownMenuPortal>
           <DropdownMenuContent class="preference-menu" align="end" :align-offset="-8" :side-offset="9" :collision-padding="8">
             <template v-if="narrow">
-              <DropdownMenuLabel class="menu-title">{{ t('theme') }}</DropdownMenuLabel>
-              <DropdownMenuRadioGroup v-model="theme" :aria-label="t('theme')">
+              <DropdownMenuLabel class="menu-title">{{ t('preferences.theme.title') }}</DropdownMenuLabel>
+              <DropdownMenuRadioGroup v-model="theme" :aria-label="t('preferences.theme.title')">
                 <DropdownMenuRadioItem v-for="(icon, option) in themes" :key="option"
                                        class="preference-item" :value="option">
                   <component :is="icon" :size="17" />
-                  {{ t(option) }}
+                  {{ t('preferences.theme.' + option) }}
                   <DropdownMenuItemIndicator><Check :size="17" /></DropdownMenuItemIndicator>
                 </DropdownMenuRadioItem>
               </DropdownMenuRadioGroup>
             </template>
-            <DropdownMenuLabel class="menu-title">{{ t('uiDensity') }}</DropdownMenuLabel>
-            <DropdownMenuRadioGroup v-model="density" :aria-label="t('uiDensity')">
+            <DropdownMenuLabel class="menu-title">{{ t('preferences.density.title') }}</DropdownMenuLabel>
+            <DropdownMenuRadioGroup v-model="density" :aria-label="t('preferences.density.title')">
               <DropdownMenuRadioItem v-for="option in densities" :key="option" class="preference-item" :value="option">
                 <component :is="densityIcons[option]" :size="17" />
-                {{ t('density.' + option) }}
+                {{ t('preferences.density.' + option) }}
                 <DropdownMenuItemIndicator><Check :size="17" /></DropdownMenuItemIndicator>
               </DropdownMenuRadioItem>
             </DropdownMenuRadioGroup>

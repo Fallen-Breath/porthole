@@ -49,15 +49,15 @@ const selected = computed(() => props.cursor || (props.folderPrefix && model.val
 const active = computed(() => model.value.indices.get(selected.value) ?? -1)
 const filtered = computed(() => !selecting.value && root.value.listing.entries.length && !model.value.rows.length)
 const emptyMessage = computed(() => {
-  if (root.value.listing.incomplete && !folders.value?.length) return 'noneShown'
-  if (props.folderPrefix) return 'noMatchingFolders'
-  return selecting.value ? 'noFolders' : 'emptyFolder'
+  if (root.value.listing.incomplete && !folders.value?.length) return 'files.status.noneShown'
+  if (props.folderPrefix) return 'files.status.noMatchingFolders'
+  return selecting.value ? 'files.status.noFolders' : 'files.status.emptyFolder'
 })
 const rowHeight = computed(() => compactDensity.value ? 36 : 54)
 
 watch(() => root.value.listing, (listing, _, onCleanup) => {
   if (listing.incomplete && listing.entries.length) {
-    notices.show('incomplete', { message: 'incomplete' })
+    notices.show('incomplete', { message: 'files.status.incomplete' })
     onCleanup(() => notices.close('incomplete'))
   }
 }, { immediate: true })
@@ -215,8 +215,8 @@ function keydown(event: KeyboardEvent) {
     <FileActions v-if="actions" v-bind="actions" :can-split="canSplit"
                  @split="emit('open', actions.location.path, actions.item, true)" @close="actions = undefined" />
     <div v-if="filtered" class="empty" role="status">
-      {{ t('onlyHidden') }}
-      <button class="toolbar-button" @click="showHidden = true">{{ t('showHidden') }}</button>
+      {{ t('files.status.onlyHidden') }}
+      <button class="toolbar-button" @click="showHidden = true">{{ t('files.options.showHidden') }}</button>
     </div>
     <div v-else-if="!model.rows.length" class="empty" role="status">
       <TriangleAlert v-if="root.listing.incomplete" :size="28" />
@@ -225,10 +225,12 @@ function keydown(event: KeyboardEvent) {
     </div>
     <TooltipProvider v-else :delay-duration="300" disable-hoverable-content disable-closing-trigger>
       <div v-if="!selecting && !tree" class="headings density-aware" aria-hidden="true">
-        <span>{{ t('name') }}</span><span>{{ t('size') }}</span><span class="modified">{{ t('modified') }}</span>
+        <span>{{ t('files.fields.name') }}</span>
+        <span>{{ t('files.fields.size') }}</span>
+        <span class="modified">{{ t('files.fields.modified') }}</span>
       </div>
       <div ref="viewport" class="viewport density-aware" :role="tree ? 'tree' : 'listbox'" tabindex="0"
-           :aria-label="t(selecting ? 'folders' : tree ? 'fileTree' : 'files')"
+           :aria-label="t(selecting ? 'files.folders' : tree ? 'files.tree' : 'files.title')"
            :aria-activedescendant="active >= 0 ? id + '-' + active : undefined"
            @focus="focusRow"
            @keydown.self="keydown">

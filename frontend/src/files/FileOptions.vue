@@ -11,31 +11,33 @@ const { t } = useI18n()
 
 <template>
   <PopoverRoot>
-    <PopoverTrigger class="toolbar-button" :title="t('viewOptions')" :aria-label="t('viewOptions')">
+    <PopoverTrigger class="toolbar-button" :title="t('files.options.title')" :aria-label="t('files.options.title')">
       <SlidersHorizontal :size="18" />
     </PopoverTrigger>
     <PopoverPortal>
       <PopoverContent class="file-options density-aware" align="end" :side-offset="5" :collision-padding="8"
-                      :aria-label="t('viewOptions')">
+                      :aria-label="t('files.options.title')">
         <div class="segmented-control">
-          <label><input v-model="view" type="radio" value="tree"><ListTree :size="17" />{{ t('fileTree') }}</label>
-          <label><input v-model="view" type="radio" value="list"><List :size="17" />{{ t('fileList') }}</label>
+          <label><input v-model="view" type="radio" value="tree"><ListTree :size="17" />{{ t('files.tree') }}</label>
+          <label><input v-model="view" type="radio" value="list"><List :size="17" />{{ t('files.list') }}</label>
         </div>
         <div class="sort-title">
-          {{ t('sortBy') }}
+          {{ t('files.options.sortBy') }}
           <button @click="descending = !descending">
             <component :is="descending ? ArrowDown : ArrowUp" :size="16" />
-            {{ t(descending ? 'descending' : 'ascending') }}
+            {{ t(descending ? 'files.options.descending' : 'files.options.ascending') }}
           </button>
         </div>
         <div class="segmented-control">
           <label v-for="key in sortFields" :key="key">
-            <input v-model="sortBy" type="radio" :value="key">{{ t(key) }}
+            <input v-model="sortBy" type="radio" :value="key">{{ t('files.fields.' + key) }}
           </label>
         </div>
-        <label>{{ t('foldersFirst') }}<input v-model="foldersFirst" type="checkbox"></label>
-        <label>{{ t('showHidden') }}<input v-model="showHidden" type="checkbox"></label>
-        <label v-if="view === 'tree'">{{ t('compactFolders') }}<input v-model="compact" type="checkbox"></label>
+        <label>{{ t('files.options.foldersFirst') }}<input v-model="foldersFirst" type="checkbox"></label>
+        <label>{{ t('files.options.showHidden') }}<input v-model="showHidden" type="checkbox"></label>
+        <label v-if="view === 'tree'">
+          {{ t('files.options.compactFolders') }}<input v-model="compact" type="checkbox">
+        </label>
       </PopoverContent>
     </PopoverPortal>
   </PopoverRoot>

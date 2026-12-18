@@ -12,8 +12,8 @@ const busy = computed(() => {
   const change = props.favorites.saving
   return (change?.action === 'add' || change?.action === 'remove') && change.path === props.path
 })
-const label = computed(() => !props.favorites.items ? t('reloadFavorites') :
-  t(selected.value ? 'unfavorite' : 'addFavorite'))
+const label = computed(() => !props.favorites.items ? t('favorites.reload') :
+  t(selected.value ? 'favorites.remove' : 'favorites.add'))
 </script>
 
 <template>
@@ -26,7 +26,7 @@ const label = computed(() => !props.favorites.items ? t('reloadFavorites') :
     <Star v-else :size="19" :fill="selected ? 'currentColor' : 'none'" />
     <span v-if="busy" class="panel-wait progress" role="status">
       <LoaderCircle :size="19" class="animate-spin" />
-      <span class="sr-only">{{ t('saving') }}</span>
+      <span class="sr-only">{{ t('favorites.saving') }}</span>
     </span>
   </button>
 </template>

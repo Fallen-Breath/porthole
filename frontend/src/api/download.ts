@@ -7,12 +7,12 @@ export async function prepareDownload({ root, path }: Required<DirectoryRequest>
   try {
     const result = await fetch(url, { method: 'HEAD', signal, cache: 'no-store', redirect: 'manual' })
     if (result.status === 401) return 'unauthenticated'
-    if (result.status === 403) return 'folderError.permissionDenied'
-    if (result.status === 404) return 'folderError.notFound'
+    if (result.status === 403) return 'permissionDenied'
+    if (result.status === 404) return 'notFound'
     if (!result.ok || !result.headers.get('Content-Disposition')?.startsWith('attachment')) return 'downloadFailed'
     return { url }
   } catch {
     signal.throwIfAborted()
-    return 'folderError.connection'
+    return 'connection'
   }
 }

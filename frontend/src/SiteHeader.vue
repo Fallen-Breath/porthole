@@ -21,20 +21,20 @@ const { t } = useI18n()
     </slot>
     <div class="flex shrink-0 items-center gap-1 sm:gap-3">
       <button v-if="session.state === 'authenticated'" class="toolbar-button" :disabled="!!session.pending"
-              :title="t('signOut')" :aria-label="t('signOut')" @click="session.logout()">
+              :title="t('auth.signOut')" :aria-label="t('auth.signOut')" @click="session.logout()">
         <LoaderCircle v-if="session.pending" :size="18" class="animate-spin" />
         <LogOut v-else :size="18" />
-        <span class="hidden sm:inline">{{ t(session.pending ? 'signingOut' : 'signOut') }}</span>
+        <span class="hidden sm:inline">{{ t(session.pending ? 'auth.signingOut' : 'auth.signOut') }}</span>
       </button>
-      <button v-else-if="session.state === 'expired'" class="toolbar-button" :title="t('signInAgain')"
-              :aria-label="t('signInAgain')" @click="session.requestLogin()">
+      <button v-else-if="session.state === 'expired'" class="toolbar-button" :title="t('auth.signInAgain')"
+              :aria-label="t('auth.signInAgain')" @click="session.requestLogin()">
         <LogIn :size="18" />
-        <span class="hidden sm:inline">{{ t('signInAgain') }}</span>
+        <span class="hidden sm:inline">{{ t('auth.signInAgain') }}</span>
       </button>
       <PreferenceControls />
     </div>
   </header>
   <ConnectionNotice v-if="session.state === 'authenticated' && session.notice"
-                    :message="session.notice" :busy="session.busy"
+                    :reason="session.notice" :busy="session.busy"
                     @retry="session.notice === 'signOutFailed' ? session.logout() : session.check()" />
 </template>

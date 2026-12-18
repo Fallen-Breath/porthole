@@ -108,17 +108,17 @@ function escape(event: KeyboardEvent) {
 
 <template>
   <PopoverRoot :open="expanded" @update:open="toggle">
-    <PopoverTrigger class="toolbar-button" :title="t('openFiles')"
-                    :aria-label="t('openFiles') + ' ' + displayPath(active.source.path)">
+    <PopoverTrigger class="toolbar-button" :title="t('tabs.openFiles')"
+                    :aria-label="t('tabs.openFiles') + ' ' + displayPath(active.source.path)">
       <ChevronDown :size="18" />
     </PopoverTrigger>
     <PopoverPortal>
       <PopoverContent class="workspace-popover open-files density-aware" :class="{ wide }" align="start" :side-offset="4"
-                      :collision-padding="8" :aria-label="t(editing ? 'tabSettings' : 'openFiles')"
+                      :collision-padding="8" :aria-label="t(editing ? 'tabs.settings.title' : 'tabs.openFiles')"
                       @open-auto-focus.prevent="focusActive" @escape-key-down="escape">
         <template v-if="inline">
           <header class="action-title">
-            <button ref="back" class="toolbar-button" :aria-label="t('back')" @click="dismiss">
+            <button ref="back" class="toolbar-button" :aria-label="t('common.back')" @click="dismiss">
               <ArrowLeft :size="18" />
             </button>
             <h2><bdi>{{ displayPath(inline.source.path) }}</bdi></h2>
@@ -127,8 +127,9 @@ function escape(event: KeyboardEvent) {
         </template>
         <TabSettings v-else-if="editing" @limit="emit('limit', $event)" @back="dismiss" />
         <header v-else>
-          <h2>{{ t('openFiles') }} <span>{{ tabs.length }}</span></h2>
-          <button class="toolbar-button" :title="t('tabSettings')" :aria-label="t('tabSettings')" @click="editing = true">
+          <h2>{{ t('tabs.openFiles') }} <span>{{ tabs.length }}</span></h2>
+          <button class="toolbar-button" :title="t('tabs.settings.title')" :aria-label="t('tabs.settings.title')"
+                  @click="editing = true">
             <Settings2 :size="18" />
           </button>
         </header>
@@ -137,17 +138,18 @@ function escape(event: KeyboardEvent) {
               :class="{ current: tab === active, managing: menu?.tab === tab }"
               @contextmenu.prevent="manage(tab, $event)" @keydown="keydown($event, tab, index)">
             <button class="item" :aria-current="tab === active || undefined"
-                    :aria-label="missing ? path + ' ' + t('fileMissing') : path"
-                    :aria-description="tab.pinned ? t('pinned') : undefined" @click="toggle(false); emit('select', tab)">
+                    :aria-label="missing ? path + ' ' + t('reader.error.notFound') : path"
+                    :aria-description="tab.pinned ? t('tabs.pinned') : undefined"
+                    @click="toggle(false); emit('select', tab)">
               <component :is="tab.pinned ? Pin : fileIcon(tab.source.path)" :class="{ pin: tab.pinned }" :size="17" />
               <bdi><span class="directory">{{ directory }}</span><span :class="{ 'line-through': missing }">{{ name }}</span></bdi>
             </button>
-            <button class="toolbar-button" :aria-label="t('tabActions') + ' ' + path"
-                    :title="t('tabActions')" @click="manage(tab, $event)">
+            <button class="toolbar-button" :aria-label="t('tabs.actions') + ' ' + path"
+                    :title="t('tabs.actions')" @click="manage(tab, $event)">
               <Ellipsis :size="18" />
             </button>
-            <button class="toolbar-button" :aria-label="t('closeTab') + ' ' + path"
-                    :title="t('closeTab')" @click="closeTab(tab, index)">
+            <button class="toolbar-button" :aria-label="t('tabs.close') + ' ' + path"
+                    :title="t('tabs.close')" @click="closeTab(tab, index)">
               <X :size="16" />
             </button>
           </li>

@@ -257,7 +257,7 @@ function showFile({ recent, link, visit }: {
     arrived(position) {
       if (destination.value !== next) return
       destination.value = undefined
-      if (!position) return notices.show('position', { message: 'outOfRange', path: displayPath(path) })
+      if (!position) return notices.show('position', { message: 'reader.jump.outOfRange', path: displayPath(path) })
       if (visit) navigation.restored(visit)
       else navigation.record({ kind: 'file', pane, path, position }, recent)
     },
@@ -484,16 +484,16 @@ function followButton(event: MouseEvent, selector: string) {
                        :reading="reading" :branches="view === 'tree' ? branches : undefined"
                        @navigate="browse" @collapse="fold" @retry-refresh="retryRefresh" @open="openFile" />
       </SplitterPanel>
-      <SplitterResizeHandle class="grip" :disabled="!wide" :aria-label="t('resizeFiles')"
+      <SplitterResizeHandle class="grip" :disabled="!wide" :aria-label="t('workspace.resizeSidebar')"
                             @dragging="dragSidebar" @keydown.left.right.end="resizeSidebarByKey"
                             @keydown.enter.capture.prevent="toggleSidebar" />
       <SplitterPanel class="reader" :min-size="44">
         <header v-if="!wide && page === 'recent'" class="reader-top">
-          <button class="toolbar-button" :aria-label="t('back')" @click="back()"><ArrowLeft :size="19" /></button>
-          <h2>{{ t('recentFiles') }}</h2>
+          <button class="toolbar-button" :aria-label="t('common.back')" @click="back()"><ArrowLeft :size="19" /></button>
+          <h2>{{ t('recent.files.title') }}</h2>
           <HistoryActions v-model="managing" :recent="recent" @cancel="manageRecent" />
-          <button v-if="source" class="toolbar-button" :title="t('resumeReading')" :aria-label="t('resumeReading')"
-                  @click="leavePage(); page = 'source'">
+          <button v-if="source" class="toolbar-button" :title="t('workspace.resumeReading')"
+                  :aria-label="t('workspace.resumeReading')" @click="leavePage(); page = 'source'">
             <BookOpen :size="19" />
           </button>
         </header>
@@ -504,7 +504,7 @@ function followButton(event: MouseEvent, selector: string) {
           <SplitterGroup :direction="direction" @layout="sizes => ratio = sizes[0]">
             <template v-for="pane in panes" :key="pane.index">
               <SplitterResizeHandle v-if="pane.index" v-show="split" :disabled="!split || !readingVisible"
-                                    class="divider" :aria-label="t('resizePanes')" />
+                                    class="divider" :aria-label="t('workspace.resizePanes')" />
               <SplitterPanel class="reading-panel" :default-size="pane.index ? undefined : saved?.ratio"
                              :class="{ hidden: !split && current !== pane }" :min-size="28">
                 <ReadingPane v-if="readingVisible && (split || current === pane)" ref="readers" :index="pane.index"
@@ -520,11 +520,11 @@ function followButton(event: MouseEvent, selector: string) {
                              @close="(tab, mode) => closeTab(pane, tab, mode)" @locate="locateSource"
                              @jump="jumped" @split="compareFile(pane, $event)">
                   <template v-if="pane === first" #start>
-                    <button v-if="wide" class="toolbar-button" :aria-label="t('toggleFiles')" :title="t('toggleFiles')"
-                            @click="toggleSidebar">
+                    <button v-if="wide" class="toolbar-button" :title="t('workspace.toggleSidebar')"
+                            :aria-label="t('workspace.toggleSidebar')" @click="toggleSidebar">
                       <PanelLeft :size="18" />
                     </button>
-                    <button v-else class="toolbar-button" :aria-label="t('back')" @click="back()">
+                    <button v-else class="toolbar-button" :aria-label="t('common.back')" @click="back()">
                       <ArrowLeft :size="19" />
                     </button>
                   </template>
@@ -535,22 +535,23 @@ function followButton(event: MouseEvent, selector: string) {
                                 @restore="solo = false" @rotate="rotate(); followButton($event, '.rotate-panes')"
                                 @switch="activate(other(pane)); followButton($event, '.pane-action')" />
                     <PopoverRoot v-if="wide && pane === topRight" :open="recentPopover" @update:open="toggleRecent">
-                      <PopoverTrigger class="toolbar-button" :title="t('recentFiles')" :aria-label="t('recentFiles')">
+                      <PopoverTrigger class="toolbar-button" :title="t('recent.files.title')"
+                                      :aria-label="t('recent.files.title')">
                         <History :size="18" />
                       </PopoverTrigger>
                       <PopoverPortal>
                         <PopoverContent class="workspace-popover recent-popover" align="end" :side-offset="4"
-                                        :collision-padding="8" :aria-label="t('recentFiles')">
+                                        :collision-padding="8" :aria-label="t('recent.files.title')">
                           <header class="reader-top density-aware">
-                            <h2>{{ t('recentFiles') }}</h2>
+                            <h2>{{ t('recent.files.title') }}</h2>
                             <HistoryActions v-model="managing" :recent="recent" @cancel="cancelRecent" />
                           </header>
                           <RecentFiles v-bind="recentList" @open="openRecent" @cancel="cancelRecent" />
                         </PopoverContent>
                       </PopoverPortal>
                     </PopoverRoot>
-                    <button v-else-if="pane === topRight" class="toolbar-button" :title="t('recentFiles')"
-                            :aria-label="t('recentFiles')" @click="showRecent">
+                    <button v-else-if="pane === topRight" class="toolbar-button" :title="t('recent.files.title')"
+                            :aria-label="t('recent.files.title')" @click="showRecent">
                       <History :size="18" />
                     </button>
                   </template>
@@ -567,15 +568,15 @@ function followButton(event: MouseEvent, selector: string) {
       <div v-for="pane in opening" :key="pane.index" class="opening" role="status">
         <LoaderCircle class="shrink-0 animate-spin" :size="16" />
         <bdi>{{ displayPath(pane.pending!.path) }}</bdi>
-        <button class="toolbar-button" :aria-label="t('stopLoading')" @click="pane.cancel"><X :size="17" /></button>
+        <button class="toolbar-button" :aria-label="t('files.stopLoading')" @click="pane.cancel"><X :size="17" /></button>
       </div>
     </div>
     <nav v-if="!wide" class="pages">
       <button :aria-current="page === 'files' ? 'page' : undefined" @click="files()">
-        <Files :size="19" />{{ t('files') }}
+        <Files :size="19" />{{ t('files.title') }}
       </button>
       <button :aria-current="page !== 'files' ? 'page' : undefined" @click="read">
-        <BookOpen :size="19" />{{ t('reading') }}
+        <BookOpen :size="19" />{{ t('workspace.reading') }}
       </button>
     </nav>
     <FileActions v-if="unsupported" :key="unsupported.pane.index"

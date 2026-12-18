@@ -42,8 +42,8 @@ async function save() {
       <DialogContent class="dialog panel location-dialog">
         <form class="panel-body" @submit.prevent="save">
           <div class="flex items-center justify-between">
-            <DialogTitle>{{ t('editFavorite') }}</DialogTitle>
-            <DialogClose type="button" class="toolbar-button -mr-3" :aria-label="t('close')"
+            <DialogTitle>{{ t('favorites.edit') }}</DialogTitle>
+            <DialogClose type="button" class="toolbar-button -mr-3" :aria-label="t('common.close')"
                          :disabled="!!favorites.saving"><X :size="20" /></DialogClose>
           </div>
           <DialogDescription class="font-mono text-sm whitespace-pre-wrap text-(--muted) [overflow-wrap:anywhere]">
@@ -51,26 +51,28 @@ async function save() {
           </DialogDescription>
           <fieldset :disabled="!!favorites.saving">
             <label class="block mt-5">
-              {{ t('displayName') }}
+              {{ t('favorites.displayName') }}
               <input v-model="name" class="name" :placeholder="displayPath(item.path.split('/').pop() || '/')"
                      autocomplete="off" :spellcheck="false">
             </label>
             <fieldset class="mt-5">
-              <legend>{{ t('iconColor') }}</legend>
+              <legend>{{ t('favorites.iconColor') }}</legend>
               <div class="colors">
-                <label v-for="option in colors" :key="option" :data-color="option" :title="t('colors.' + option)">
+                <label v-for="option in colors" :key="option" :data-color="option" :title="t('favorites.colors.' + option)">
                   <input v-model="color" type="radio" name="color" :value="option"
-                         :aria-label="t('colors.' + option)">
+                         :aria-label="t('favorites.colors.' + option)">
                   <Check v-if="color === option" :size="18" :stroke-width="3" />
                 </label>
               </div>
             </fieldset>
           </fieldset>
-          <p v-if="problem" role="alert" class="mt-3 text-sm text-(--error)">{{ t(problem) }}</p>
+          <p v-if="problem" role="alert" class="mt-3 text-sm text-(--error)">{{ t('favorites.' + problem) }}</p>
           <footer>
-            <DialogClose type="button" class="secondary-button" :disabled="!!favorites.saving">{{ t('cancel') }}</DialogClose>
+            <DialogClose type="button" class="secondary-button" :disabled="!!favorites.saving">
+              {{ t('common.cancel') }}
+            </DialogClose>
             <button class="primary-button" :disabled="!!favorites.saving">
-              {{ t(favorites.saving ? 'saving' : problem ? 'retry' : 'save') }}
+              {{ t(favorites.saving ? 'favorites.saving' : problem ? 'common.retry' : 'favorites.save') }}
             </button>
           </footer>
         </form>

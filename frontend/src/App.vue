@@ -24,7 +24,7 @@ const checking = computed(() => session.state === 'checking' && !showLogin.value
     <LoaderCircle :size="22" class="animate-spin" />
   </main>
   <template v-else-if="active">
-    <ToastProvider disable-swipe :label="t('notifications')">
+    <ToastProvider disable-swipe :label="t('notices.title')">
       <RouterView />
       <NoticeStack />
     </ToastProvider>
@@ -34,8 +34,8 @@ const checking = computed(() => session.state === 'checking' && !showLogin.value
         <DialogContent class="dialog panel reauth" :aria-describedby="undefined">
           <div class="panel-body">
             <div class="panel-heading flex items-center justify-between">
-              <DialogTitle>{{ t('signInAgain') }}</DialogTitle>
-              <DialogClose class="toolbar-button" :aria-label="t('close')">
+              <DialogTitle>{{ t('auth.signInAgain') }}</DialogTitle>
+              <DialogClose class="toolbar-button" :aria-label="t('common.close')">
                 <X :size="20" />
               </DialogClose>
             </div>
@@ -52,13 +52,15 @@ const checking = computed(() => session.state === 'checking' && !showLogin.value
         <Coast />
         <div class="panel-body">
           <div class="panel-heading">
-            <h1 v-if="showLogin">{{ t('signIn') }}</h1>
+            <h1 v-if="showLogin">{{ t('auth.signIn') }}</h1>
           </div>
           <LoginForm v-if="showLogin" />
           <section v-else>
-            <p class="panel-content text-(--error)" role="alert">{{ t(session.notice ?? 'connection') }}</p>
+            <p class="panel-content text-(--error)" role="alert">
+              {{ t('auth.notice.' + (session.notice ?? 'connection')) }}
+            </p>
             <button class="primary-button" @click="session.check()">
-              <RefreshCw :size="18" />{{ t('retry') }}
+              <RefreshCw :size="18" />{{ t('common.retry') }}
             </button>
           </section>
         </div>

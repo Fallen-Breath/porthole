@@ -31,20 +31,20 @@ const size = computed(() => {
   return bytes === undefined ? '' : formatSize(bytes)
 })
 const paths = [
-  { key: folder ? 'copyFolderName' : 'copyFileName', value: name },
-  { key: 'copyAbsolute', value: absolutePath(props.location) },
-  { key: 'copyRelative', value: props.location.path },
+  { kind: folder ? 'folderName' : 'fileName', value: name },
+  { kind: 'absolute', value: absolutePath(props.location) },
+  { kind: 'relative', value: props.location.path },
 ]
-if (props.item?.link?.target) paths.push({ key: 'copyTarget', value: props.item.link.target })
+if (props.item?.link?.target) paths.push({ kind: 'target', value: props.item.link.target })
 const url = computed(() => file.value ? fileLink(props.location) : '')
 const copies = computed(() => {
-  const items = paths.map(({ key, value }) => ({ key, value, preview: displayPath(value) }))
-  if (url.value) items.push({ key: 'copyFileLink', value: url.value, preview: '' })
+  const items = paths.map(({ kind, value }) => ({ kind, value, preview: displayPath(value) }))
+  if (url.value) items.push({ kind: 'fileLink', value: url.value, preview: '' })
   if (props.position) {
     items.push({
-      key: 'copyPositionLink',
+      kind: 'positionLink',
       value: fileLink(props.location, props.position),
-      preview: t('position', props.position),
+      preview: t('reader.position', props.position),
     })
   }
   return items
@@ -53,14 +53,15 @@ const copied = ref('')
 const manual = ref('')
 const field = useTemplateRef('field')
 const downloading = ref(false)
+const downloadLabel = computed(() => t(downloading.value ? 'files.cancelDownload' : 'files.download'))
 const failure = ref('')
 
-async function copy(key: string, value: string) {
+async function copy(kind: string, value: string) {
   copied.value = ''
   manual.value = ''
   if (await copyText(value)) {
     if (props.anchor && !downloading.value) emit('close')
-    else copied.value = key
+    else copied.value = kind
     return
   }
   manual.value = value
@@ -104,44 +105,44 @@ watch([downloading, () => session.state], async ([active, state], _, onCleanup) 
   <FileActionPanel :anchor="anchor" :name="name" :item="item" @close="emit('close')">
     <div v-if="item?.link || item?.error || message" class="details">
       <div v-if="item?.link" class="link-target">
-        <ArrowRight :size="15" class="mt-0.5 shrink-0" :aria-label="t('linkTarget')" />
-        <bdi>{{ item.link.target ? displayPath(item.link.target) : t('noLinkTarget') }}</bdi>
+        <ArrowRight :size="15" class="mt-0.5 shrink-0" :aria-label="t('files.link.target')" />
+        <bdi>{{ item.link.target ? displayPath(item.link.target) : t('files.link.unavailable') }}</bdi>
       </div>
       <p v-if="message" class="text-(--ink)">{{ t(message) }}</p>
-      <p v-else-if="item && missingLinkTarget(item)" class="text-(--warning)">{{ t('targetMissing') }}</p>
-      <p v-else-if="item?.error" class="text-(--error)">{{ t('folderError.' + item.error) }}</p>
+      <p v-else-if="item && missingLinkTarget(item)" class="text-(--warning)">{{ t('files.link.missing') }}</p>
+      <p v-else-if="item?.error" class="text-(--error)">{{ t('files.error.' + item.error) }}</p>
     </div>
     <button v-if="canSplit && file" class="action" @click="emit('split'); emit('close')">
-      <Columns2 :size="17" />{{ t('openInOtherPane') }}
+      <Columns2 :size="17" />{{ t('workspace.openInOtherPane') }}
     </button>
     <a v-if="url" class="action" :href="url" target="_blank" rel="noopener" @click="emit('close')">
-      <ExternalLink :size="17" />{{ t('openInBrowserTab') }}
+      <ExternalLink :size="17" />{{ t('workspace.openInBrowserTab') }}
     </a>
-    <button v-for="{ key, value, preview } in copies" :key="key" class="action"
-            :aria-label="t(key)" @click="copy(key, value)">
-      <Check v-if="copied === key" :size="17" class="text-(--accent)" />
+    <button v-for="{ kind, value, preview } in copies" :key="kind" class="action"
+            :aria-label="t('files.copy.' + kind)" @click="copy(kind, value)">
+      <Check v-if="copied === kind" :size="17" class="text-(--accent)" />
       <Copy v-else :size="17" />
-      <span>{{ t(key) }}</span>
-      <span v-if="preview" class="preview" :class="{ target: key === 'copyTarget' }" :title="preview">
+      <span>{{ t('files.copy.' + kind) }}</span>
+      <span v-if="preview" class="preview" :class="{ target: kind === 'target' }" :title="preview">
         <bdi>{{ preview }}</bdi>
       </span>
     </button>
-    <span class="sr-only" role="status">{{ copied ? t('copied') : '' }}</span>
+    <span class="sr-only" role="status">{{ copied ? t('files.copy.copied') : '' }}</span>
     <div v-if="manual" class="manual">
-      <p role="status">{{ t('copyFailed') }}</p>
+      <p role="status">{{ t('files.copy.failed') }}</p>
       <pre ref="field" tabindex="0">{{ manual }}</pre>
     </div>
     <button v-if="file" class="action download"
-            :aria-label="t(downloading ? 'stopLoading' : 'download')" :aria-description="size"
+            :aria-label="downloadLabel" :aria-description="size"
             :aria-busy="downloading" @click="downloading = !downloading">
       <LoaderCircle v-if="downloading" :size="17" class="animate-spin" />
-      <Download v-else :size="17" />{{ t(downloading ? 'stopLoading' : 'download') }}
+      <Download v-else :size="17" />{{ downloadLabel }}
       <span class="preview">{{ size }}</span>
     </button>
-    <p v-if="failure === 'folderError.notFound' && item?.link" role="alert" class="px-3 py-1 text-sm text-(--warning)">
-      {{ t('targetMissing') }}
+    <p v-if="failure === 'notFound' && item?.link" role="alert" class="px-3 py-1 text-sm text-(--warning)">
+      {{ t('files.link.missing') }}
     </p>
-    <p v-else-if="failure" role="alert" class="px-3 py-1 text-sm text-(--error)">{{ t(failure) }}</p>
+    <p v-else-if="failure" role="alert" class="px-3 py-1 text-sm text-(--error)">{{ t('files.error.' + failure) }}</p>
   </FileActionPanel>
 </template>
 

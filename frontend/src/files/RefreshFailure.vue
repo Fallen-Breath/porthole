@@ -14,16 +14,17 @@ const { t } = useI18n()
 <template>
   <PopoverRoot>
     <PopoverTrigger as-child>
-      <button class="refresh-error" :aria-label="t(root ? 'rootRefreshFailed' : 'refreshFailed')"
-              :title="t('folderError.' + error)" @click.stop>
+      <button class="refresh-error" :aria-label="t(root ? 'files.rootRefreshFailed' : 'common.refreshFailed')"
+              :title="t('files.error.' + error)" @click.stop>
         <TriangleAlert :size="16" />
       </button>
     </PopoverTrigger>
     <PopoverPortal>
       <PopoverContent as-child :side-offset="4" :collision-padding="8">
-        <div class="workspace-popover refresh-retry density-aware" :aria-label="t(root ? 'rootRefreshFailed' : 'refreshFailed')">
-          {{ t('folderError.' + error) }}
-          <PopoverClose class="retry" @click="emit('retry')">{{ t('retry') }}</PopoverClose>
+        <div class="workspace-popover refresh-retry density-aware"
+             :aria-label="t(root ? 'files.rootRefreshFailed' : 'common.refreshFailed')">
+          {{ t('files.error.' + error) }}
+          <PopoverClose class="retry" @click="emit('retry')">{{ t('common.retry') }}</PopoverClose>
         </div>
       </PopoverContent>
     </PopoverPortal>

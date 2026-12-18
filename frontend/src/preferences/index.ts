@@ -1,8 +1,15 @@
 import { computed, ref, shallowRef, watchEffect } from 'vue'
 import { createI18n } from 'vue-i18n'
 
-import { messages } from './messages'
+import en from '../locales/en'
+import zhCN from '../locales/zh-CN'
 
+type MessageSchema = typeof en
+declare module 'vue-i18n' {
+  interface DefineLocaleMessage extends MessageSchema {}
+}
+
+const messages = { en, 'zh-CN': zhCN }
 const languages = { en: 'English', 'zh-CN': '简体中文' } satisfies Record<keyof typeof messages, string>
 type Locale = keyof typeof languages
 export type Language = 'auto' | Locale

@@ -31,25 +31,25 @@ function apply() {
 <template>
   <form @submit.prevent="apply">
     <header>
-      <button ref="back" type="button" class="toolbar-button" :aria-label="t('back')" @click="emit('back')">
+      <button ref="back" type="button" class="toolbar-button" :aria-label="t('common.back')" @click="emit('back')">
         <ArrowLeft :size="18" />
       </button>
-      <h2>{{ t('tabSettings') }}</h2>
-      <button class="toolbar-button apply" :disabled="!valid || !limitChanged">{{ t('apply') }}</button>
+      <h2>{{ t('tabs.settings.title') }}</h2>
+      <button class="toolbar-button apply" :disabled="!valid || !limitChanged">{{ t('common.apply') }}</button>
     </header>
     <fieldset>
-      <legend>{{ t('tabLimit') }}</legend>
+      <legend>{{ t('tabs.settings.limit') }}</legend>
       <div class="limits">
         <div class="segmented-control" @keydown.enter.prevent>
-          <label v-for="value in presets" :key="value" :title="value ? undefined : t('noLimit')">
-            <input type="radio" name="tabLimit" :checked="limit === value" :aria-label="value ? undefined : t('noLimit')"
-                   @change="limit = value">
+          <label v-for="value in presets" :key="value" :title="value ? undefined : t('tabs.settings.unlimited')">
+            <input type="radio" name="tabLimit" :checked="limit === value"
+                   :aria-label="value ? undefined : t('tabs.settings.unlimited')" @change="limit = value">
             <template v-if="value">{{ value }}</template>
             <InfinityIcon v-else :size="18" />
           </label>
         </div>
         <input v-model="custom" class="custom" :class="{ selected: custom }" inputmode="numeric" autocomplete="off"
-               :aria-label="t('customTabLimit')" :aria-invalid="!valid">
+               :aria-label="t('tabs.settings.customLimit')" :aria-invalid="!valid">
       </div>
     </fieldset>
   </form>

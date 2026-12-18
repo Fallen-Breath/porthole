@@ -48,13 +48,13 @@ export function childOnReturn(from: Location | undefined, to: Location) {
 
 export function directoryNotice({ action, error, target }: DirectoryFailure) {
   if (action === 'refresh' && (error === 'connection' || error === 'unavailable')) {
-    return { message: 'refreshFailed' }
+    return { message: 'common.refreshFailed' }
   }
   if (error === 'permissionDenied') {
-    if (action === 'up') return { message: 'deniedParent' }
+    if (action === 'up') return { message: 'files.deniedParent' }
     if (action === 'navigate') {
-      return { message: 'deniedFolder', name: displayPath(absolutePath(target).split('/').pop() || '/') }
+      return { message: 'files.deniedFolder', name: displayPath(absolutePath(target).split('/').pop() || '/') }
     }
   }
-  return { message: 'folderError.' + error }
+  return { message: 'files.error.' + error }
 }

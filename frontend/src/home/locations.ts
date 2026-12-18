@@ -22,7 +22,7 @@ function matches(items: Favorite[], change: FavoriteChange) {
   return !!item === (change.action === 'add')
 }
 
-export type SaveError = 'saveFailed' | 'saveUnknown' | 'favoriteRemoved'
+export type SaveError = 'saveFailed' | 'saveUnknown' | 'removed'
 type QuickChange = Exclude<FavoriteChange, { action: 'edit' }>
 
 export function useFavorites() {
@@ -84,7 +84,7 @@ export function useFavorites() {
     items.value = latest
     loadFailed.value = false
     if (typeof result === 'string' && !matches(latest, change)) {
-      return result === 'removed' ? 'favoriteRemoved' : 'saveFailed'
+      return result === 'removed' ? 'removed' : 'saveFailed'
     }
   }
 
@@ -95,7 +95,7 @@ export function useFavorites() {
     const error = await save(change)
     if (!error) return notices.close(id)
     notices.show(id, {
-      message: (error === 'saveUnknown' ? 'favoriteUnknown.' : 'favoriteError.') + change.action,
+      message: (error === 'saveUnknown' ? 'favorites.unknown.' : 'favorites.error.') + change.action,
       path: change.action === 'order' ? undefined : displayPath(change.path),
       retry: () => quickSave(change),
       resolved: () => !!items.value && matches(items.value, change),

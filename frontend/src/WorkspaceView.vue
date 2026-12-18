@@ -91,7 +91,8 @@ function home() {
   <DialogRoot v-model:open="choosing">
     <SiteHeader>
       <div v-if="directory" class="flex min-w-0 items-center">
-        <button class="home-button shrink-0 min-h-(--control-size) pr-2" :title="t('home')" :aria-label="t('home')" @click="home">
+        <button class="home-button shrink-0 min-h-(--control-size) pr-2"
+                :title="t('home.title')" :aria-label="t('home.title')" @click="home">
           <img :src="`/logo.svg#${appearance}`" width="32" height="32" alt="">
         </button>
         <DirectorySwitcher :root="directory.root" :favorites="favorites" :recent="recent"
@@ -101,9 +102,9 @@ function home() {
         </DirectorySwitcher>
         <FavoriteStar :favorites="favorites" :path="directory.root" />
         <nav v-if="workspace?.wide" class="ml-3 flex shrink-0">
-          <button class="toolbar-button" :aria-label="t('back')" :title="t('back')"
+          <button class="toolbar-button" :aria-label="t('common.back')" :title="t('common.back')"
                   :disabled="!workspace.canBack" @click="router.back()"><ArrowLeft :size="19" /></button>
-          <button class="toolbar-button" :aria-label="t('forward')" :title="t('forward')"
+          <button class="toolbar-button" :aria-label="t('common.forward')" :title="t('common.forward')"
                   :disabled="!workspace.canForward" @click="router.forward()"><ArrowRight :size="19" /></button>
         </nav>
       </div>
@@ -114,22 +115,24 @@ function home() {
     <main v-else-if="arrival" class="stage">
       <div v-if="opening" class="panel-wait m-auto gap-2" aria-busy="true">
         <LoaderCircle :size="22" class="animate-spin" />
-        <button class="toolbar-button" @click="home">{{ t('cancel') }}</button>
+        <button class="toolbar-button" @click="home">{{ t('common.cancel') }}</button>
       </div>
       <div v-else class="panel panel-body">
         <bdi class="block whitespace-pre-wrap wrap-anywhere">{{ displayPath(arrival.root) }}</bdi>
-        <p v-if="openFailure" class="mt-2 text-sm text-(--error)" role="alert">{{ t('folderError.' + openFailure.error) }}</p>
+        <p v-if="openFailure" class="mt-2 text-sm text-(--error)" role="alert">
+          {{ t('files.error.' + openFailure.error) }}
+        </p>
         <div class="mt-5 flex gap-3">
-          <button class="secondary-button" @click="home">{{ t('home') }}</button>
+          <button class="secondary-button" @click="home">{{ t('home.title') }}</button>
           <button class="primary-button" @click="openRoot(rootLocation(arrival.root), 'locate')">
-            {{ t(session.state === 'expired' ? 'signInAgain' : 'retry') }}
+            {{ t(session.state === 'expired' ? 'auth.signInAgain' : 'common.retry') }}
           </button>
         </div>
       </div>
     </main>
     <HomeView v-else :favorites="favorites" :recent="recent" :opening="opening?.target.root" :failure="openFailure"
               @open="openRoot(rootLocation($event), 'open')" @cancel="cancelOpen" />
-    <ToastProvider v-if="choosing" disable-swipe :label="t('notifications')">
+    <ToastProvider v-if="choosing" disable-swipe :label="t('notices.title')">
       <DirectoryPicker :root="directory?.root" @open="switchDirectory" />
     </ToastProvider>
   </DialogRoot>

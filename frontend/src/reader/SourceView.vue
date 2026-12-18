@@ -42,8 +42,8 @@ const lineInput = useTemplateRef('lineInput')
 const line = ref(1)
 const column = ref(1)
 const selected = ref(0)
-const positionText = computed(() => t('position', { line: line.value, column: column.value }))
-const selectionText = computed(() => selected.value ? t('selectedCharacters', selected.value) : '')
+const positionText = computed(() => t('reader.position', { line: line.value, column: column.value }))
+const selectionText = computed(() => selected.value ? t('reader.selectedCharacters', selected.value) : '')
 const actions = shallowRef<{ anchor?: DOMRect }>()
 const jumping = ref(false)
 const targetLine = ref('')
@@ -58,14 +58,14 @@ const file = computed(() => props.source.content!)
 const text = computed(() => file.value.text)
 const content = computed(() => sourceDocument(text.value))
 const syntax = computed(() => detectLanguage(location.path, content.value.doc.line(1).text))
-const language = computed(() => syntax.value?.name || t('plainText'))
+const language = computed(() => syntax.value?.name || t('reader.info.plainText'))
 const lineEnding = computed(() => {
   const { newline } = content.value
   if (newline === 'none') return ''
-  return newline === 'mixed' ? t('mixed') : newline
+  return newline === 'mixed' ? t('reader.info.mixed') : newline
 })
 const refreshTitle = computed(() => props.source.refreshError
-  ? t('staleFile', { reason: t(fileError(props.source.refreshError)) }) : t('refreshFile'))
+  ? t('reader.stale', { reason: t(fileError(props.source.refreshError)) }) : t('reader.refresh'))
 const initial = shallowRef<InitialPosition>()
 const viewport = shallowRef<ViewPosition>()
 
@@ -75,7 +75,7 @@ watch(content, document => {
   viewport.value = position && 'top' in position ? position : undefined
   initial.value = position && 'top' in position ? undefined : restorePosition(position, document)
   props.source.position = undefined
-  if (document.limitedTabs.size) notices.show('tabs', { message: 'narrowTabs' })
+  if (document.limitedTabs.size) notices.show('tabs', { message: 'reader.narrowTabs' })
 }, { immediate: true })
 onBeforeUnmount(() => {
   props.source.position = editor.value?.snapshot()
@@ -120,18 +120,19 @@ function afterJump(event: Event) {
     <SourceEditor ref="editor" :key="text" :source="content" :initial="initial" :viewport="viewport" :syntax="syntax" :wrap="wrap"
                   :target="target"
                   @position="position"
-                  @syntax-error="notices.show('syntax', { message: 'syntaxError' })" />
+                  @syntax-error="notices.show('syntax', { message: 'reader.error.syntax' })" />
     <Teleport v-if="tools" :to="tools">
       <footer class="tools density-aware">
         <DialogRoot v-model:open="jumping">
           <div class="position-space">
-            <DialogTrigger class="toolbar-button position" :title="t('goToLine')" :aria-label="t('goToLine')"
+            <DialogTrigger class="toolbar-button position"
+                           :title="t('reader.jump.title')" :aria-label="t('reader.jump.title')"
                            :aria-description="selected ? positionText + ' ' + selectionText : positionText">
               <span class="coordinates">{{ positionText }}</span>
               <span class="compact-coordinates">{{ line }}:{{ column }}</span>
               <template v-if="selected">
                 <span class="selection">{{ selectionText }}</span>
-                <span class="compact-selection">{{ t('selectedShort', selected) }}</span>
+                <span class="compact-selection">{{ t('reader.selectedShort', selected) }}</span>
               </template>
             </DialogTrigger>
           </div>
@@ -140,22 +141,22 @@ function afterJump(event: Event) {
             <DialogContent class="dialog panel jump" :aria-describedby="undefined" @open-auto-focus="showJump"
                            @close-auto-focus="afterJump">
               <form class="panel-body" @submit.prevent="jump" @input="invalid = false">
-                <DialogTitle class="font-semibold">{{ t('goToLine') }}</DialogTitle>
+                <DialogTitle class="font-semibold">{{ t('reader.jump.title') }}</DialogTitle>
                 <div class="flex gap-3 mt-4">
-                  <label>{{ t('line') }}
+                  <label>{{ t('reader.jump.line') }}
                     <input ref="lineInput" v-model="targetLine" required pattern="[0-9]+" inputmode="numeric">
                   </label>
-                  <label>{{ t('column') }}
+                  <label>{{ t('reader.jump.column') }}
                     <input v-model="targetColumn" placeholder="1" pattern="[0-9]+" inputmode="numeric">
                   </label>
                 </div>
                 <div class="mt-2 text-sm" aria-live="polite">
-                  <span v-if="invalid" class="text-(--error)">{{ t('outOfRange') }}</span>
-                  <span v-else class="text-(--muted)">{{ t('lines', { count: content.doc.lines }) }}</span>
+                  <span v-if="invalid" class="text-(--error)">{{ t('reader.jump.outOfRange') }}</span>
+                  <span v-else class="text-(--muted)">{{ t('reader.jump.lines', { count: content.doc.lines }) }}</span>
                 </div>
                 <div class="flex gap-3">
-                  <DialogClose class="secondary-button" type="button">{{ t('cancel') }}</DialogClose>
-                  <button class="primary-button" type="submit">{{ t('go') }}</button>
+                  <DialogClose class="secondary-button" type="button">{{ t('common.cancel') }}</DialogClose>
+                  <button class="primary-button" type="submit">{{ t('common.go') }}</button>
                 </div>
               </form>
             </DialogContent>
@@ -166,18 +167,19 @@ function afterJump(event: Event) {
           <span>{{ content.encoding }}</span>
           <span v-if="lineEnding">{{ lineEnding }}</span>
         </span>
-        <button class="toolbar-button refresh" :title="refreshTitle" :aria-label="t('refreshFile')"
+        <button class="toolbar-button refresh" :title="refreshTitle" :aria-label="t('reader.refresh')"
                 :aria-description="source.refreshError && refreshTitle" :aria-busy="refreshing"
                 :aria-disabled="refreshing" @click="emit('refresh')">
           <Check v-if="refreshed" class="text-(--accent)" :size="17" />
           <RefreshCw v-else :class="{ 'animate-spin': refreshing }" :size="17" />
           <TriangleAlert v-if="source.refreshError" class="stale" :size="14" />
         </button>
-        <button class="toolbar-button" :aria-pressed="wrap" :title="t('wrap')" :aria-label="t('wrap')" @click="wrap = !wrap">
+        <button class="toolbar-button" :aria-pressed="wrap" :title="t('reader.wrap')"
+                :aria-label="t('reader.wrap')" @click="wrap = !wrap">
           <WrapText :size="18" />
         </button>
         <DialogRoot>
-          <DialogTrigger class="toolbar-button" :title="t('fileInfo')" :aria-label="t('fileInfo')">
+          <DialogTrigger class="toolbar-button" :title="t('reader.info.title')" :aria-label="t('reader.info.title')">
             <Info :size="18" />
           </DialogTrigger>
           <DialogPortal>
@@ -185,26 +187,27 @@ function afterJump(event: Event) {
             <DialogContent class="dialog file-info">
               <header>
                 <DialogTitle><bdi>{{ name }}</bdi></DialogTitle>
-                <DialogClose class="toolbar-button" :aria-label="t('close')"><X :size="19" /></DialogClose>
+                <DialogClose class="toolbar-button" :aria-label="t('common.close')"><X :size="19" /></DialogClose>
               </header>
               <DialogDescription class="directory"><bdi>{{ directory }}</bdi></DialogDescription>
               <dl>
-                <dt>{{ t('size') }}</dt><dd>{{ formatSize(file.size) }}</dd>
-                <dt>{{ t('modified') }}</dt><dd>{{ modifiedDate.format(file.modified) }}</dd>
+                <dt>{{ t('files.fields.size') }}</dt><dd>{{ formatSize(file.size) }}</dd>
+                <dt>{{ t('files.fields.modified') }}</dt><dd>{{ modifiedDate.format(file.modified) }}</dd>
               </dl>
               <dl>
-                <dt>{{ t('languageMode') }}</dt><dd>{{ language }}</dd>
-                <dt>{{ t('encoding') }}</dt><dd>{{ content.encoding }}</dd>
-                <dt>{{ t('lineEnding') }}</dt><dd>{{ lineEnding || t('noLineEnding') }}</dd>
-                <dt>{{ t('lineCount') }}</dt><dd>{{ content.doc.lines }}</dd>
+                <dt>{{ t('reader.info.languageMode') }}</dt><dd>{{ language }}</dd>
+                <dt>{{ t('reader.info.encoding') }}</dt><dd>{{ content.encoding }}</dd>
+                <dt>{{ t('reader.info.lineEnding') }}</dt><dd>{{ lineEnding || t('reader.info.noLineEnding') }}</dd>
+                <dt>{{ t('reader.info.lineCount') }}</dt><dd>{{ content.doc.lines }}</dd>
               </dl>
             </DialogContent>
           </DialogPortal>
         </DialogRoot>
-        <button class="toolbar-button" :title="t('locateFile')" :aria-label="t('locateFile')" @click="emit('locate')">
+        <button class="toolbar-button" :title="t('files.locate')" :aria-label="t('files.locate')" @click="emit('locate')">
           <LocateFixed :size="18" />
         </button>
-        <button class="toolbar-button" :title="t('moreActions')" :aria-label="t('moreActions')" aria-haspopup="dialog"
+        <button class="toolbar-button" aria-haspopup="dialog"
+                :title="t('common.moreActions')" :aria-label="t('common.moreActions')"
                 @click="actions = { anchor: actionAnchor($event) }">
           <Ellipsis :size="19" />
         </button>

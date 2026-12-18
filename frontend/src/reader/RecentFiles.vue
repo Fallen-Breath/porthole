@@ -33,8 +33,8 @@ function remove(path: string) {
 <template>
   <section v-show="visible" class="recent-files">
     <div v-if="recent.loadFailed" class="folder-error" role="alert">
-      {{ t(recent.items ? 'refreshFailed' : 'loadRecentFilesFailed') }}
-      <button @click="recent.load">{{ t('retry') }}</button>
+      {{ t(recent.items ? 'common.refreshFailed' : 'recent.files.loadFailed') }}
+      <button @click="recent.load">{{ t('common.retry') }}</button>
     </div>
     <ul v-if="recent.items?.length" class="density-aware">
       <li v-for="item in recent.items" :key="item.path">
@@ -55,17 +55,18 @@ function remove(path: string) {
             </time>
           </span>
         </button>
-        <button v-if="managing" class="toolbar-button" :disabled="recent.saving" :title="t('removeRecent')"
-                :aria-label="t('removeRecent')" @click="remove(item.path)">
+        <button v-if="managing" class="toolbar-button" :disabled="recent.saving" :title="t('recent.remove')"
+                :aria-label="t('recent.remove')" @click="remove(item.path)">
           <X :size="17" />
         </button>
-        <button v-else-if="canSplit" class="toolbar-button" :disabled="pending.includes(item.path)" :title="t('openInOtherPane')"
-                :aria-label="t('openInOtherPane') + ' ' + displayPath(item.path)" @click="emit('open', item.path, true)">
+        <button v-else-if="canSplit" class="toolbar-button" :disabled="pending.includes(item.path)"
+                :title="t('workspace.openInOtherPane')" @click="emit('open', item.path, true)"
+                :aria-label="t('workspace.openInOtherPane') + ' ' + displayPath(item.path)">
           <Columns2 :size="17" />
         </button>
       </li>
     </ul>
-    <div v-else-if="recent.items && !recent.loadFailed" class="empty">{{ t('noRecentFiles') }}</div>
+    <div v-else-if="recent.items && !recent.loadFailed" class="empty">{{ t('recent.files.empty') }}</div>
     <div v-else-if="!recent.loadFailed" class="empty panel-wait"><LoaderCircle :size="20" class="animate-spin" /></div>
   </section>
 </template>

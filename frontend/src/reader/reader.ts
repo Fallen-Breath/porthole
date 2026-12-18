@@ -34,13 +34,13 @@ type ReadError = FileReadError | 'connection' | 'unavailable'
 
 export function fileError(error: ReadError) {
   switch (error) {
-    case 'changed': return 'fileChanged'
-    case 'tooLarge': return 'largeFile'
-    case 'binary': return 'binaryFile'
-    case 'encoding': return 'unsupportedEncoding'
-    case 'invalidPath': return 'notFile'
-    case 'notFound': return 'fileMissing'
-    default: return 'folderError.' + error
+    case 'changed': return 'reader.error.changed'
+    case 'tooLarge': return 'reader.error.tooLarge'
+    case 'binary': return 'reader.error.binary'
+    case 'encoding': return 'reader.error.encoding'
+    case 'invalidPath': return 'reader.error.notFile'
+    case 'notFound': return 'reader.error.notFound'
+    default: return 'files.error.' + error
   }
 }
 

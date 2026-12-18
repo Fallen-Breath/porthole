@@ -36,7 +36,7 @@ function toggle(event: MouseEvent) {
 </script>
 
 <template>
-  <ToastViewport class="notices" :class="{ local }" :label="t('notifications')" />
+  <ToastViewport class="notices" :class="{ local }" :label="t('notices.title')" />
   <ToastRoot v-for="toast in toasts" :key="toast.id" :toast="toast" @escape-key-down.prevent="close(toast.id)"
              class="notice" :class="{ front: toast.id === open[0]?.id }">
     <template v-if="toast.data">
@@ -49,17 +49,17 @@ function toggle(event: MouseEvent) {
         <bdi v-if="toast.data.path" class="path">{{ toast.data.path }}</bdi>
       </div>
       <button v-if="toast.data.retry" class="retry" :disabled="toast.status === 'loading'"
-              :aria-label="t('retry')" :aria-busy="toast.status === 'loading'"
+              :aria-label="t('common.retry')" :aria-busy="toast.status === 'loading'"
               @click="retry(toast.id, toast.data.retry)">
         <LoaderCircle v-if="toast.status === 'loading'" class="animate-spin" :size="18" />
-        <template v-else>{{ t('retry') }}</template>
+        <template v-else>{{ t('common.retry') }}</template>
       </button>
       <button v-if="open.length > 1 && toast.id === open[0]?.id" class="count"
-              :aria-label="t('toggleNotifications', { count: open.length })"
+              :aria-label="t('notices.toggle', { count: open.length })"
               @pointerdown.prevent @click="toggle">
         {{ open.length }}<ChevronUp :size="15" />
       </button>
-      <ToastClose class="notice-close" :aria-label="t('close')"><X :size="18" /></ToastClose>
+      <ToastClose class="notice-close" :aria-label="t('common.close')"><X :size="18" /></ToastClose>
     </template>
   </ToastRoot>
 </template>

@@ -48,23 +48,23 @@ watch(steps, showCurrent, { flush: 'post' })
 
 <template>
   <div class="path-bar density-aware">
-    <button v-if="tree" class="toolbar-button" :title="t('collapseAll')" :aria-label="t('collapseAll')"
+    <button v-if="tree" class="toolbar-button" :title="t('files.collapseAll')" :aria-label="t('files.collapseAll')"
             @click="emit('collapse')">
       <FoldVertical :size="18" />
     </button>
-    <button v-else class="toolbar-button" :disabled="!parent" :title="t('up')" :aria-label="t('up')"
+    <button v-else class="toolbar-button" :disabled="!parent" :title="t('files.up')" :aria-label="t('files.up')"
             @click="parent && emit('navigate', parent, 'up')">
       <ArrowUp :size="19" />
     </button>
-    <nav ref="trail" :aria-label="t('folderPath')" @wheel="scrollHorizontally">
+    <nav ref="trail" :aria-label="t('files.path')" @wheel="scrollHorizontally">
       <template v-for="({ name, target }, index) in steps" :key="index">
         <ChevronRight v-if="index" :size="14" aria-hidden="true" />
         <span v-if="index === steps.length - 1" aria-current="location">{{ displayPath(name) }}</span>
         <button v-else @click="emit('navigate', target)">{{ displayPath(name) }}</button>
       </template>
     </nav>
-    <button class="toolbar-button" :class="{ busy }" :title="t(busy ? 'stopLoading' : 'reload')"
-            :aria-label="t(busy ? 'stopLoading' : 'reload')"
+    <button class="toolbar-button" :class="{ busy }" :title="t(busy ? 'files.stopLoading' : 'common.refresh')"
+            :aria-label="t(busy ? 'files.stopLoading' : 'common.refresh')"
             @click="busy ? emit('cancel') : emit('navigate', location, 'refresh')">
       <RefreshCw :size="17" />
       <span v-if="busy"><X :size="17" /></span>

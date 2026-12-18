@@ -45,7 +45,7 @@ function restoreFocus(event: Event) {
         <header>
           <component :is="fileIcon(item ?? name)" :size="20" class="shrink-0 text-(--accent)" />
           <DialogTitle class="min-w-0 flex-1"><bdi>{{ displayPath(name) }}</bdi></DialogTitle>
-          <DialogClose class="toolbar-button" :aria-label="t('close')"><X :size="19" /></DialogClose>
+          <DialogClose class="toolbar-button" :aria-label="t('common.close')"><X :size="19" /></DialogClose>
         </header>
         <div class="action-list"><slot /></div>
       </DialogContent>

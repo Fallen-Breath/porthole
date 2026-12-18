@@ -31,10 +31,10 @@ const target = computed(() => props.row.parts.find(part => part.path === props.s
 const missing = computed(() => missingLinkTarget(item.value))
 const cycle = computed(() => item.value.error === 'cycle' || item.value.error === 'tooManyLinks')
 const issue = computed(() => {
-  if (missing.value) return t('targetMissing')
-  if (item.value.error) return t('folderError.' + item.value.error)
+  if (missing.value) return t('files.link.missing')
+  if (item.value.error) return t('files.error.' + item.value.error)
   const status = props.row.status
-  if (status === 'incomplete' || status === 'noneShown') return t(status)
+  if (status === 'incomplete' || status === 'noneShown') return t('files.status.' + status)
 })
 const hintOpen = ref(false)
 
@@ -82,7 +82,7 @@ function scrollPath(event: Event) {
       </span>
       <span class="entry-icon">
         <component :is="fileIcon(item, row.expanded)" class="file-icon" :size="20" :stroke-width="1.7" />
-        <Link2 v-if="link" class="link-icon" :size="15" :aria-label="t('link')" />
+        <Link2 v-if="link" class="link-icon" :size="15" :aria-label="t('files.link.title')" />
       </span>
       <div class="entry-text">
         <div v-if="row.parts.length > 1" ref="parts" class="parts">
@@ -102,7 +102,8 @@ function scrollPath(event: Event) {
         <RefreshFailure v-if="row.parts.length === 1 && row.refreshError" :error="row.refreshError"
                         @retry="emit('retryRefresh', row.path)" />
         <small v-if="link?.target || issue" class="target">
-          <ArrowRight v-if="link?.target && !missing && !cycle" :size="14" class="shrink-0" :aria-label="t('linkTarget')" />
+          <ArrowRight v-if="link?.target && !missing && !cycle" :size="14" class="shrink-0"
+                      :aria-label="t('files.link.target')" />
           <TooltipRoot v-if="issue" v-model:open="hintOpen">
             <TooltipTrigger class="issue" :class="{ warning: missing || !item.error }"
                             :aria-label="issue" tabindex="-1" @click.stop="hintOpen = true">
@@ -127,17 +128,17 @@ function scrollPath(event: Event) {
         </small>
       </div>
       <button v-if="row.status === 'onlyHidden'" class="status reveal" @click.stop="showHidden = true">
-        {{ t('showHidden') }}
+        {{ t('files.options.showHidden') }}
       </button>
-      <small v-else-if="row.status === 'emptyFolder'" class="status">{{ t(row.status) }}</small>
+      <small v-else-if="row.status === 'emptyFolder'" class="status">{{ t('files.status.emptyFolder') }}</small>
     </div>
     <template v-if="!selecting">
       <span class="size">{{ item.info?.kind === 'file' ? formatSize(item.info.size) : '' }}</span>
       <span class="modified">{{ item.info ? modifiedDate.format(item.info.modified) : '' }}</span>
     </template>
     <LoaderCircle v-if="busy && !tree" :size="17" class="animate-spin" />
-    <button v-else-if="!selecting" class="toolbar-button" :title="t('moreActions')" tabindex="-1"
-            :aria-label="t('moreActions') + ' ' + displayPath(target.item.name)" aria-haspopup="dialog"
+    <button v-else-if="!selecting" class="toolbar-button" :title="t('common.moreActions')" tabindex="-1"
+            :aria-label="t('common.moreActions') + ' ' + displayPath(target.item.name)" aria-haspopup="dialog"
             @click.stop="emit('actions', target, actionAnchor($event))">
       <Ellipsis :size="18" />
     </button>

@@ -13,12 +13,12 @@ const props = defineProps<{
 const emit = defineEmits<{ split: []; rotate: [event: MouseEvent]; maximize: []; restore: []; switch: [event: MouseEvent] }>()
 const { t } = useI18n()
 const horizontal = computed(() => props.direction === 'horizontal')
-const rotateLabel = computed(() => t(horizontal.value ? 'stacked' : 'sideBySide'))
+const rotateLabel = computed(() => t(horizontal.value ? 'workspace.stacked' : 'workspace.sideBySide'))
 const action = computed(() => {
-  if (!props.both) return { label: 'splitReader', icon: horizontal.value ? Columns2 : Rows2, run: () => emit('split') }
-  if (!props.canFit) return { label: 'switchPane', icon: ArrowLeftRight, run: (event: MouseEvent) => emit('switch', event) }
-  if (props.solo) return { label: 'restorePanes', icon: Minimize2, run: () => emit('restore') }
-  return { label: 'focusPane', icon: Maximize2, run: () => emit('maximize') }
+  if (!props.both) return { label: 'workspace.split', icon: horizontal.value ? Columns2 : Rows2, run: () => emit('split') }
+  if (!props.canFit) return { label: 'workspace.switchPane', icon: ArrowLeftRight, run: (event: MouseEvent) => emit('switch', event) }
+  if (props.solo) return { label: 'workspace.restorePanes', icon: Minimize2, run: () => emit('restore') }
+  return { label: 'workspace.focusPane', icon: Maximize2, run: () => emit('maximize') }
 })
 </script>
 

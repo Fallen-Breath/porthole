@@ -24,8 +24,10 @@ async function signIn() {
   <form method="post" @submit.prevent="signIn">
     <div class="panel-content">
       <div class="mb-2 flex h-5 items-baseline justify-between gap-x-2 text-sm font-medium">
-        <label for="password" class="shrink-0">{{ t('password') }}</label>
-        <p v-if="session.notice" id="notice" role="alert" class="truncate text-(--error)">{{ t(`loginError.${session.notice}`) }}</p>
+        <label for="password" class="shrink-0">{{ t('auth.password') }}</label>
+        <p v-if="session.notice" id="notice" role="alert" class="truncate text-(--error)">
+          {{ t('auth.loginError.' + session.notice) }}
+        </p>
       </div>
       <div class="password-field" :class="{ invalid: session.notice === 'incorrect' }">
         <LockKeyhole :size="18" class="ml-3.5 shrink-0" />
@@ -34,8 +36,8 @@ async function signIn() {
                :readonly="!!session.pending" :aria-invalid="session.notice === 'incorrect'"
                :aria-describedby="session.notice ? 'notice' : undefined"
                @input="session.clearNotice()">
-        <button type="button" class="toolbar-button mr-0.5" :aria-label="t(visible ? 'hidePassword' : 'showPassword')"
-                @click="visible = !visible">
+        <button type="button" class="toolbar-button mr-0.5"
+                :aria-label="t(visible ? 'auth.hidePassword' : 'auth.showPassword')" @click="visible = !visible">
           <component :is="visible ? EyeOff : Eye" :size="19" />
         </button>
       </div>
@@ -43,7 +45,7 @@ async function signIn() {
     <button class="primary-button" type="submit" :disabled="!!session.pending">
       <LoaderCircle v-if="session.pending" :size="18" class="animate-spin" />
       <LogIn v-else :size="18" />
-      {{ t(session.pending ? 'signingIn' : 'signIn') }}
+      {{ t(session.pending ? 'auth.signingIn' : 'auth.signIn') }}
     </button>
   </form>
 </template>

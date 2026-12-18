@@ -123,16 +123,17 @@ read(current.value, props.root ? 'navigate' : 'initial')
     <DialogOverlay class="dialog-overlay" />
     <DialogContent class="dialog picker" :aria-describedby="undefined" @open-auto-focus="focusPath">
       <div class="picker-title">
-        <DialogTitle>{{ t('openFolder') }}</DialogTitle>
-        <DialogClose class="toolbar-button" :aria-label="t('close')"><X :size="20" /></DialogClose>
+        <DialogTitle>{{ t('files.picker.title') }}</DialogTitle>
+        <DialogClose class="toolbar-button" :aria-label="t('common.close')"><X :size="20" /></DialogClose>
       </div>
       <form class="path-field" @submit.prevent="go('open')">
         <FolderOpen :size="19" class="shrink-0" />
-        <input ref="input" :value="displayPath(draft)" :placeholder="t('absolutePath')" :aria-label="t('absolutePath')"
+        <input ref="input" :value="displayPath(draft)"
+               :placeholder="t('files.picker.absolutePath')" :aria-label="t('files.picker.absolutePath')"
                enterkeyhint="go" autocomplete="off" autocapitalize="off" autocorrect="off" :spellcheck="false"
                :aria-invalid="!!failure && !directory" @input="edit(($event.target as HTMLInputElement).value)"
                @keydown.down.exact="focusList">
-        <button type="button" class="toolbar-button" :title="t('go')" :aria-label="t('go')" :disabled="!draft"
+        <button type="button" class="toolbar-button" :title="t('common.go')" :aria-label="t('common.go')" :disabled="!draft"
                 @click="go('input')">
           <ArrowRight :size="19" />
         </button>
@@ -144,14 +145,14 @@ read(current.value, props.root ? 'navigate' : 'initial')
         <NoticeStack local />
       </div>
       <div v-else-if="failure" class="folder-error" role="alert">
-        {{ t('folderError.' + failure.error) }}
-        <button @click="retry">{{ t('retry') }}</button>
+        {{ t('files.error.' + failure.error) }}
+        <button @click="retry">{{ t('common.retry') }}</button>
       </div>
       <div v-else class="flex-1" />
       <footer>
-        <DialogClose class="secondary-button">{{ t('cancel') }}</DialogClose>
+        <DialogClose class="secondary-button">{{ t('common.cancel') }}</DialogClose>
         <button class="primary-button" :disabled="!draft" @click="go('open')">
-          {{ t('openHere') }}
+          {{ t('files.picker.openHere') }}
         </button>
       </footer>
     </DialogContent>

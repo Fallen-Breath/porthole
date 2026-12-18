@@ -158,7 +158,7 @@ export function useFileBrowser(initial: Directory, onNavigate: (path: string) =>
       branches.set(path, { ...folder, refreshError: problem.error })
       if (!notices.has('refreshTree')) {
         notices.show('refreshTree', {
-          message: 'refreshFailed',
+          message: 'common.refreshFailed',
           retry: () => {
             for (const failed of failedRefreshes.value) requests.start(failed, 'refresh')
           },
@@ -250,9 +250,9 @@ export function useFileBrowser(initial: Directory, onNavigate: (path: string) =>
       const file = target.kind === 'file' && child === target.path
       if (!item || item.error || (file ? item.info?.kind !== 'file' : !isFolder(item))) {
         if (!folder || folder !== fresh) return readBranch(path)
-        if (item?.link && item.error === 'notFound') return locateFailed(child, 'targetMissing')
-        if (item?.error) return locateFailed(child, 'folderError.' + item.error)
-        return locateFailed(child, item && !file ? 'folderError.notDirectory' : 'locateFailed')
+        if (item?.link && item.error === 'notFound') return locateFailed(child, 'files.link.missing')
+        if (item?.error) return locateFailed(child, 'files.error.' + item.error)
+        return locateFailed(child, item && !file ? 'files.error.notDirectory' : 'files.locateFailed')
       }
       if (file) break
       path = child

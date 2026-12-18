@@ -99,7 +99,7 @@ export function useHistory(currentRoot: () => string | undefined) {
   onScopeDispose(stop)
   watch(() => session.state, state => {
     if (state !== 'expired') return
-    if (edits.size) notices.show('history', { message: 'historyError.unknown' })
+    if (edits.size) notices.show('history', { message: 'recent.error.unknown' })
     stop()
   })
 
@@ -116,7 +116,7 @@ export function useHistory(currentRoot: () => string | undefined) {
       if (signal.aborted) return
       visits.delete(visit)
       if (result === 'unauthenticated') return session.expire()
-      if (typeof result === 'string') return notices.show('visit', { message: 'historyError.open' })
+      if (typeof result === 'string') return notices.show('visit', { message: 'recent.error.open' })
       if (root !== undefined) {
         fileVisits++
         hasFiles.value = true
@@ -152,11 +152,11 @@ export function useHistory(currentRoot: () => string | undefined) {
       const latest = await readRecent(signal, root)
       if (signal.aborted) return
       if (latest === 'unauthenticated') return session.requestLogin()
-      if (typeof latest === 'string') return notices.show('history', { message: 'historyError.unknown' })
+      if (typeof latest === 'string') return notices.show('history', { message: 'recent.error.unknown' })
       const remains = change.action === 'clear'
         ? latest.items.length > 0 || latest.hasFiles
         : latest.items.some(item => item.path === change.path)
-      if (remains) return notices.show('history', { message: 'historyError.' + change.action })
+      if (remains) return notices.show('history', { message: 'recent.error.' + change.action })
     }
     if (root !== undefined && root !== currentRoot()) return
     if (change.action === 'clear' && root === undefined) {

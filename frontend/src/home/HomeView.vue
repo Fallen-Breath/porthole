@@ -50,45 +50,45 @@ function removeRecent(path: string) {
     <section class="hero">
       <Coast />
       <div class="hero-body">
-        <h1>{{ t('browse') }}</h1>
+        <h1>{{ t('home.browse') }}</h1>
         <DialogTrigger class="primary-button" @click="emit('cancel')">
-          <FolderOpen :size="19" />{{ t('openFolder') }}
+          <FolderOpen :size="19" />{{ t('files.picker.title') }}
         </DialogTrigger>
         <p v-if="session.state === 'disabled'" class="flex items-center gap-1.5 text-xs">
-          <ShieldOff :size="15" />{{ t('disabled') }}
+          <ShieldOff :size="15" />{{ t('auth.passwordDisabled') }}
         </p>
       </div>
     </section>
 
     <section aria-labelledby="favorites">
       <div class="section-heading">
-        <h2 id="favorites"><Star :size="19" />{{ t('favorites') }}</h2>
+        <h2 id="favorites"><Star :size="19" />{{ t('favorites.title') }}</h2>
         <span v-if="favorites.saving?.action === 'order'" class="panel-wait text-sm" role="status">
-          {{ t('saving') }}
+          {{ t('favorites.saving') }}
         </span>
       </div>
       <div v-if="favorites.items || favorites.loadFailed" class="locations">
         <div v-if="favorites.loadFailed" class="folder-error" role="alert">
-          {{ t(favorites.items ? 'refreshFailed' : 'loadFavoritesFailed') }}
-          <button @click="favorites.load">{{ t('retry') }}</button>
+          {{ t(favorites.items ? 'common.refreshFailed' : 'favorites.loadFailed') }}
+          <button @click="favorites.load">{{ t('common.retry') }}</button>
         </div>
         <ul v-if="favorites.items?.length" class="density-aware">
           <LocationRow v-for="(item, i) in favorites.items" :key="item.path"
                        :path="item.path" :favorite="item" :opening="opening" :failure="failure"
                        @open="emit('open', $event)" @cancel="emit('cancel')">
             <DropdownMenuRoot :modal="false">
-              <DropdownMenuTrigger class="toolbar-button" :aria-label="t('moreActions')" :title="t('moreActions')"
-                                   :disabled="!!favorites.saving">
+              <DropdownMenuTrigger class="toolbar-button" :disabled="!!favorites.saving"
+                                   :aria-label="t('common.moreActions')" :title="t('common.moreActions')">
                 <Ellipsis :size="20" />
               </DropdownMenuTrigger>
               <DropdownMenuPortal>
                 <DropdownMenuContent class="location-menu" align="end" :side-offset="4" :collision-padding="8">
-                  <DropdownMenuItem @select="edit(item)"><Pencil :size="16" />{{ t('editFavorite') }}</DropdownMenuItem>
+                  <DropdownMenuItem @select="edit(item)"><Pencil :size="16" />{{ t('favorites.edit') }}</DropdownMenuItem>
                   <DropdownMenuItem :disabled="!i" @select="favorites.move(i, -1)">
-                    <ArrowUp :size="16" />{{ t('moveUp') }}
+                    <ArrowUp :size="16" />{{ t('favorites.moveUp') }}
                   </DropdownMenuItem>
                   <DropdownMenuItem :disabled="i === favorites.items.length - 1" @select="favorites.move(i, 1)">
-                    <ArrowDown :size="16" />{{ t('moveDown') }}
+                    <ArrowDown :size="16" />{{ t('favorites.moveDown') }}
                   </DropdownMenuItem>
                 </DropdownMenuContent>
               </DropdownMenuPortal>
@@ -96,14 +96,14 @@ function removeRecent(path: string) {
             <FavoriteStar :favorites="favorites" :path="item.path" />
           </LocationRow>
         </ul>
-        <div v-else-if="!favorites.loadFailed" class="empty">{{ t('noFavorites') }}</div>
+        <div v-else-if="!favorites.loadFailed" class="empty">{{ t('favorites.empty') }}</div>
       </div>
       <div v-else class="panel-wait empty"><LoaderCircle :size="20" class="animate-spin" /></div>
     </section>
 
     <section aria-labelledby="recent" :class="{ 'awaiting-favorites': !favorites.items && !favorites.loadFailed }">
       <div class="section-heading">
-        <h2 id="recent" ref="recentTitle" tabindex="-1"><History :size="20" />{{ t('recent') }}</h2>
+        <h2 id="recent" ref="recentTitle" tabindex="-1"><History :size="20" />{{ t('recent.folders.title') }}</h2>
         <div class="flex">
           <HistoryActions v-model="managing" :recent="recent" @cancel="opening && emit('cancel')"
                           @cleared="recentTitle?.focus()" />
@@ -111,8 +111,8 @@ function removeRecent(path: string) {
       </div>
       <div v-if="recent.items || recent.loadFailed" class="locations">
         <div v-if="recent.loadFailed" class="folder-error" role="alert">
-          {{ t(recent.items ? 'refreshFailed' : 'loadRecentFailed') }}
-          <button @click="recent.load">{{ t('retry') }}</button>
+          {{ t(recent.items ? 'common.refreshFailed' : 'recent.folders.loadFailed') }}
+          <button @click="recent.load">{{ t('common.retry') }}</button>
         </div>
         <ul v-if="recent.items?.length" class="density-aware">
           <LocationRow v-for="item in recent.items" :key="item.path"
@@ -124,13 +124,13 @@ function removeRecent(path: string) {
               </time>
             </template>
             <FavoriteStar :favorites="favorites" :path="item.path" />
-            <button v-if="managing" class="toolbar-button" :aria-label="t('removeRecent')" :title="t('removeRecent')"
+            <button v-if="managing" class="toolbar-button" :aria-label="t('recent.remove')" :title="t('recent.remove')"
                     :disabled="recent.saving" @click="removeRecent(item.path)">
               <X :size="17" />
             </button>
           </LocationRow>
         </ul>
-        <div v-else-if="!recent.loadFailed" class="empty">{{ t('noRecent') }}</div>
+        <div v-else-if="!recent.loadFailed" class="empty">{{ t('recent.folders.empty') }}</div>
       </div>
       <div v-else class="panel-wait empty"><LoaderCircle :size="20" class="animate-spin" /></div>
     </section>

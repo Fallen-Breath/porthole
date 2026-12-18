@@ -4,7 +4,7 @@ import { parseAuthState, readStatus, submitAuth, type AuthStatus } from '../api/
 import { clearWorkspace } from '../workspaceStorage'
 
 type State = AuthStatus['state'] | 'checking' | 'unavailable' | 'expired'
-type Notice = 'connection' | 'unavailable' | 'cookies' | 'incorrect' | 'signOutFailed' | 'signOutUnknown'
+export type SessionNotice = 'connection' | 'unavailable' | 'cookies' | 'incorrect' | 'signOutFailed' | 'signOutUnknown'
 type Action = 'initial' | 'status' | 'sync' | 'login' | 'logout'
 
 const channel = new BroadcastChannel('porthole.session')
@@ -15,7 +15,7 @@ let nextCheck: number | undefined
 export const session = reactive({
   state: 'checking' as State,
   prompt: false,
-  notice: undefined as Notice | undefined,
+  notice: undefined as SessionNotice | undefined,
   pending: undefined as 'login' | 'logout' | undefined,
   get busy() {
     return !!current.value

@@ -21,7 +21,7 @@ const busy = computed(() => props.opening === props.path)
 
 <template>
   <li class="location">
-    <button class="open" :aria-label="busy ? t('stopLoading') : undefined" :aria-current="current || undefined"
+    <button class="open" :aria-label="busy ? t('files.stopLoading') : undefined" :aria-current="current || undefined"
             @click="busy ? emit('cancel') : emit('open', path)">
       <span class="symbol" :data-color="favorite?.color">
         <LoaderCircle v-if="busy" :size="23" class="animate-spin" />
@@ -30,7 +30,7 @@ const busy = computed(() => props.opening === props.path)
       <span class="title">
         <bdi>{{ name }}</bdi>
         <span v-if="failure?.target.root === path" class="failed" role="alert">
-          {{ t('folderError.' + failure.error) }}
+          {{ t('files.error.' + failure.error) }}
         </span>
         <slot v-else name="time" />
       </span>

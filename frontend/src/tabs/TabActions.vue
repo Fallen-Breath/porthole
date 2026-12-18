@@ -19,23 +19,23 @@ const index = computed(() => props.tabs.indexOf(props.tab))
 
 <template>
   <div class="tab-actions" @click="emit('dismiss')">
-    <button @click="emit('split', tab)"><Columns2 :size="17" />{{ t('openInOtherPane') }}</button>
+    <button @click="emit('split', tab)"><Columns2 :size="17" />{{ t('workspace.openInOtherPane') }}</button>
     <button @click="emit('pin', tab)">
-      <component :is="tab.pinned ? PinOff : Pin" :size="17" />{{ t(tab.pinned ? 'unpinTab' : 'pinTab') }}
+      <component :is="tab.pinned ? PinOff : Pin" :size="17" />{{ t(tab.pinned ? 'tabs.unpin' : 'tabs.pin') }}
     </button>
     <button :disabled="index === 0" @click="emit('move', tab, index - 1)">
-      <component :is="vertical ? ArrowUp : ArrowLeft" :size="17" />{{ t(vertical ? 'moveUp' : 'moveTabLeft') }}
+      <component :is="vertical ? ArrowUp : ArrowLeft" :size="17" />{{ t(vertical ? 'tabs.moveUp' : 'tabs.moveLeft') }}
     </button>
     <button :disabled="index === tabs.length - 1" @click="emit('move', tab, index + 1)">
-      <component :is="vertical ? ArrowDown : ArrowRight" :size="17" />{{ t(vertical ? 'moveDown' : 'moveTabRight') }}
+      <component :is="vertical ? ArrowDown : ArrowRight" :size="17" />{{ t(vertical ? 'tabs.moveDown' : 'tabs.moveRight') }}
     </button>
     <hr>
-    <button @click="emit('close', tab, 'one')"><X :size="17" />{{ t('closeTab') }}</button>
+    <button @click="emit('close', tab, 'one')"><X :size="17" />{{ t('tabs.close') }}</button>
     <button :disabled="!tabs.some(other => other !== tab && !other.pinned)" @click="emit('close', tab, 'others')">
-      <CopyMinus :size="17" />{{ t('closeOtherTabs') }}
+      <CopyMinus :size="17" />{{ t('tabs.closeOthers') }}
     </button>
     <button :disabled="!tabs.some(other => !other.pinned)" @click="emit('close', tab, 'all')">
-      <ListX :size="17" />{{ t('closeAllTabs') }}
+      <ListX :size="17" />{{ t('tabs.closeAll') }}
     </button>
   </div>
 </template>

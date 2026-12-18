@@ -38,15 +38,15 @@ let view: EditorView
 
 function translations() {
   return [
-    EditorView.contentAttributes.of({ tabindex: '0', 'aria-label': t('source') }),
+    EditorView.contentAttributes.of({ tabindex: '0', 'aria-label': t('reader.source') }),
     EditorState.phrases.of({
-      'Fold line': t('foldLine'),
-      'Unfold line': t('unfoldLine'),
-      'folded code': t('foldedCode'),
-      unfold: t('unfoldLine'),
-      'Folded lines': t('foldedLines'),
-      'Unfolded lines': t('unfoldedLines'),
-      to: t('toLine'),
+      'Fold line': t('reader.editor.foldLine'),
+      'Unfold line': t('reader.editor.unfoldLine'),
+      'folded code': t('reader.editor.foldedCode'),
+      unfold: t('reader.editor.unfoldLine'),
+      'Folded lines': t('reader.editor.foldedLines'),
+      'Unfolded lines': t('reader.editor.unfoldedLines'),
+      to: t('reader.editor.to'),
     }),
   ]
 }

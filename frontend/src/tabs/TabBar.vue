@@ -125,14 +125,14 @@ function drop(event: DragEvent) {
 </script>
 
 <template>
-  <nav ref="bar" class="tab-bar" :aria-label="t('readingTabs')" @wheel="scrollHorizontally"
+  <nav ref="bar" class="tab-bar" :aria-label="t('tabs.title')" @wheel="scrollHorizontally"
        @dragover="dragOver" @drop="drop" @dragend="endDrag">
     <div v-for="({ tab, name, directory, path, missing }, index) in labels" :key="tab.source.path"
          class="tab" :class="{ active: tab === active, before: insertion === index, after: insertion === index + 1 }"
          @contextmenu.prevent="emit('menu', tab, $event)" @keydown="keydown($event, index)">
       <button class="select" :aria-current="tab === active || undefined" :tabindex="tab === active ? 0 : -1"
-              :title="path" :aria-label="missing ? path + ' ' + t('fileMissing') : path"
-              :aria-description="tab.pinned ? t('pinned') : undefined"
+              :title="path" :aria-label="missing ? path + ' ' + t('reader.error.notFound') : path"
+              :aria-description="tab.pinned ? t('tabs.pinned') : undefined"
               @click="emit('select', tab)" @pointerdown="prepareDrag" @dragstart="startDrag($event, tab)">
         <component :is="tab.pinned ? Pin : fileIcon(tab.source.path)" :size="16" class="shrink-0"
                    :class="{ pin: tab.pinned }" />
@@ -141,8 +141,8 @@ function drop(event: DragEvent) {
           <bdi v-if="directory" class="directory">{{ directory }}</bdi>
         </span>
       </button>
-      <button class="close" :tabindex="tab === active ? 0 : -1" :title="t('closeTab')"
-              :aria-label="t('closeTab') + ' ' + path" @click="close($event, tab)">
+      <button class="close" :tabindex="tab === active ? 0 : -1" :title="t('tabs.close')"
+              :aria-label="t('tabs.close') + ' ' + path" @click="close($event, tab)">
         <X :size="15" />
       </button>
     </div>

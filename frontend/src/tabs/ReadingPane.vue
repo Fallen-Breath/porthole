@@ -118,8 +118,8 @@ watch(() => props.group.tabs, tabs => {
                @pointerdown="emit('activate')" @focusin="emit('activate')" @locate="emit('locate')"
                @split="openInOtherPane(group.active)" />
     <div v-else-if="group.active?.source.content && SourceView === null" class="folder-error m-auto justify-center text-center">
-      <span role="alert">{{ t('readerFailed') }}</span>
-      <button @click="reloadPage">{{ t('reloadPage') }}</button>
+      <span role="alert">{{ t('reader.loadFailed') }}</span>
+      <button @click="reloadPage">{{ t('reader.reloadPage') }}</button>
     </div>
     <div v-else-if="group.active && (loading || group.active.source.content)" class="panel-wait m-auto" aria-busy="true">
       <LoaderCircle class="animate-spin" :size="20" />
@@ -127,7 +127,7 @@ watch(() => props.group.tabs, tabs => {
     <div v-else-if="group.active" class="folder-error m-auto justify-center text-center">
       <span v-if="group.active.source.refreshError" role="alert">{{ t(fileError(group.active.source.refreshError)) }}</span>
       <button @click="emit('resume', group.active.source.path)">
-        {{ t(session.state === 'expired' ? 'signInAgain' : 'retry') }}
+        {{ t(session.state === 'expired' ? 'auth.signInAgain' : 'common.retry') }}
       </button>
     </div>
     <FileActionPanel v-if="menu" :name="menu.tab.source.path" :anchor="menu.anchor" @close="menu = undefined">

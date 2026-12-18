@@ -3,7 +3,9 @@ import { CloudOff, LoaderCircle, TriangleAlert, X } from '@lucide/vue'
 import { ref } from 'vue'
 import { useI18n } from 'vue-i18n'
 
-defineProps<{ message: string; busy: boolean }>()
+import type { SessionNotice } from '../auth/session'
+
+defineProps<{ reason: SessionNotice; busy: boolean }>()
 const emit = defineEmits<{ retry: [] }>()
 const { t } = useI18n()
 
@@ -13,14 +15,14 @@ const dismissed = ref(false)
 
 <template>
   <div v-if="!dismissed" class="connection-notice">
-    <component :is="message === 'signOutFailed' ? TriangleAlert : CloudOff"
+    <component :is="reason === 'signOutFailed' ? TriangleAlert : CloudOff"
                class="shrink-0 text-(--warning)" :size="18" aria-hidden="true" />
-    <span role="status">{{ t(message) }}</span>
+    <span role="status">{{ t('auth.notice.' + reason) }}</span>
     <button class="retry relative" :disabled="busy" :aria-busy="busy" @click="emit('retry')">
-      <span :class="{ 'opacity-0': busy }">{{ t('retry') }}</span>
+      <span :class="{ 'opacity-0': busy }">{{ t('common.retry') }}</span>
       <LoaderCircle v-if="busy" class="absolute animate-spin" :size="18" />
     </button>
-    <button class="notice-close" :aria-label="t('close')" @click="dismissed = true">
+    <button class="notice-close" :aria-label="t('common.close')" @click="dismissed = true">
       <X :size="18" />
     </button>
   </div>

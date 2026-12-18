@@ -47,13 +47,13 @@ export function useRecentTime(active: () => boolean) {
 
   function openedTime(openedAt: number) {
     const minutes = Math.floor((now.value - openedAt) / 60_000)
-    if (minutes < 1) return t('justNow')
+    if (minutes < 1) return t('recent.time.justNow')
     if (minutes < 60) return times.value.relative.format(-minutes, 'minute')
     if (openedAt >= calendar.value.today) return times.value.relative.format(-Math.floor(minutes / 60), 'hour')
     const time = times.value.clock.format(openedAt)
-    if (openedAt >= calendar.value.yesterday) return t('yesterdayAt', { time })
+    if (openedAt >= calendar.value.yesterday) return t('recent.time.yesterdayAt', { time })
     if (new Date(openedAt).getFullYear() !== calendar.value.year) return modifiedDate.value.format(openedAt)
-    return t('dateAtTime', { date: times.value.monthDay.format(openedAt), time })
+    return t('recent.time.dateAtTime', { date: times.value.monthDay.format(openedAt), time })
   }
 
   return { openedTime, times }

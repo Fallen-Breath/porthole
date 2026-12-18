@@ -23,9 +23,9 @@ const { t } = useI18n()
 const trigger = useTemplateRef('trigger')
 const expanded = ref(false)
 const groups = computed(() => [
-  { title: 'favorites', list: props.favorites, error: 'loadFavoritesFailed', items: props.favorites.items },
+  { title: 'favorites.title', list: props.favorites, error: 'favorites.loadFailed', items: props.favorites.items },
   {
-    title: 'recent', list: props.recent, error: 'loadRecentFailed',
+    title: 'recent.folders.title', list: props.recent, error: 'recent.folders.loadFailed',
     items: props.recent.items?.filter(item => !props.favorites.byPath.has(item.path)),
   },
 ])
@@ -53,22 +53,23 @@ function toggle(open: boolean) {
 <template>
   <PopoverRoot :open="expanded" @update:open="toggle">
     <PopoverTrigger as-child>
-      <button ref="trigger" class="switch-folder" :title="t('switchFolder')">
+      <button ref="trigger" class="switch-folder" :title="t('home.switchFolder')">
         <span><slot /></span>
         <ChevronDown :size="17" />
       </button>
     </PopoverTrigger>
     <PopoverPortal>
       <PopoverContent class="workspace-popover directory-switcher" align="start" :side-offset="4" :collision-padding="8"
-                      :aria-label="t('switchFolder')">
+                      :aria-label="t('home.switchFolder')">
         <button class="toolbar-button choose" @click="choose">
-          <FolderOpen :size="18" />{{ t('openOtherFolder') }}
+          <FolderOpen :size="18" />{{ t('home.openOtherFolder') }}
         </button>
         <div class="shortcuts">
-          <template v-for="{ title, list, error, items } in groups" :key="title">
+          <template v-for="({ title, list, error, items }, index) in groups" :key="index">
             <h3 v-if="items?.length || list.loadFailed">{{ t(title) }}</h3>
             <div v-if="list.loadFailed" class="folder-error" role="alert">
-              {{ t(list.items ? 'refreshFailed' : error) }} <button @click="list.load">{{ t('retry') }}</button>
+              {{ t(list.items ? 'common.refreshFailed' : error) }}
+              <button @click="list.load">{{ t('common.retry') }}</button>
             </div>
             <ul v-if="items?.length" class="density-aware">
               <LocationRow v-for="{ path } in items" :key="path" class="shortcut"
