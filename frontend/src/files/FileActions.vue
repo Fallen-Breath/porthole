@@ -1,5 +1,8 @@
 <script setup lang="ts">
-import { ArrowRight, Check, Columns2, Copy, Download, ExternalLink, LoaderCircle } from '@lucide/vue'
+import {
+  ArrowRight, Check, Columns2, Download, ExternalLink, FileSymlink, FileText, Folder, FolderRoot,
+  FolderTree, Link, LoaderCircle, MapPin,
+} from '@lucide/vue'
 import { computed, nextTick, ref, useTemplateRef, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
 
@@ -31,18 +34,22 @@ const size = computed(() => {
   return bytes === undefined ? '' : formatSize(bytes)
 })
 const paths = [
-  { kind: folder ? 'folderName' : 'fileName', value: name },
-  { kind: 'absolute', value: absolutePath(props.location) },
-  { kind: 'relative', value: props.location.path },
+  { kind: folder ? 'folderName' : 'fileName', icon: folder ? Folder : FileText, value: name },
+  { kind: 'absolute', icon: FolderRoot, value: absolutePath(props.location) },
+  { kind: 'relative', icon: FolderTree, value: props.location.path },
 ]
-if (props.item?.link?.target) paths.push({ kind: 'target', value: props.item.link.target })
+if (props.item?.link?.target) paths.push({ kind: 'target', icon: FileSymlink, value: props.item.link.target })
 const url = computed(() => file.value ? fileLink(props.location) : '')
 const copies = computed(() => {
-  const items = paths.map(({ kind, value }) => ({ kind, value, preview: displayPath(value) }))
-  if (url.value) items.push({ kind: 'fileLink', value: url.value, preview: '' })
+  const items = paths.map(item => ({ ...item, preview: displayPath(item.value) }))
+  if (url.value) {
+    const preview = decodeURI(url.value.replace(/\/\/.*&file=/, '//…&file='))
+    items.push({ kind: 'fileLink', icon: Link, value: url.value, preview: displayPath(preview) })
+  }
   if (props.position) {
     items.push({
       kind: 'positionLink',
+      icon: MapPin,
       value: fileLink(props.location, props.position),
       preview: t('reader.position', props.position),
     })
@@ -118,12 +125,14 @@ watch([downloading, () => session.state], async ([active, state], _, onCleanup) 
     <a v-if="url" class="action" :href="url" target="_blank" rel="noopener" @click="emit('close')">
       <ExternalLink :size="17" />{{ t('workspace.openInBrowserTab') }}
     </a>
-    <button v-for="{ kind, value, preview } in copies" :key="kind" class="action"
-            :aria-label="t('files.copy.' + kind)" @click="copy(kind, value)">
+    <h3 class="copy-title">{{ t('files.copy.title') }}</h3>
+    <button v-for="{ kind, icon, value, preview } in copies" :key="kind" class="action"
+            :aria-label="t('files.copy.action', { item: t('files.copy.' + kind) })"
+            :title="kind === 'fileLink' ? value : preview" @click="copy(kind, value)">
       <Check v-if="copied === kind" :size="17" class="text-(--accent)" />
-      <Copy v-else :size="17" />
+      <component :is="icon" v-else :size="17" />
       <span>{{ t('files.copy.' + kind) }}</span>
-      <span v-if="preview" class="preview" :class="{ target: kind === 'target' }" :title="preview">
+      <span class="preview" :class="{ target: kind === 'target' }">
         <bdi>{{ preview }}</bdi>
       </span>
     </button>
@@ -186,6 +195,19 @@ bdi {
   flex: none;
 }
 
+.copy-title {
+  margin-inline: 12px;
+  padding-block: var(--control-padding) 2px;
+  color: var(--muted);
+  font-size: 14px;
+  font-weight: 600;
+}
+
+.action + .copy-title {
+  margin-top: 4px;
+  border-top: 1px solid var(--border);
+}
+
 .preview {
   min-width: 0;
   margin-left: auto;
@@ -236,7 +258,17 @@ a.action:focus-visible {
 }
 
 .download {
+  position: relative;
+  margin-top: 5px;
   color: var(--accent);
+}
+
+.download::before {
+  content: '';
+  position: absolute;
+  inset: -3px 12px auto;
+  height: 1px;
+  background: var(--border);
 }
 
 .action-popover .action {
@@ -250,16 +282,13 @@ a.action:focus-visible {
   font-size: 12px;
 }
 
-.action-popover .download {
-  position: relative;
-  margin-top: 5px;
+.action-popover .copy-title {
+  margin-inline: 8px;
+  padding-inline: 2px;
+  font-size: 13px;
 }
 
 .action-popover .download::before {
-  content: '';
-  position: absolute;
-  inset: -3px 8px auto;
-  height: 1px;
-  background: var(--border);
+  inset-inline: 8px;
 }
 </style>
