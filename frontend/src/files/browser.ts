@@ -21,7 +21,7 @@ interface LocateTarget {
   path: string
   cursor: string
   saved?: BrowserSnapshot
-  onLocated?: () => void
+  onLocated?: (directoryPath: string) => void
 }
 
 export interface BrowserSnapshot {
@@ -209,11 +209,11 @@ export function useFileBrowser(initial: Directory, onNavigate: (path: string) =>
     branches.clear()
   })
 
-  function locate(path: string, onLocated?: () => void) {
+  function locate(path: string, onLocated?: (directoryPath: string) => void) {
     reveal({ kind: 'file', path, cursor: path, onLocated })
   }
 
-  function restoreDirectory(path: string, cursor: string, onLocated: () => void) {
+  function restoreDirectory(path: string, cursor: string, onLocated: (directoryPath: string) => void) {
     reveal({ kind: 'directory', path, cursor, onLocated })
   }
 
@@ -260,13 +260,14 @@ export function useFileBrowser(initial: Directory, onNavigate: (path: string) =>
     if (!branches.has(path)) return readBranch(path)
 
     locating = undefined
+    // The workspace needs the old path and cursor when recording a new visit.
+    target.onLocated?.(path)
     if (view.value === 'tree') {
       current.value = path
       cursor.value = target.cursor || path
     } else {
       showList(path, target.cursor)
     }
-    target.onLocated?.()
   }
 
   function stopLocating() {

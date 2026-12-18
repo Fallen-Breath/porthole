@@ -165,7 +165,7 @@ function cancelRecent(path?: string) {
 
 function manageRecent() {
   for (const pane of panes) {
-    if (pane.pending) pane.cancel()
+    if (isOpening(pane)) pane.cancel()
   }
 }
 
@@ -320,12 +320,11 @@ function back(path = source.value?.path) {
 }
 
 function locateSource() {
-  const previous = directory.value.path
   const switched = !wide.value
   chooseDirectory()
   showList(true)
-  locate(source.value!.path, () => {
-    if (switched || (view.value === 'list' && previous !== directory.value.path)) recordDirectory()
+  locate(source.value!.path, path => {
+    if (switched || (view.value === 'list' && path !== directory.value.path)) recordDirectory(path)
   })
 }
 
@@ -434,14 +433,6 @@ function traverse(visit: Visit, delta: number) {
 }
 
 onMounted(() => {
-  // Only a change of visible tab initiates a read. Failure or dismissal leaves retry to the user.
-  for (const pane of panes) {
-    watch(() => readingVisible.value && (split.value || current.value === pane) ? pane.group.active : undefined,
-      tab => {
-        if (tab && !tab.source.content && !pane.pending) pane.open({ path: tab.source.path, from: 'resume' })
-      }, { immediate: true })
-  }
-
   if (navigation.displayed && saved) {
     resume(saved.browser, offset => {
       const scrolled = view.value === 'tree' && list.value?.scrollTop()
@@ -459,6 +450,14 @@ onMounted(() => {
       },
     })
   } else recordDirectory()
+
+  // Give links and history priority. Only a change of visible tab triggers another automatic read.
+  for (const pane of panes) {
+    watch(() => readingVisible.value && (split.value || current.value === pane) ? pane.group.active : undefined,
+      tab => {
+        if (tab && !tab.source.content && !pane.pending) pane.open({ path: tab.source.path, from: 'resume' })
+      }, { immediate: true })
+  }
 })
 
 // Rotating or switching moves the button to the other pane's header.
