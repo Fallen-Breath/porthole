@@ -11,6 +11,7 @@ import (
 	"github.com/Fallen-Breath/porthole/backend/internal/auth"
 	"github.com/Fallen-Breath/porthole/backend/internal/files"
 	"github.com/Fallen-Breath/porthole/backend/internal/locations"
+	"github.com/Fallen-Breath/porthole/backend/internal/web"
 )
 
 func main() {
@@ -43,13 +44,13 @@ func run() error {
 		return err
 	}
 
-	var web *os.Root
+	var webRoot *os.Root
 	if paths.webDir != "" {
-		web, err = openWebRoot(paths.webDir, paths.configFile, dataDir)
+		webRoot, err = openWebRoot(paths.webDir, paths.configFile, dataDir)
 		if err != nil {
 			return err
 		}
-		defer web.Close()
+		defer webRoot.Close()
 	}
 
 	db, closeDB, err := openDatabase(dataDir)
@@ -79,8 +80,8 @@ func run() error {
 	api := auth.NewHandler(db, cfg.Auth, protected)
 	mux := http.NewServeMux()
 	mux.Handle("/api/", api)
-	if web != nil {
-		mux.Handle("/", webHandler(web, api, cfg.InstanceName))
+	if webRoot != nil {
+		mux.Handle("/", web.NewHandler(webRoot, api, cfg.InstanceName))
 	}
 
 	slog.Info("Starting Porthole", "addr", listener.Addr(), "dataDir", dataDir, "authEnabled", cfg.Auth.Enabled)

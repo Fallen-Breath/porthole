@@ -1,4 +1,4 @@
-package main
+package web
 
 import (
 	"bytes"
@@ -16,7 +16,7 @@ import (
 	"github.com/Fallen-Breath/porthole/backend/internal/auth"
 )
 
-func webHandler(web *os.Root, api *auth.Handler, instanceName string) http.Handler {
+func NewHandler(web *os.Root, api *auth.Handler, instanceName string) http.Handler {
 	var nameAttr string
 	if instanceName != "" {
 		nameAttr = ` data-porthole-instance-name="` + html.EscapeString(instanceName) + `"`
