@@ -10,7 +10,7 @@ import type { ReadingPosition, ViewPosition } from './editor'
 
 export const wrap = preference('porthole.reader.wrap', [true, false], true)
 
-export type OpenFile = { path: string; item?: DirectoryEntry } & (
+export type OpenFile = { path: string; item?: DirectoryEntry; retrying?: boolean } & (
   | { from: 'files' | 'recent' | 'tab'; retry: () => void }
   | { from: 'refresh' }
   | { from: 'resume' }
@@ -138,7 +138,9 @@ export function useFileOpening(
       } else if (from === 'recent' && recentVisible.value) {
         recentFailure.value = { path, message }
       } else if (from === 'navigation') {
-        notices.show(navigationKey, { path: displayPath(path), message, retry: () => open(target) })
+        notices.show(navigationKey, {
+          path: displayPath(path), message, retry: () => open({ ...target, retrying: true }),
+        })
       } else notices.show(noticeKey, { path: displayPath(path), message, retry: target.retry })
     } catch (error) {
       if (!signal.aborted) throw error

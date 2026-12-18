@@ -26,7 +26,7 @@ const checking = computed(() => session.state === 'checking' && !showLogin.value
   <template v-else-if="active">
     <ToastProvider disable-swipe :label="t('notices.title')">
       <RouterView />
-      <NoticeStack />
+      <NoticeStack id="page-notices" />
     </ToastProvider>
     <DialogRoot v-if="session.prompt" open @update:open="session.closePrompt()">
       <DialogPortal>

@@ -52,7 +52,7 @@ export default {
       connection: '无法连接到 Porthole',
       unavailable: '服务暂不可用',
       signOutFailed: '退出失败',
-      signOutUnknown: '未能确认退出',
+      signOutUnknown: '退出未完成',
     },
   },
 

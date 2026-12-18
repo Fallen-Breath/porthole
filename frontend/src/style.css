@@ -3,10 +3,12 @@
 :root {
   color-scheme: light;
   --control-size: 44px;
+  --page-nav-height: 47px;
   --control-padding: 10px;
   --row-padding: 12px;
   --page: #f3f7fc;
   --surface: #fff;
+  --notice-bg: #fcfdff;
   --ink: #122847;
   --muted: #516782;
   --subtle: #647894;
@@ -36,6 +38,7 @@
   color-scheme: dark;
   --page: #0f1828;
   --surface: #172338;
+  --notice-bg: #253955;
   --ink: #e6efff;
   --muted: #adc1dc;
   --subtle: #97acca;
@@ -309,6 +312,21 @@ main.panel-wait {
   padding: 8px 18px;
   color: var(--error);
   font-size: 14px;
+}
+
+.notice-card {
+  display: flex;
+  align-items: center;
+  flex: none;
+  max-width: 100%;
+  padding: 4px 4px 4px 14px;
+  border: 1px solid var(--input-border);
+  border-radius: 14px;
+  background: var(--notice-bg);
+  box-shadow: 0 5px 18px #102e5526, 0 1px 4px #102e5514;
+  color: var(--ink);
+  font-size: 14px;
+  pointer-events: auto;
 }
 
 .folder-error button, .retry, .notice-close {

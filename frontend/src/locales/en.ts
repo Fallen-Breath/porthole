@@ -52,7 +52,7 @@ export default {
       connection: 'Cannot reach Porthole',
       unavailable: 'Service unavailable',
       signOutFailed: 'Sign out failed',
-      signOutUnknown: 'Could not confirm sign out',
+      signOutUnknown: 'Sign out interrupted',
     },
   },
 

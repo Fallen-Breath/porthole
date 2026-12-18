@@ -1,10 +1,11 @@
 <script setup lang="ts">
-import { ChevronUp, LoaderCircle, TriangleAlert, X } from '@lucide/vue'
+import { ChevronUp, TriangleAlert, X } from '@lucide/vue'
 import { ToastClose, ToastRoot, ToastViewport, useToastManager } from 'reka-ui'
 import { computed, watchEffect } from 'vue'
 import { useI18n } from 'vue-i18n'
 
 import type { Notice } from '.'
+import RetryButton from './RetryButton.vue'
 
 defineProps<{ local?: boolean }>()
 const { t } = useI18n()
@@ -36,68 +37,79 @@ function toggle(event: MouseEvent) {
 </script>
 
 <template>
-  <ToastViewport class="notices" :class="{ local }" :label="t('notices.title')" />
-  <ToastRoot v-for="toast in toasts" :key="toast.id" :toast="toast" @escape-key-down.prevent="close(toast.id)"
-             class="notice" :class="{ front: toast.id === open[0]?.id }">
-    <template v-if="toast.data">
-      <TriangleAlert class="warning shrink-0" :size="18" aria-hidden="true" />
-      <div class="message">
-        <i18n-t v-if="toast.data.name" :keypath="toast.data.message" scope="global">
-          <template #name><bdi>{{ toast.data.name }}</bdi></template>
-        </i18n-t>
-        <template v-else>{{ t(toast.data.message) }}</template>
-        <bdi v-if="toast.data.path" class="path">{{ toast.data.path }}</bdi>
-      </div>
-      <button v-if="toast.data.retry" class="retry" :disabled="toast.status === 'loading'"
-              :aria-label="t('common.retry')" :aria-busy="toast.status === 'loading'"
-              @click="retry(toast.id, toast.data.retry)">
-        <LoaderCircle v-if="toast.status === 'loading'" class="animate-spin" :size="18" />
-        <template v-else>{{ t('common.retry') }}</template>
-      </button>
-      <button v-if="open.length > 1 && toast.id === open[0]?.id" class="count"
-              :aria-label="t('notices.toggle', { count: open.length })"
-              @pointerdown.prevent @click="toggle">
-        {{ open.length }}<ChevronUp :size="15" />
-      </button>
-      <ToastClose class="notice-close" :aria-label="t('common.close')"><X :size="18" /></ToastClose>
-    </template>
-  </ToastRoot>
+  <div class="notice-area density-aware" :class="{ local }">
+    <ToastViewport class="notices" :label="t('notices.title')" />
+    <ToastRoot v-for="toast in toasts" :key="toast.id" :toast="toast" @escape-key-down.prevent="close(toast.id)"
+               class="notice-card notice" :class="{ front: toast.id === open[0]?.id }">
+      <template v-if="toast.data">
+        <TriangleAlert class="warning shrink-0" :size="18" aria-hidden="true" />
+        <div class="message">
+          <i18n-t v-if="toast.data.name" :keypath="toast.data.message" scope="global">
+            <template #name><bdi>{{ toast.data.name }}</bdi></template>
+          </i18n-t>
+          <template v-else>{{ t(toast.data.message) }}</template>
+          <bdi v-if="toast.data.path" class="path">{{ toast.data.path }}</bdi>
+        </div>
+        <RetryButton v-if="toast.data.retry" :busy="toast.status === 'loading'"
+                     @click="retry(toast.id, toast.data.retry)" />
+        <button v-if="open.length > 1 && toast.id === open[0]?.id" class="count"
+                :aria-label="t('notices.toggle', { count: open.length })"
+                @pointerdown.prevent @click="toggle">
+          {{ open.length }}<ChevronUp :size="15" />
+        </button>
+        <ToastClose class="notice-close" :aria-label="t('common.close')"><X :size="18" /></ToastClose>
+      </template>
+    </ToastRoot>
+  </div>
 </template>
 
 <style>
-.notices {
-  --notice-bg: #fcfdff;
-  --notice-warning: #a25908;
-  --notice-bottom: max(12px, env(safe-area-inset-bottom));
+.notice-area {
+  --notice-bottom: calc(env(safe-area-inset-bottom) + 12px + var(--nav-height, 0px) + var(--tools-height, 0px));
   position: fixed;
   z-index: 10;
   bottom: var(--notice-bottom);
   left: 50%;
   transform: translateX(-50%);
   width: min(440px, 100% - 24px);
+  max-height: calc(100% - var(--notice-bottom) - 12px);
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  pointer-events: none;
+}
+
+.notice-area.local {
+  position: absolute;
+  --notice-bottom: 12px;
+}
+
+.browser.narrow ~ .notice-area {
+  --nav-height: var(--page-nav-height);
+}
+
+.browser:has(.reader-tools .tools) ~ .notice-area {
+  --tools-height: calc(var(--control-size) + 1px);
+}
+
+/* Let the toast viewport shrink above any file loads on short screens. */
+.notice-area > [role="region"] {
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+}
+
+.notices {
+  position: relative;
   display: flex;
   flex-direction: column-reverse;
   gap: 8px;
   align-items: center;
-  pointer-events: none;
+  --notice-warning: #a25908;
 }
 
 html[data-theme="dark"] .notices {
-  --notice-bg: #253955;
   --notice-warning: #ffd79a;
-}
-
-.notices.local {
-  position: absolute;
-}
-
-/* Leave room for navigation and one row of reader or loading controls. */
-.browser.narrow ~ * .notices {
-  --notice-bottom: calc(env(safe-area-inset-bottom) + 56px);
-}
-
-.browser.narrow:has(.reader-tools .tools, .openings) ~ * .notices {
-  --notice-bottom: calc(env(safe-area-inset-bottom) + 102px);
 }
 
 .notices[data-expanded]:has(.count) {
@@ -106,7 +118,6 @@ html[data-theme="dark"] .notices {
 
 @media (max-height: 540px) {
   .notices[data-expanded]:has(.count) {
-    max-height: calc(100% - var(--notice-bottom) - 12px);
     overflow-y: auto;
     overscroll-behavior: contain;
     scrollbar-width: thin;
@@ -114,21 +125,9 @@ html[data-theme="dark"] .notices {
 }
 
 .notice {
-  display: flex;
-  align-items: center;
-  flex: none;
   order: var(--reka-toast-index);
   z-index: calc(4 - var(--reka-toast-index));
   width: 100%;
-  max-width: 100%;
-  padding: 4px 4px 4px 14px;
-  border: 1px solid var(--input-border);
-  border-radius: 14px;
-  background: var(--notice-bg);
-  box-shadow: 0 5px 18px #102e5526, 0 1px 4px #102e5514;
-  color: var(--ink);
-  font-size: 14px;
-  pointer-events: auto;
   outline-offset: -3px;
 }
 

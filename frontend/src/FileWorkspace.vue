@@ -341,11 +341,11 @@ function showRecent() {
 }
 
 function openPath(pane: Pane, path: string, from: 'files' | 'recent' | 'tab', item?: DirectoryEntry) {
-  function choose() {
+  function choose(retrying = false) {
     cancelArrival()
     if (pane !== current.value) solo.value = false
     activate(pane)
-    pane.open({ path, item, from, retry: choose })
+    pane.open({ path, item, from, retrying, retry: () => choose(true) })
   }
   choose()
 }
@@ -563,13 +563,14 @@ function followButton(event: MouseEvent, selector: string) {
       </SplitterPanel>
     </SplitterGroup>
 
-    <div v-if="opening.length" class="openings">
-      <div v-for="pane in opening" :key="pane.index" class="opening" role="status">
-        <LoaderCircle class="shrink-0 animate-spin" :size="16" />
+    <Teleport defer to="#page-notices">
+      <div v-for="pane in opening" :key="pane.index" class="notice-card opening" role="status"
+           :class="{ delayed: !pane.pending!.retrying }">
+        <LoaderCircle class="shrink-0 animate-spin" :size="18" />
         <bdi>{{ displayPath(pane.pending!.path) }}</bdi>
-        <button class="toolbar-button" :aria-label="t('files.stopLoading')" @click="pane.cancel"><X :size="17" /></button>
+        <button class="notice-close" :aria-label="t('files.stopLoading')" @click="pane.cancel"><X :size="18" /></button>
       </div>
-    </div>
+    </Teleport>
     <nav v-if="!wide" class="pages">
       <button :aria-current="page === 'files' ? 'page' : undefined" @click="files()">
         <Files :size="19" />{{ t('files.title') }}
@@ -736,33 +737,22 @@ h2 {
   scrollbar-width: none;
 }
 
-.openings {
-  position: absolute;
-  bottom: 54px;
-  display: flex;
-  flex-direction: column;
-  gap: 6px;
+.opening {
+  gap: 8px;
   align-self: center;
-  max-width: min(440px, 92%);
 }
 
-.opening {
-  display: flex;
-  align-items: center;
-  gap: 10px;
-  align-self: center;
-  max-width: 100%;
-  padding-left: 16px;
-  border: 1px solid var(--border);
-  border-radius: 12px;
-  box-shadow: var(--shadow);
-  background: var(--surface);
-  font-size: 14px;
-  animation: show-wait 60ms 120ms backwards;
+.opening.delayed {
+  animation: show-opening 60ms 120ms backwards;
+}
+
+@keyframes show-opening {
+  from { visibility: hidden; opacity: 0; }
 }
 
 .pages {
   display: flex;
+  min-height: var(--page-nav-height);
   border-top: 1px solid var(--border);
 }
 
@@ -772,7 +762,6 @@ h2 {
   gap: 8px;
   align-items: center;
   justify-content: center;
-  min-height: calc(var(--control-size) + 2px);
   color: var(--muted);
   font-size: 14px;
   font-weight: 550;
