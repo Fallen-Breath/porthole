@@ -1,4 +1,4 @@
-package gitreview
+package git
 
 import (
 	"bufio"
@@ -114,6 +114,9 @@ func (s *statusQuery) staged(commit string, add func(change) error) error {
 		return err
 	}
 	for _, path := range slices.Sorted(maps.Keys(entries)) {
+		if err := s.ctx.Err(); err != nil {
+			return err
+		}
 		if err := add(entries[path]); err != nil {
 			return err
 		}

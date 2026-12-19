@@ -137,6 +137,7 @@ export default {
 
   git: {
     changes: 'Changes',
+    temporary: 'Temporary component',
     choose: 'Repositories',
     parent: 'Parent repository',
     associate: 'Link',
@@ -202,6 +203,9 @@ export default {
     error: {
       metadata: 'Could not identify the repository',
       gitMissing: 'Git is unavailable on the server',
+      gitVersion: 'The server needs Git 2.30 or later',
+      busy: 'Server busy',
+      timeout: 'Loading changes timed out',
       ownership: 'Git refused access because another user owns this repository',
       wildcard: 'A folder named * would grant trust to other repositories',
       configFailed: 'Could not add the exception',

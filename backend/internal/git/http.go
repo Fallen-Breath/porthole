@@ -1,6 +1,7 @@
-package gitreview
+package git
 
 import (
+	"context"
 	"database/sql"
 	"encoding/json/v2"
 	"errors"
@@ -8,6 +9,7 @@ import (
 	"mime"
 	"net/http"
 	"net/url"
+	"time"
 
 	"github.com/Fallen-Breath/porthole/backend/internal/response"
 )
@@ -129,17 +131,26 @@ func (s *service) status(w http.ResponseWriter, r *http.Request) {
 
 	var stream *response.JSONStream
 	var incomplete bool
-	err = s.run(r.Context(), path, root, s.slots, func(q *query) error {
+	err = s.run(r.Context(), path, root, s.slots, statusTimeout, func(q *query) error {
 		info, err := q.readHead()
 		if err != nil {
 			return err
 		}
 		stream = response.NewJSONStream(w, r)
-		if err := stream.Send(statusBatch{Head: &info}); err != nil {
+		// Interrupt a blocked batch on revocation or timeout. Between batches
+		// the connection can still deliver the reason the query ended.
+		send := func(batch statusBatch) error {
+			if err := q.ctx.Err(); err != nil {
+				return err
+			}
+			defer response.InterruptWritesOnCancel(w, q.ctx)()
+			return stream.Send(batch)
+		}
+		if err := send(statusBatch{Head: &info}); err != nil {
 			return err
 		}
 		incomplete, err = q.readStatus(info.Commit, func(changes []change) error {
-			return stream.Send(statusBatch{Changes: changes})
+			return send(statusBatch{Changes: changes})
 		})
 		return err
 	})
@@ -150,11 +161,15 @@ func (s *service) status(w http.ResponseWriter, r *http.Request) {
 			end = "untrusted"
 		case errors.Is(err, errChanged):
 			end = "changed"
+		case errors.Is(err, context.DeadlineExceeded):
+			end = "timeout"
 		case err != nil:
 			end = "readFailed"
 		case incomplete:
 			end = "incomplete"
 		}
+		// The query has already released its slot and cancellation handler.
+		http.NewResponseController(w).SetWriteDeadline(time.Now().Add(15 * time.Second))
 		if err := stream.Send(statusBatch{End: end}); err != nil {
 			panic(http.ErrAbortHandler)
 		}
@@ -166,8 +181,14 @@ func (s *service) status(w http.ResponseWriter, r *http.Request) {
 		w.WriteHeader(http.StatusForbidden)
 	case errors.Is(err, errChanged):
 		w.WriteHeader(http.StatusConflict)
+	case errors.Is(err, errBusy):
+		response.WriteJSON(w, r, http.StatusServiceUnavailable, "busy")
+	case errors.Is(err, context.DeadlineExceeded):
+		response.WriteJSON(w, r, http.StatusServiceUnavailable, "timeout")
 	case errors.Is(err, errGitMissing):
 		response.WriteJSON(w, r, http.StatusServiceUnavailable, "gitMissing")
+	case errors.Is(err, errGitVersion):
+		response.WriteJSON(w, r, http.StatusServiceUnavailable, "gitVersion")
 	case errors.Is(err, errOwnership):
 		response.WriteJSON(w, r, http.StatusForbidden, "ownership")
 	default:
@@ -187,7 +208,7 @@ func (s *service) addSafeDirectory(w http.ResponseWriter, r *http.Request) {
 		w.WriteHeader(http.StatusBadRequest)
 		return
 	}
-	err := s.run(r.Context(), req.Path, req.Root, s.configSlot, (*query).addSafeDirectory)
+	err := s.run(r.Context(), req.Path, req.Root, s.configSlot, configTimeout, (*query).addSafeDirectory)
 	switch {
 	case err == nil:
 		w.WriteHeader(http.StatusNoContent)
@@ -197,6 +218,8 @@ func (s *service) addSafeDirectory(w http.ResponseWriter, r *http.Request) {
 		w.WriteHeader(http.StatusConflict)
 	case errors.Is(err, errWildcard):
 		w.WriteHeader(http.StatusUnprocessableEntity)
+	case errors.Is(err, context.DeadlineExceeded):
+		w.WriteHeader(http.StatusGatewayTimeout)
 	default:
 		w.WriteHeader(http.StatusServiceUnavailable)
 	}

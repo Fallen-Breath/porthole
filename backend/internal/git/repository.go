@@ -1,4 +1,4 @@
-package gitreview
+package git
 
 import (
 	"context"

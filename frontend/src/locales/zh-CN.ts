@@ -137,6 +137,7 @@ export default {
 
   git: {
     changes: '变更',
+    temporary: '临时组件',
     choose: '仓库',
     parent: '上级仓库',
     associate: '关联',
@@ -202,6 +203,9 @@ export default {
     error: {
       metadata: '无法识别仓库',
       gitMissing: '服务器上的 Git 不可用',
+      gitVersion: '服务器需要 Git 2.30 或更高版本',
+      busy: '服务器繁忙',
+      timeout: '读取变更超时',
       ownership: '仓库属于其他用户，Git 拒绝读取',
       wildcard: '目录名为 *，添加例外会扩大信任范围',
       configFailed: '无法添加例外',

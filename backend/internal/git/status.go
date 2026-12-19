@@ -1,4 +1,4 @@
-package gitreview
+package git
 
 import (
 	"bufio"
@@ -167,6 +167,13 @@ func (s *statusQuery) records(args []string, visit func(*bufio.Scanner) error) e
 	out, err := cmd.StdoutPipe()
 	if err != nil {
 		return err
+	}
+	// Scan precedes Wait. Close our read end on cancellation even if a
+	// helper outside the process group is still holding the write end.
+	kill := cmd.Cancel
+	cmd.Cancel = func() error {
+		out.Close()
+		return kill()
 	}
 	if err := cmd.Start(); err != nil {
 		return err

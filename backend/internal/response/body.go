@@ -2,12 +2,14 @@ package response
 
 import (
 	"compress/gzip"
+	"context"
 	"encoding/json/jsontext"
 	"encoding/json/v2"
 	"io"
 	"net/http"
 	"strconv"
 	"sync"
+	"time"
 )
 
 const gzipThreshold = 1 << 10
@@ -16,6 +18,20 @@ var gzipWriters = sync.Pool{New: func() any {
 	w, _ := gzip.NewWriterLevel(io.Discard, gzip.BestSpeed)
 	return w
 }}
+
+// Stop watching before normal context cleanup or reuse of the connection.
+func InterruptWritesOnCancel(w http.ResponseWriter, ctx context.Context) func() {
+	done := make(chan struct{})
+	stop := context.AfterFunc(ctx, func() {
+		http.NewResponseController(w).SetWriteDeadline(time.Now())
+		close(done)
+	})
+	return func() {
+		if !stop() {
+			<-done
+		}
+	}
+}
 
 func WriteBytes(w http.ResponseWriter, r *http.Request, data []byte) {
 	writer := gzipThresholdWriter{w: w, r: r, status: http.StatusOK, pending: data}

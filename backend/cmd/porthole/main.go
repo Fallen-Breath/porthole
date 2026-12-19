@@ -10,7 +10,7 @@ import (
 
 	"github.com/Fallen-Breath/porthole/backend/internal/auth"
 	"github.com/Fallen-Breath/porthole/backend/internal/files"
-	"github.com/Fallen-Breath/porthole/backend/internal/gitreview"
+	"github.com/Fallen-Breath/porthole/backend/internal/git"
 	"github.com/Fallen-Breath/porthole/backend/internal/locations"
 	"github.com/Fallen-Breath/porthole/backend/internal/web"
 )
@@ -78,7 +78,7 @@ func run() error {
 	if err := locations.Register(protected, db); err != nil {
 		return fmt.Errorf("initialize favorites and recent locations: %w", err)
 	}
-	if err := gitreview.Register(protected, db); err != nil {
+	if err := git.Register(protected, db); err != nil {
 		return fmt.Errorf("initialize Git review: %w", err)
 	}
 	api := auth.NewHandler(db, cfg.Auth, protected)

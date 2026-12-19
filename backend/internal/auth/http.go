@@ -207,16 +207,7 @@ func (h *Handler) requireSession(next http.Handler) http.Handler {
 // Run inside requireSession so normal session cleanup cannot interrupt a later response.
 func interruptWritesOnCancel(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		done := make(chan struct{})
-		stop := context.AfterFunc(r.Context(), func() {
-			http.NewResponseController(w).SetWriteDeadline(time.Now())
-			close(done)
-		})
-		defer func() {
-			if !stop() {
-				<-done
-			}
-		}()
+		defer response.InterruptWritesOnCancel(w, r.Context())()
 		next.ServeHTTP(w, r)
 	})
 }

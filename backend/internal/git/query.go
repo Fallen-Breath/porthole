@@ -1,17 +1,28 @@
-package gitreview
+package git
 
 import (
 	"context"
 	"errors"
+	"time"
 )
 
-var errUntrusted = errors.New("repository is not trusted")
+const (
+	maxQueries    = 64 // Includes queued work across all browser tabs.
+	statusTimeout = 2 * time.Minute
+	configTimeout = 10 * time.Second
+)
+
+var (
+	errUntrusted = errors.New("repository is not trusted")
+	errBusy      = errors.New("too many Git queries")
+)
 
 type query struct {
-	path   string
-	tree   worktree
-	ctx    context.Context
-	cancel context.CancelCauseFunc
+	program string
+	path    string
+	tree    worktree
+	ctx     context.Context
+	cancel  context.CancelCauseFunc
 }
 
 func (s *service) begin(ctx context.Context, path, root string) (*query, error) {
@@ -24,13 +35,19 @@ func (s *service) begin(ctx context.Context, path, root string) (*query, error) 
 	if !s.trusted.allows(tree) {
 		return nil, errUntrusted
 	}
+	if len(s.active) >= maxQueries {
+		return nil, errBusy
+	}
 	ctx, cancel := context.WithCancelCause(ctx)
 	q := &query{path: path, tree: tree, ctx: ctx, cancel: cancel}
 	s.active[q] = struct{}{}
 	return q, nil
 }
 
-func (s *service) run(ctx context.Context, path, root string, slots chan struct{}, execute func(*query) error) error {
+func (s *service) run(ctx context.Context, path, root string, slots chan struct{}, timeout time.Duration, execute func(*query) error) error {
+	// Queueing and all subprocesses share the same deadline.
+	ctx, cancel := context.WithTimeout(ctx, timeout)
+	defer cancel()
 	q, err := s.begin(ctx, path, root)
 	if err != nil {
 		return err
@@ -48,7 +65,10 @@ func (s *service) run(ctx context.Context, path, root string, slots chan struct{
 	case <-q.ctx.Done():
 		return context.Cause(q.ctx)
 	}
-	err = execute(q)
+	q.program, err = s.findGit(q.ctx)
+	if err == nil {
+		err = execute(q)
+	}
 	if cause := context.Cause(q.ctx); cause != nil {
 		return cause
 	}

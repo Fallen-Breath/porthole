@@ -1,4 +1,4 @@
-package gitreview
+package git
 
 import (
 	"context"
@@ -30,9 +30,10 @@ type service struct {
 	configSlot chan struct{}
 
 	// Publish an immutable list after each commit. Never hold mu during a scan or query.
-	mu      sync.Mutex
-	trusted directories
-	active  map[*query]struct{}
+	mu         sync.Mutex
+	checkedGit string
+	trusted    directories
+	active     map[*query]struct{}
 }
 
 func newService(db *sql.DB) (*service, error) {

@@ -104,14 +104,14 @@ export interface Change {
   submodule?: { head?: string; index?: string; checkout: 'unchecked' | 'absent' | 'unavailable' }
 }
 
-type StatusEnd = 'complete' | 'incomplete' | 'readFailed' | 'changed' | 'untrusted'
+type StatusEnd = 'complete' | 'incomplete' | 'readFailed' | 'changed' | 'untrusted' | 'timeout'
 type StatusBatch = { head: Head } | { changes: Change[] } | { end: StatusEnd }
 
 export async function readStatus(
   { path, root }: Repository,
   signal: AbortSignal,
   receive: (batch: { head: Head } | { changes: Change[] }) => void,
-): Promise<StatusEnd | Failure | 'ownership' | 'gitMissing'> {
+): Promise<StatusEnd | Failure | 'ownership' | 'gitMissing' | 'gitVersion' | 'busy'> {
   const idle = new AbortController()
   let timer: number | undefined
   function progress() {
@@ -130,7 +130,16 @@ export async function readStatus(
       if (response.status === 403 && !type) return 'untrusted'
       if (!type?.startsWith('application/json')) return 'unavailable'
       const reason = await response.json()
-      return reason === 'ownership' || reason === 'gitMissing' ? reason : 'readFailed'
+      switch (reason) {
+        case 'ownership':
+        case 'gitMissing':
+        case 'gitVersion':
+        case 'busy':
+        case 'timeout':
+          return reason
+        default:
+          return 'readFailed'
+      }
     }
     if (!response.body || !type?.startsWith('application/x-ndjson')) return 'unavailable'
     const reader = response.body.pipeThrough(new TextDecoderStream()).getReader()
@@ -164,11 +173,12 @@ export async function readStatus(
 }
 
 export function addSafeDirectory({ path, root }: Repository, signal: AbortSignal) {
-  return request<'ok' | 'changed' | 'untrusted' | 'wildcard' | 'configFailed'>('safe-directory', signal, async response => {
+  return request<'ok' | 'changed' | 'untrusted' | 'wildcard' | 'configFailed' | 'configUnknown'>('safe-directory', signal, async response => {
     if (response.status === 204) return 'ok'
     if (response.status === 403) return 'untrusted'
     if (response.status === 409) return 'changed'
     if (response.status === 422) return 'wildcard'
+    if (response.status === 504) return 'configUnknown'
     return 'configFailed'
   }, { path, root })
 }

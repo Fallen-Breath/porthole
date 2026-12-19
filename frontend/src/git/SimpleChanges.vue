@@ -24,6 +24,7 @@ function kinds(c: Change) {
 </script>
 
 <template>
+  <p class="text-xs text-(--muted)">{{ t('git.temporary') }}</p>
   <div v-if="status.files.size" class="summary">
     <span>{{ t(partial ? 'git.loaded' : 'git.files', status.files.size) }}</span>
     <div class="segmented-control">
