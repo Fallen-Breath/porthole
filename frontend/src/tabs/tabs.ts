@@ -1,13 +1,7 @@
-import { computed, proxyRefs, shallowReactive, shallowRef } from 'vue'
+import { computed, proxyRefs, shallowReactive, shallowRef, type Ref } from 'vue'
 
-import { preference } from '../preferences'
 import type { ViewPosition } from '../reader/editor'
 import type { Source } from '../reader/reader'
-
-export const tabLimit = preference('porthole.reader.tabLimit', saved => {
-  const limit = Number(saved)
-  return Number.isSafeInteger(limit) && limit > 0 ? limit : undefined
-}, 0)
 
 export interface ReadingTab {
   source: Source
@@ -20,7 +14,7 @@ export type TabGroup = ReturnType<typeof useTabGroups>['groups'][number]
 
 export type SavedTab = { path: string; pinned: boolean; lastUsed: number; position?: ViewPosition }
 
-export function useTabGroups(saved?: SavedTab[][]) {
+export function useTabGroups(tabLimit: Ref<number>, saved?: SavedTab[][]) {
   let sequence = 0
 
   function createGroup(items: SavedTab[] = []) {

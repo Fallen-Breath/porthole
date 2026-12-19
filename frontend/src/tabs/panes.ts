@@ -5,8 +5,14 @@ import { readFile } from '../api/file'
 import { onLoginDismissed, session } from '../auth/session'
 import { displayPath } from '../files/directory'
 import { useNotices } from '../notices'
+import { preference } from '../preferences'
 import { fileError, type Source } from '../reader/reader'
 import { useTabGroups, type CloseTabs, type ReadingTab, type SavedTab, type TabGroup } from './tabs'
+
+export const tabLimit = preference('porthole.reader.tabLimit', saved => {
+  const limit = Number(saved)
+  return Number.isSafeInteger(limit) && limit > 0 ? limit : undefined
+}, 0)
 
 type OpenFile = { path: string; item?: DirectoryEntry; retrying?: boolean } & (
   | { from: 'files' | 'recent' | 'tab'; opened: (foreground: boolean) => void; retry: () => void }
@@ -21,7 +27,7 @@ export function useReadingPanes(
   saved: { tabs: SavedTab[][]; active: number } | undefined,
 ) {
   const notices = useNotices()
-  const { groups, setLimit } = useTabGroups(saved?.tabs)
+  const { groups, setLimit } = useTabGroups(tabLimit, saved?.tabs)
   const panes = groups.map(createPane)
   type Pane = typeof panes[number]
 

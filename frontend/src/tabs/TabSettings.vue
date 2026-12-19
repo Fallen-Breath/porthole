@@ -3,7 +3,7 @@ import { ArrowLeft, Infinity as InfinityIcon } from '@lucide/vue'
 import { computed, onMounted, ref, useTemplateRef } from 'vue'
 import { useI18n } from 'vue-i18n'
 
-import { tabLimit } from './tabs'
+import { tabLimit } from './panes'
 
 const emit = defineEmits<{ back: []; limit: [limit: number] }>()
 const { t } = useI18n()
