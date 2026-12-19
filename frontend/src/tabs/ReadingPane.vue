@@ -135,8 +135,8 @@ watch(() => props.group.tabs, tabs => {
         </button>
       </div>
 
-      <Teleport v-if="current && tools && content" :to="tools">
-        <ReaderBar :root="root" :source="group.active.source" :file="content" :wide="wide" :position="reader?.cursor"
+      <Teleport v-if="current && tools" :to="tools">
+        <ReaderBar :root="root" :source="group.active.source" :wide="wide" :position="reader?.cursor"
                    :refreshing="refreshing" :refreshed="refreshed === group.active.source"
                    @refresh="emit('refresh', group.active.source.path)" @locate="emit('locate')"
                    @split="openInOtherPane(group.active)">

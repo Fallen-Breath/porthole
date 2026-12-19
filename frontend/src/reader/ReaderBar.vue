@@ -4,7 +4,6 @@ import { DialogClose, DialogDescription, DialogTitle } from 'reka-ui'
 import { computed, shallowRef } from 'vue'
 import { useI18n } from 'vue-i18n'
 
-import type { FileMetadata } from '../api/file'
 import FileActions from '../files/FileActions.vue'
 import { absolutePath, displayPath } from '../files/directory'
 import { actionAnchor, formatSize, modifiedDate } from '../files/display'
@@ -15,7 +14,6 @@ const props = defineProps<{
   root: string
   wide: boolean
   source: Source
-  file: FileMetadata
   position?: { line: number; column: number }
   refreshing: boolean
   refreshed: boolean
@@ -32,24 +30,25 @@ const path = absolutePath(location)
 const separator = path.lastIndexOf('/')
 const name = displayPath(path.slice(separator + 1))
 const directory = displayPath(path.slice(0, separator) || '/')
-const refreshTitle = computed(() => props.source.refreshError
-  ? t('reader.stale', { reason: t(fileError(props.source.refreshError)) }) : t('reader.refresh'))
+const file = computed(() => props.source.content)
+const staleMessage = computed(() => file.value && props.source.refreshError
+  ? t('reader.stale', { reason: t(fileError(props.source.refreshError)) }) : undefined)
 </script>
 
 <template>
   <footer class="tools density-aware">
     <slot :filename="name" />
     <span v-if="$slots.default" class="separator" aria-hidden="true" />
-    <button class="toolbar-button refresh" :title="refreshTitle" :aria-label="t('reader.refresh')"
-            :aria-description="source.refreshError && refreshTitle" :aria-busy="refreshing"
-            :aria-disabled="refreshing" @click="emit('refresh')">
+    <button class="toolbar-button refresh" :title="staleMessage ?? t('reader.refresh')" :aria-label="t('reader.refresh')"
+            :aria-description="staleMessage" :aria-busy="refreshing" :disabled="!file"
+            :aria-disabled="refreshing || undefined" @click="emit('refresh')">
       <Check v-if="refreshed" class="text-(--accent)" :size="17" />
       <RefreshCw v-else :class="{ 'animate-spin': refreshing }" :size="17" />
-      <TriangleAlert v-if="source.refreshError" class="stale" :size="14" />
+      <TriangleAlert v-if="staleMessage" class="stale" :size="14" />
     </button>
     <ReaderTool :wide="wide" align="end">
       <template #trigger>
-        <button class="toolbar-button" :title="t('reader.info.title')" :aria-label="t('reader.info.title')">
+        <button class="toolbar-button" :disabled="!file" :title="t('reader.info.title')" :aria-label="t('reader.info.title')">
           <Info :size="18" />
         </button>
       </template>
@@ -60,7 +59,7 @@ const refreshTitle = computed(() => props.source.refreshError
             <DialogClose v-if="!popover" class="toolbar-button" :aria-label="t('common.close')"><X :size="19" /></DialogClose>
           </header>
           <component :is="popover ? 'p' : DialogDescription" class="directory"><bdi>{{ directory }}</bdi></component>
-          <dl>
+          <dl v-if="file">
             <dt>{{ t('files.fields.size') }}</dt><dd>{{ formatSize(file.size) }}</dd>
             <dt>{{ t('files.fields.modified') }}</dt><dd>{{ modifiedDate.format(file.modified) }}</dd>
           </dl>
@@ -78,7 +77,7 @@ const refreshTitle = computed(() => props.source.refreshError
     </button>
   </footer>
 
-  <FileActions v-if="actions" :location="location" :item="source.item" :size="file.size" can-split
+  <FileActions v-if="actions" :location="location" :item="source.item" :size="file?.size" can-split
                :position="position" :anchor="actions.anchor" @close="actions = undefined" @split="emit('split')" />
 </template>
 
@@ -96,6 +95,11 @@ const refreshTitle = computed(() => props.source.refreshError
 .tools :deep(button[data-state="open"]) {
   background: var(--soft);
   color: var(--accent);
+}
+
+.toolbar-button:disabled {
+  pointer-events: none;
+  opacity: .35;
 }
 
 .separator {
