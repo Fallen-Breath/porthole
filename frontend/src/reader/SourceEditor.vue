@@ -56,7 +56,11 @@ function jump(line: number, column: number) {
 }
 
 function focus() {
+  // Before the jump's scroll event fires, CodeMirror can mistake reaching
+  // the top for a focus-induced scroll and restore both previous offsets.
+  const { scrollLeft, scrollTop } = view.scrollDOM
   view.focus()
+  view.scrollDOM.scrollTo(scrollLeft, scrollTop)
 }
 
 function snapshot() {
@@ -106,7 +110,7 @@ onMounted(async () => {
       }),
       EditorView.domEventObservers({
         // Focus before a long press so redrawing matching words preserves the native selection.
-        touchstart: focus,
+        touchstart: () => view.focus(),
         pointerdown(event, view) {
           if (event.pointerType !== 'mouse' || event.button !== 0) return
           if (event.shiftKey || event.ctrlKey || event.altKey || event.metaKey) return
