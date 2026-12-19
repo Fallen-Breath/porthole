@@ -20,8 +20,16 @@ concurrency:
 
 jobs:
   test-backend:
-    name: Test Backend
+    name: Test Backend (${{ matrix.mode }})
     runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - mode: normal
+            flags: ''
+          - mode: race
+            flags: '-race'
     defaults:
       run:
         working-directory: backend
@@ -31,7 +39,7 @@ jobs:
         with:
           go-version-file: backend/go.mod
           cache-dependency-path: backend/go.sum
-      - run: go test ./...
+      - run: go test ${{ matrix.flags }} ./...
 
   test-frontend:
     name: Test Frontend
