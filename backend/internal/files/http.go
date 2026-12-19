@@ -79,6 +79,7 @@ func ReadFile(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	data, err := file.readSource(r.Context())
+	w.Header().Set("X-File-Modified", strconv.FormatInt(time.Unix(file.metadata.modified.Unix()).UnixMilli(), 10))
 	if err != nil {
 		writeFileError(w, err, fileFailure{Size: file.metadata.size})
 		return
@@ -86,7 +87,6 @@ func ReadFile(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("ETag", tag)
 	w.Header().Set("Content-Type", "text/plain; charset=utf-8")
 	w.Header().Set("Content-Length", strconv.Itoa(len(data)))
-	w.Header().Set("X-File-Modified", strconv.FormatInt(time.Unix(file.metadata.modified.Unix()).UnixMilli(), 10))
 	if _, err := w.Write(data); err != nil {
 		panic(http.ErrAbortHandler)
 	}

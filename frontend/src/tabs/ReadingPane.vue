@@ -21,6 +21,8 @@ import { useI18n } from 'vue-i18n'
 import { session } from '../auth/session'
 import FileActionPanel from '../files/FileActionPanel.vue'
 import { actionAnchor } from '../files/display'
+import ReaderBar from '../reader/ReaderBar.vue'
+import TextTools from '../reader/TextTools.vue'
 import UnsupportedView from '../reader/UnsupportedView.vue'
 import type { ViewPosition } from '../reader/editor'
 import { fileError, type ReadingTarget, type Source } from '../reader/reader'
@@ -112,30 +114,44 @@ watch(() => props.group.tabs, tabs => {
       </div>
       <slot name="end" :open="openInOtherPane" />
     </header>
-    <UnsupportedView v-if="group.active && content && 'error' in content" :key="group.active.source.path"
-                     :location="{ root, path: group.active.source.path }" :file="content" :target="target"
-                     @pointerdown="emit('activate')" @focusin="emit('activate')" />
-    <component v-else-if="group.active && content && 'text' in content && SourceView" :is="SourceView"
-               ref="reader" :key="group.active.source.path" :root="root" :source="group.active.source" :file="content"
-               :tools="current ? tools : null" :wide="wide" :refreshing="refreshing"
-               :refreshed="refreshed === group.active.source"
-               :target="target" @refresh="emit('refresh', group.active.source.path)"
-               @jump="(before, after) => emit('jump', before, after)"
-               @pointerdown="emit('activate')" @focusin="emit('activate')" @locate="emit('locate')"
-               @split="openInOtherPane(group.active)" />
-    <div v-else-if="content && SourceView === null" class="folder-error m-auto justify-center text-center">
-      <span role="alert">{{ t('reader.loadFailed') }}</span>
-      <button @click="reloadPage">{{ t('reader.reloadPage') }}</button>
-    </div>
-    <div v-else-if="group.active && (loading || content)" class="panel-wait m-auto" aria-busy="true">
-      <LoaderCircle class="animate-spin" :size="20" />
-    </div>
-    <div v-else-if="group.active" class="folder-error m-auto justify-center text-center">
-      <span v-if="group.active.source.refreshError" role="alert">{{ t(fileError(group.active.source.refreshError)) }}</span>
-      <button @click="emit('resume', group.active.source.path)">
-        {{ t(session.state === 'expired' ? 'auth.signInAgain' : 'common.retry') }}
-      </button>
-    </div>
+    <section v-if="group.active" :key="group.active.source.path" class="pane-content"
+             @pointerdown="emit('activate')" @focusin="emit('activate')">
+      <UnsupportedView v-if="content && 'error' in content" :location="{ root, path: group.active.source.path }"
+                       :file="content" :target="target" />
+      <component v-else-if="content && SourceView" :is="SourceView" ref="reader"
+                 :source="group.active.source" :file="content" :target="target"
+                 @jump="(before, after) => emit('jump', before, after)" />
+      <div v-else-if="content && SourceView === null" class="folder-error m-auto justify-center text-center">
+        <span role="alert">{{ t('reader.loadFailed') }}</span>
+        <button @click="reloadPage">{{ t('reader.reloadPage') }}</button>
+      </div>
+      <div v-else-if="loading || content" class="panel-wait m-auto" aria-busy="true">
+        <LoaderCircle class="animate-spin" :size="20" />
+      </div>
+      <div v-else class="folder-error m-auto justify-center text-center">
+        <span v-if="group.active.source.refreshError" role="alert">{{ t(fileError(group.active.source.refreshError)) }}</span>
+        <button @click="emit('resume', group.active.source.path)">
+          {{ t(session.state === 'expired' ? 'auth.signInAgain' : 'common.retry') }}
+        </button>
+      </div>
+
+      <Teleport v-if="current && tools && content" :to="tools">
+        <ReaderBar :root="root" :source="group.active.source" :file="content" :wide="wide" :position="reader?.cursor"
+                   :refreshing="refreshing" :refreshed="refreshed === group.active.source"
+                   @refresh="emit('refresh', group.active.source.path)" @locate="emit('locate')"
+                   @split="openInOtherPane(group.active)">
+          <template v-if="reader" #default="{ filename }">
+            <TextTools :wide="wide" :reader="reader" :name="filename" />
+          </template>
+          <template v-if="reader" #info>
+            <dt>{{ t('reader.info.languageMode') }}</dt><dd>{{ reader.language }}</dd>
+            <dt>{{ t('reader.info.encoding') }}</dt><dd>{{ reader.encoding }}</dd>
+            <dt>{{ t('reader.info.lineEnding') }}</dt><dd>{{ reader.lineEnding || t('reader.info.noLineEnding') }}</dd>
+            <dt>{{ t('reader.info.lineCount') }}</dt><dd>{{ reader.lineCount }}</dd>
+          </template>
+        </ReaderBar>
+      </Teleport>
+    </section>
     <FileActionPanel v-if="menu" :name="menu.tab.source.path" :anchor="menu.anchor" @close="menu = undefined">
       <TabActions :tabs="group.tabs" :tab="menu.tab" @dismiss="menu = undefined" @split="openInOtherPane"
                   @pin="group.togglePin" @move="group.move" @close="closeTab" />
@@ -150,6 +166,13 @@ watch(() => props.group.tabs, tabs => {
   height: 100%;
   min-height: 0;
   container: pane / inline-size;
+}
+
+.pane-content {
+  flex: 1;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
 }
 
 .pane-title, .pane-files {

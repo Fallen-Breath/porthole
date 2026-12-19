@@ -1,15 +1,17 @@
 import { fileErrors, type DirectoryRequest } from './directory'
 
-export interface FileContent {
-  text: string
-  etag: string
+export interface FileMetadata {
   modified: number // Unix milliseconds
   size: number
 }
 
-export interface UnsupportedFile {
+export interface FileContent extends FileMetadata {
+  text: string
+  etag: string
+}
+
+export interface UnsupportedFile extends FileMetadata {
   error: 'binary' | 'encoding' | 'tooLarge'
-  size?: number
 }
 
 const readErrors = [...fileErrors, 'changed'] as const
@@ -31,21 +33,24 @@ export async function readFile(
     if (response.status === 401) return 'unauthenticated'
     if (response.status === 304 && etag) return 'notModified'
     const type = response.headers.get('Content-Type')
+    const modified = Number(response.headers.get('X-File-Modified') ?? NaN)
     if (!response.ok) {
       if (!type?.startsWith('application/json')) return 'unavailable'
       const failure: { error: FileReadError | UnsupportedFile['error']; size?: number } = await response.json()
       const error = failure?.error
-      if (error === 'binary' || error === 'encoding' || error === 'tooLarge') return { error, size: failure.size }
+      if (error === 'binary' || error === 'encoding' || error === 'tooLarge') {
+        if (failure.size === undefined || !Number.isInteger(modified)) return 'unavailable'
+        return { error, size: failure.size, modified }
+      }
       return readErrors.includes(error) ? error : 'unavailable'
     }
     if (response.status !== 200 || !type?.startsWith('text/plain')) return 'unavailable'
     const tag = response.headers.get('ETag')
-    const modified = response.headers.get('X-File-Modified')
-    if (!tag || !modified || !Number.isInteger(Number(modified))) return 'unavailable'
+    if (!tag || !Number.isInteger(modified)) return 'unavailable'
     const bytes = await response.arrayBuffer()
     // Preserve even the leading BOM for the reader's encoding and position mapping.
     const text = new TextDecoder('utf-8', { ignoreBOM: true }).decode(bytes)
-    return { text, etag: tag, modified: Number(modified), size: bytes.byteLength }
+    return { text, etag: tag, modified, size: bytes.byteLength }
   } catch (cause) {
     signal.throwIfAborted()
     if (cause instanceof URIError) return 'invalidPath'

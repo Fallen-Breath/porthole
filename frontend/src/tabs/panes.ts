@@ -99,8 +99,9 @@ export function useReadingPanes(
 
         pending.value = undefined
         const content = result === 'notModified' ? cached! : result
-        // A refresh that can no longer display the file must leave the old text in place.
-        if (typeof content !== 'string' && (from !== 'refresh' || 'text' in content)) {
+        // Only an existing text preview needs protection against an unreadable replacement.
+        const keepText = from === 'refresh' && cached && 'text' in cached
+        if (typeof content !== 'string' && (!keepText || 'text' in content)) {
           if (previous && 'error' in content) previous.position = undefined
           if (from === 'refresh' || from === 'resume') {
             if (!previous) return

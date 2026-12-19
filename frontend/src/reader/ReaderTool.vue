@@ -24,16 +24,29 @@ function chooseLayout(event: MouseEvent) {
       <slot name="trigger" />
     </component>
     <PopoverPortal v-if="popover">
-      <PopoverContent as-child class="workspace-popover density-aware" side="top" :align="align"
+      <PopoverContent as-child class="workspace-popover reader-panel density-aware" side="top" :align="align"
                       :side-offset="6" :collision-padding="8" v-bind="$attrs">
         <slot :popover="true" :close="close" />
       </PopoverContent>
     </PopoverPortal>
     <DialogPortal v-else>
       <DialogOverlay class="dialog-overlay" />
-      <DialogContent as-child class="dialog" v-bind="$attrs">
+      <DialogContent as-child class="dialog reader-panel" v-bind="$attrs">
         <slot :popover="false" :close="close" />
       </DialogContent>
     </DialogPortal>
   </component>
 </template>
+
+<style>
+.reader-panel.workspace-popover {
+  max-height: var(--reka-popover-content-available-height);
+  overflow-y: auto;
+  overscroll-behavior: contain;
+}
+
+.reader-panel.dialog {
+  height: fit-content;
+  overflow-y: auto;
+}
+</style>

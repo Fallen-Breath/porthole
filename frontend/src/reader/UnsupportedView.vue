@@ -25,7 +25,7 @@ watch(() => props.target, target => target?.arrived(), { immediate: true })
         <LoaderCircle v-if="downloading" class="animate-spin" :size="17" />
         <Download v-else :size="17" />
         {{ downloadLabel }}
-        <span v-if="file.size !== undefined" class="size">{{ formatSize(file.size) }}</span>
+        <span class="size">{{ formatSize(file.size) }}</span>
       </button>
       <p v-if="failure" role="alert" class="text-(--error)">{{ t('files.error.' + failure) }}</p>
     </div>
