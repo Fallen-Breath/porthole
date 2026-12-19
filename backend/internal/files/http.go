@@ -1,7 +1,6 @@
 package files
 
 import (
-	"encoding/json/v2"
 	"io"
 	"net/http"
 	"net/url"
@@ -9,6 +8,8 @@ import (
 	"strconv"
 	"strings"
 	"time"
+
+	"github.com/Fallen-Breath/porthole/backend/internal/response"
 )
 
 type fileFailure struct {
@@ -31,7 +32,7 @@ func listDirectory(w http.ResponseWriter, r *http.Request, defaultDirectory stri
 		initialRoot = defaultDirectory
 		query.Set("root", initialRoot)
 	} else if err != nil || len(query["root"]) != 1 || len(query["path"]) > 1 {
-		writeFileError(w, errInvalidPath, fileFailure{})
+		writeFileError(w, r, errInvalidPath, fileFailure{})
 		return
 	}
 
@@ -43,14 +44,13 @@ func listDirectory(w http.ResponseWriter, r *http.Request, defaultDirectory stri
 		return
 	}
 	if err != nil {
-		writeFileError(w, err, fileFailure{Root: initialRoot})
+		writeFileError(w, r, err, fileFailure{Root: initialRoot})
 		return
 	}
 	if listing.Root == "" {
 		listing.Root = initialRoot
 	}
-	w.Header().Set("Content-Type", "application/json")
-	json.MarshalWrite(w, listing)
+	response.WriteJSON(w, r, http.StatusOK, listing)
 }
 
 func openRequestedFile(r *http.Request) (*regularFile, error) {
@@ -67,7 +67,7 @@ func openRequestedFile(r *http.Request) (*regularFile, error) {
 func ReadFile(w http.ResponseWriter, r *http.Request) {
 	file, err := openRequestedFile(r)
 	if err != nil {
-		writeFileError(w, err, fileFailure{})
+		writeFileError(w, r, err, fileFailure{})
 		return
 	}
 	defer file.Close()
@@ -75,27 +75,25 @@ func ReadFile(w http.ResponseWriter, r *http.Request) {
 	tag := file.weakETag()
 	if r.Header.Get("If-None-Match") == tag {
 		w.Header().Set("ETag", tag)
+		w.Header().Add("Vary", "Accept-Encoding")
 		w.WriteHeader(http.StatusNotModified)
 		return
 	}
 	data, err := file.readSource(r.Context())
 	w.Header().Set("X-File-Modified", strconv.FormatInt(time.Unix(file.metadata.modified.Unix()).UnixMilli(), 10))
 	if err != nil {
-		writeFileError(w, err, fileFailure{Size: file.metadata.size})
+		writeFileError(w, r, err, fileFailure{Size: file.metadata.size})
 		return
 	}
 	w.Header().Set("ETag", tag)
 	w.Header().Set("Content-Type", "text/plain; charset=utf-8")
-	w.Header().Set("Content-Length", strconv.Itoa(len(data)))
-	if _, err := w.Write(data); err != nil {
-		panic(http.ErrAbortHandler)
-	}
+	response.WriteBytes(w, r, data)
 }
 
 func Download(w http.ResponseWriter, r *http.Request) {
 	file, err := openRequestedFile(r)
 	if err != nil {
-		writeFileError(w, err, fileFailure{})
+		writeFileError(w, r, err, fileFailure{})
 		return
 	}
 	defer file.Close()
@@ -115,24 +113,24 @@ func Download(w http.ResponseWriter, r *http.Request) {
 	}
 }
 
-func writeFileError(w http.ResponseWriter, err error, failure fileFailure) {
-	w.Header().Set("Content-Type", "application/json")
+func writeFileError(w http.ResponseWriter, r *http.Request, err error, failure fileFailure) {
+	var status int
 	failure.Error = fileError(err)
 	switch failure.Error {
 	case "invalidPath":
-		w.WriteHeader(http.StatusBadRequest)
+		status = http.StatusBadRequest
 	case "permissionDenied":
-		w.WriteHeader(http.StatusForbidden)
+		status = http.StatusForbidden
 	case "notFound":
-		w.WriteHeader(http.StatusNotFound)
+		status = http.StatusNotFound
 	case "notDirectory", "cycle", "tooManyLinks":
-		w.WriteHeader(http.StatusConflict)
+		status = http.StatusConflict
 	case "changed":
-		w.WriteHeader(http.StatusPreconditionFailed)
+		status = http.StatusPreconditionFailed
 	case "tooLarge", "binary", "encoding":
-		w.WriteHeader(http.StatusUnprocessableEntity)
+		status = http.StatusUnprocessableEntity
 	default:
-		w.WriteHeader(http.StatusInternalServerError)
+		status = http.StatusInternalServerError
 	}
-	json.MarshalWrite(w, failure)
+	response.WriteJSON(w, r, status, failure)
 }

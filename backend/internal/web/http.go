@@ -3,17 +3,16 @@ package web
 import (
 	"bytes"
 	"io/fs"
-	"mime"
 	"net/http"
 	"os"
 	"slices"
-	"strconv"
 	"strings"
 	"time"
 
 	"golang.org/x/net/html"
 
 	"github.com/Fallen-Breath/porthole/backend/internal/auth"
+	"github.com/Fallen-Breath/porthole/backend/internal/response"
 )
 
 func NewHandler(web *os.Root, api *auth.Handler, instanceName string) http.Handler {
@@ -37,7 +36,7 @@ func NewHandler(web *os.Root, api *auth.Handler, instanceName string) http.Handl
 			return
 		}
 		w.Header().Add("Vary", "Accept-Encoding")
-		preferGzip, allowIdentity := assetEncodings(r.Header)
+		preferGzip, allowIdentity := response.Encodings(r.Header)
 		if preferGzip && (!allowIdentity || r.Header.Get("Range") == "") && serveGzip(w, r, web, name) {
 			return
 		}
@@ -63,7 +62,12 @@ func NewHandler(web *os.Root, api *auth.Handler, instanceName string) http.Handl
 		index = withRootAttributes(index, attrs)
 		w.Header().Set("Cache-Control", "no-store")
 		w.Header().Set("Content-Type", "text/html; charset=utf-8")
-		http.ServeContent(w, r, "index.html", time.Time{}, bytes.NewReader(index))
+		if r.Header.Get("Range") != "" || r.Header.Get("If-Match") != "" || r.Header.Get("If-None-Match") != "" {
+			w.Header().Add("Vary", "Accept-Encoding")
+			http.ServeContent(w, r, "index.html", time.Time{}, bytes.NewReader(index))
+			return
+		}
+		response.WriteBytes(w, r, index)
 	})
 	return mux
 }
@@ -86,38 +90,6 @@ func serveGzip(w http.ResponseWriter, r *http.Request, web *os.Root, name string
 	w.Header().Set("Content-Encoding", "gzip")
 	http.ServeContent(w, r, name, info.ModTime(), file)
 	return true
-}
-
-func assetEncodings(header http.Header) (preferGzip, allowIdentity bool) {
-	gzip, identity, wildcard := -1.0, -1.0, -1.0
-	for _, line := range header.Values("Accept-Encoding") {
-		for item := range strings.SplitSeq(line, ",") {
-			coding, params, err := mime.ParseMediaType(item)
-			if err != nil {
-				continue
-			}
-			q := 1.0
-			if value, ok := params["q"]; ok {
-				q, err = strconv.ParseFloat(value, 64)
-				if err != nil || q < 0 || q > 1 {
-					continue
-				}
-			}
-			switch coding {
-			case "gzip":
-				gzip = q
-			case "identity":
-				identity = q
-			case "*":
-				wildcard = q
-			}
-		}
-	}
-	if gzip < 0 {
-		gzip = wildcard
-	}
-	// An omitted identity is acceptable unless explicitly excluded by "*;q=0".
-	return gzip > 0 && gzip >= identity, identity > 0 || (identity < 0 && wildcard != 0)
 }
 
 func withRootAttributes(index []byte, attrs string) []byte {

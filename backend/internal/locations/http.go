@@ -10,6 +10,8 @@ import (
 	"path/filepath"
 	"strings"
 	"unicode/utf8"
+
+	"github.com/Fallen-Breath/porthole/backend/internal/response"
 )
 
 type handler struct {
@@ -82,8 +84,7 @@ func (h handler) favorites(w http.ResponseWriter, r *http.Request) {
 		w.WriteHeader(http.StatusServiceUnavailable)
 		return
 	}
-	w.Header().Set("Content-Type", "application/json")
-	json.MarshalWrite(w, list)
+	response.WriteJSON(w, r, http.StatusOK, list)
 }
 
 func (h handler) recentDirectories(w http.ResponseWriter, r *http.Request) {
@@ -96,8 +97,7 @@ func (h handler) recentDirectories(w http.ResponseWriter, r *http.Request) {
 		w.WriteHeader(http.StatusServiceUnavailable)
 		return
 	}
-	w.Header().Set("Content-Type", "application/json")
-	json.MarshalWrite(w, list)
+	response.WriteJSON(w, r, http.StatusOK, list)
 }
 
 func (h handler) recentFiles(w http.ResponseWriter, r *http.Request) {
@@ -116,8 +116,7 @@ func (h handler) recentFiles(w http.ResponseWriter, r *http.Request) {
 		w.WriteHeader(http.StatusServiceUnavailable)
 		return
 	}
-	w.Header().Set("Content-Type", "application/json")
-	json.MarshalWrite(w, list)
+	response.WriteJSON(w, r, http.StatusOK, list)
 }
 
 func (h handler) changeRecent(w http.ResponseWriter, r *http.Request, root string) {
@@ -131,8 +130,7 @@ func (h handler) changeRecent(w http.ResponseWriter, r *http.Request, root strin
 		return
 	}
 	if opened != nil {
-		w.Header().Set("Content-Type", "application/json")
-		json.MarshalWrite(w, opened)
+		response.WriteJSON(w, r, http.StatusOK, opened)
 		return
 	}
 	w.WriteHeader(http.StatusNoContent)

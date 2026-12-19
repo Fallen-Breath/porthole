@@ -9,6 +9,8 @@ import (
 	"net/http"
 	"strings"
 	"time"
+
+	"github.com/Fallen-Breath/porthole/backend/internal/response"
 )
 
 type Config struct {
@@ -104,8 +106,7 @@ func (h *Handler) status(w http.ResponseWriter, r *http.Request) {
 		w.WriteHeader(http.StatusServiceUnavailable)
 		return
 	}
-	w.Header().Set("Content-Type", "application/json")
-	json.MarshalWrite(w, authStatus{State: state})
+	response.WriteJSON(w, r, http.StatusOK, authStatus{State: state})
 }
 
 func (h *Handler) login(w http.ResponseWriter, r *http.Request) {
