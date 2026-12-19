@@ -20,7 +20,7 @@ func Register(mux *http.ServeMux, db *sql.DB) error {
 	mux.HandleFunc("POST /api/git/discover", s.discover)
 	mux.HandleFunc("GET /api/git/trust", s.checkTrust)
 	mux.HandleFunc("POST /api/git/trust", s.changeTrust)
-	mux.HandleFunc("GET /api/git/head", s.head)
+	mux.HandleFunc("GET /api/git/status", s.status)
 	mux.HandleFunc("POST /api/git/safe-directory", s.addSafeDirectory)
 	return nil
 }
@@ -113,7 +113,13 @@ func (s *service) changeTrust(w http.ResponseWriter, r *http.Request) {
 	}
 }
 
-func (s *service) head(w http.ResponseWriter, r *http.Request) {
+type statusBatch struct {
+	Head    *head    `json:"head,omitzero"`
+	Changes []change `json:"changes,omitzero"`
+	End     string   `json:"end,omitzero"`
+}
+
+func (s *service) status(w http.ResponseWriter, r *http.Request) {
 	params, err := url.ParseQuery(r.URL.RawQuery)
 	path, root := params.Get("path"), params.Get("root")
 	if err != nil || len(params["path"]) != 1 || len(params["root"]) != 1 || !absolute(path) || !absolute(root) {
@@ -121,15 +127,41 @@ func (s *service) head(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	var result head
+	var stream *response.JSONStream
+	var incomplete bool
 	err = s.run(r.Context(), path, root, s.slots, func(q *query) error {
-		var err error
-		result, err = q.readHead()
+		info, err := q.readHead()
+		if err != nil {
+			return err
+		}
+		stream = response.NewJSONStream(w, r)
+		if err := stream.Send(statusBatch{Head: &info}); err != nil {
+			return err
+		}
+		incomplete, err = q.readStatus(info.Commit, func(changes []change) error {
+			return stream.Send(statusBatch{Changes: changes})
+		})
 		return err
 	})
+	if stream != nil {
+		end := "complete"
+		switch {
+		case errors.Is(err, errUntrusted):
+			end = "untrusted"
+		case errors.Is(err, errChanged):
+			end = "changed"
+		case err != nil:
+			end = "readFailed"
+		case incomplete:
+			end = "incomplete"
+		}
+		if err := stream.Send(statusBatch{End: end}); err != nil {
+			panic(http.ErrAbortHandler)
+		}
+		stream.Close()
+		return
+	}
 	switch {
-	case err == nil:
-		response.WriteJSON(w, r, http.StatusOK, result)
 	case errors.Is(err, errUntrusted):
 		w.WriteHeader(http.StatusForbidden)
 	case errors.Is(err, errChanged):

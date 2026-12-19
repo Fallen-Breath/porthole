@@ -37,13 +37,13 @@ func (q *query) command(dir string, args ...string) (*exec.Cmd, error) {
 	return cmd, nil
 }
 
-func (q *query) git(args ...string) (string, error) {
+func (q *query) gitCommand(args ...string) (*exec.Cmd, error) {
 	// An explicit --git-dir skips Git's own ownership check. Discover from the
 	// verified worktree, without falling back to a repository above it.
 	root := q.tree.root
 	cmd, err := q.command(root, append([]string{"--no-pager", "--work-tree=" + root}, args...)...)
 	if err != nil {
-		return "", err
+		return nil, err
 	}
 	parent := filepath.Dir(root)
 	if strings.Contains(parent, ":") {
@@ -58,6 +58,14 @@ func (q *query) git(args ...string) (string, error) {
 			return os.ErrProcessDone
 		}
 		return err
+	}
+	return cmd, nil
+}
+
+func (q *query) git(args ...string) (string, error) {
+	cmd, err := q.gitCommand(args...)
+	if err != nil {
+		return "", err
 	}
 	out, err := cmd.Output()
 	if errors.Is(err, exec.ErrNotFound) {

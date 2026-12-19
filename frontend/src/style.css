@@ -138,6 +138,16 @@ button:focus-visible {
   font-weight: 500;
 }
 
+.git-mark {
+  flex: none;
+  font: 650 13px/1.4 ui-monospace, monospace;
+  color: var(--accent);
+}
+
+.git-mark:is([data-kind="A"], [data-kind="U"]) { color: light-dark(#197749, #79dca5); }
+.git-mark:is([data-kind="M"], [data-kind="T"]) { color: var(--warning); }
+.git-mark:is([data-kind="D"], [data-kind="!"]) { color: var(--error); }
+
 .segmented-control {
   display: flex;
   padding: 3px;

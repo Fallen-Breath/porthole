@@ -1,0 +1,134 @@
+package gitreview
+
+import (
+	"bufio"
+	"bytes"
+	"errors"
+	"io/fs"
+	"maps"
+	"os"
+	"path/filepath"
+	"slices"
+	"strings"
+	"syscall"
+)
+
+type submodule struct {
+	Head     string `json:"head,omitzero"`
+	Index    string `json:"index,omitzero"`
+	Checkout string `json:"checkout"`
+}
+
+var escapeIgnore = strings.NewReplacer("\\", "\\\\", "*", "\\*", "?", "\\?", "[", "\\[", "]", "\\]", " ", "\\ ")
+
+// The staged diff doesn't list unchanged gitlinks or the individual stages of
+// a conflict. Read those from the parent index without inspecting the worktree.
+func (s *statusQuery) readIndex() (map[string]change, error) {
+	entries := make(map[string]change)
+	err := s.records([]string{"ls-files", "--stage", "-z"}, func(record *bufio.Scanner) error {
+		entry, name, ok := bytes.Cut(record.Bytes(), []byte{'\t'})
+		if !ok || len(entry) < 9 {
+			return errMetadata
+		}
+		stage := entry[len(entry)-1] - '0'
+		link := string(entry[:6]) == "160000"
+		if !link && stage == 0 {
+			return nil
+		}
+		path := string(name)
+		c := entries[path]
+		c.Path = path
+		id := string(entry[7 : len(entry)-2])
+		if stage != 0 {
+			if stage > 3 {
+				return errMetadata
+			}
+			if c.Conflict == nil {
+				c.Conflict = &[3]string{}
+			}
+			c.Conflict[stage-1] = id
+		}
+		if link {
+			c.Submodule = &submodule{}
+			if stage == 0 {
+				c.Submodule.Index = id
+				c.Submodule.Head = id
+			}
+		}
+		entries[path] = c
+		return nil
+	})
+	return entries, err
+}
+
+func (s *statusQuery) staged(commit string, add func(change) error) error {
+	entries, err := s.readIndex()
+	if err != nil {
+		return err
+	}
+	if commit == "" {
+		// Compare an unborn branch to the empty tree even if someone commits
+		// before the diff starts. hash-object without -w doesn't store it.
+		commit, err = s.git("hash-object", "-t", "tree", "--stdin")
+		if err != nil {
+			return err
+		}
+	}
+
+	// Pin the comparison to the advertised commit. Excluding submodule paths
+	// here would also drop staged files when a directory becomes a gitlink.
+	args := []string{"diff", "--cached", "--raw", "-z", "--no-abbrev", "--no-ext-diff", "--no-textconv",
+		"--ignore-submodules=dirty", "--ita-invisible-in-index", "--find-renames", commit, "--"}
+	err = s.records(args, func(record *bufio.Scanner) error {
+		fields := strings.Fields(record.Text())
+		if len(fields) != 5 || !record.Scan() {
+			return errMetadata
+		}
+		code := fields[4][:1]
+		path, original := record.Text(), ""
+		if code == "R" || code == "C" {
+			if !record.Scan() {
+				return errMetadata
+			}
+			path, original = record.Text(), path
+		}
+		c := entries[path]
+		delete(entries, path)
+		c.Path = path
+		c.Original = original
+		if c.Conflict == nil {
+			c.Staged = code
+		}
+		if fields[0] == ":160000" || fields[1] == "160000" {
+			c.Submodule = &submodule{}
+			if fields[0] == ":160000" {
+				c.Submodule.Head = fields[2]
+			}
+			if fields[1] == "160000" {
+				c.Submodule.Index = fields[3]
+			}
+		}
+		return add(c)
+	})
+	if err != nil {
+		return err
+	}
+	for _, path := range slices.Sorted(maps.Keys(entries)) {
+		if err := add(entries[path]); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+func (s *statusQuery) checkout(path string) string {
+	_, err := os.Lstat(filepath.Join(s.tree.root, path, ".git"))
+	switch {
+	case err == nil:
+		return "unchecked"
+	case errors.Is(err, fs.ErrNotExist), errors.Is(err, syscall.ENOTDIR):
+		return "absent"
+	default:
+		return "unavailable"
+	}
+}

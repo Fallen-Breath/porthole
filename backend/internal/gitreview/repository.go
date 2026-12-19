@@ -31,6 +31,7 @@ type repository struct {
 }
 
 type discovery struct {
+	Root         string       `json:"root"`
 	Directories  directories  `json:"directories"`
 	Repositories []repository `json:"repositories"`
 	Parent       *repository  `json:"parent,omitzero"`
@@ -179,6 +180,7 @@ func discover(ctx context.Context, root string, folders []string, trusted direct
 	if err != nil {
 		return result, err
 	}
+	result.Root = actual
 	seen := make(map[string]bool)
 	probe := func(path string) bool {
 		if known, ok := seen[path]; ok {

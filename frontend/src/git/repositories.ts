@@ -1,9 +1,12 @@
-import { computed, onScopeDispose, ref, shallowRef, watch } from 'vue'
+import { computed, onScopeDispose, ref, shallowReactive, shallowRef, watch, type Ref } from 'vue'
 
-import { checkTrust, discover, readHead, type Head, type Repository } from '../api/git'
+import { checkTrust, discover, readStatus, type Repository } from '../api/git'
 import { session } from '../auth/session'
+import { absolutePath } from '../files/directory'
+import { addChanges, markFor, newStatus, type WorkspaceStatus } from './status'
 
-export function useRepositories(props: { root: string; folders: string[]; visible: boolean }) {
+export function useRepositories(folder: string, paths: Ref<string[]>, visible: Ref<boolean>) {
+  const actualFolder = ref(folder)
   const ready = computed(() => session.state === 'authenticated' || session.state === 'disabled')
   const repositories = shallowRef<Repository[]>([])
   const parent = shallowRef<Repository>()
@@ -16,10 +19,10 @@ export function useRepositories(props: { root: string; folders: string[]; visibl
   const scanning = shallowRef<AbortController>()
   const discoveryError = ref('')
   const incomplete = ref(false)
-  const refreshHead = ref(0)
+  const reload = ref(0)
 
-  function retryHead() {
-    refreshHead.value++
+  function retryStatus() {
+    reload.value++
   }
 
   function select(repo: Repository) {
@@ -37,13 +40,13 @@ export function useRepositories(props: { root: string; folders: string[]; visibl
     scanning.value = undefined
   }
 
-  async function scan(reloadHead = false) {
+  async function scan(reloadStatus = false) {
     if (scanning.value || !ready.value) return
     const folders = [...visited].filter(folder => !scanned.has(folder))
     if (!folders.length) return
     const controller = new AbortController()
     scanning.value = controller
-    const result = await discover(props.root, folders, controller.signal)
+    const result = await discover(folder, folders, controller.signal)
     if (controller.signal.aborted) return
     scanning.value = undefined
     if (result === 'unauthenticated') return session.expire()
@@ -58,22 +61,23 @@ export function useRepositories(props: { root: string; folders: string[]; visibl
     for (const repo of result.repositories) found.set(repo.path, repo)
     repositories.value = [...found.values()]
     if (full) {
+      actualFolder.value = result.root
       parent.value = result.parent
       directories.value = result.directories
     }
     incomplete.value = result.incomplete || (!full && incomplete.value)
     if (!selected.value) {
-      selection.value = found.has(props.root) ? props.root : found.size === 1 ? repositories.value[0]!.path : ''
+      selection.value = found.has(folder) ? folder : found.size === 1 ? repositories.value[0]!.path : ''
     }
     for (const folder of folders) scanned.add(folder)
-    if (reloadHead) retryHead()
+    if (reloadStatus) retryStatus()
     if (scanned.size < visited.size) void scan()
   }
 
-  function rescan(reloadHead = false) {
+  function rescan(reloadStatus = false) {
     stopScan()
     scanned.clear()
-    void scan(reloadHead)
+    void scan(reloadStatus)
   }
 
   function refresh() {
@@ -81,7 +85,7 @@ export function useRepositories(props: { root: string; folders: string[]; visibl
     rescan(true)
   }
 
-  watch([() => props.folders, ready], ([folders, active]) => {
+  watch([paths, ready], ([folders, active]) => {
     for (const folder of folders) visited.add(folder)
     if (!active) return stopScan()
     void scan()
@@ -110,9 +114,9 @@ export function useRepositories(props: { root: string; folders: string[]; visibl
     rescan()
   }
 
-  // A permission check is independent of reading HEAD. It never runs Git.
-  watch([selection, () => props.visible, foreground, ready, recheck], ([path, visible, active, signedIn], _, cleanup) => {
-    if (!visible || !active || !signedIn) return
+  // Checking access never starts a Git process.
+  watch([selection, visible, foreground, ready, recheck], ([path, shown, active, signedIn], _, cleanup) => {
+    if (!active || !signedIn || (!shown && selected.value?.access !== 'trusted')) return
     const controller = new AbortController()
     let timer: number | undefined
     cleanup(() => {
@@ -142,39 +146,77 @@ export function useRepositories(props: { root: string; folders: string[]; visibl
     void check()
   }, { immediate: true })
 
-  const head = shallowRef<Head>()
-  const headError = ref('')
+  const status = shallowRef<WorkspaceStatus>()
+  const counts = shallowReactive(new Map<string, { count: number; partial: boolean }>())
+  const statusError = ref('')
   const reading = ref(false)
   const root = computed(() => selected.value?.root)
   const trusted = computed(() => selected.value?.access === 'trusted')
-  const headInputs = [selection, root, trusted, () => props.visible, ready, refreshHead] as const
-  watch(headInputs, ([path, actual, allowed, visible, active], old, cleanup) => {
+  const inputs = [selection, root, trusted, ready, reload] as const
+
+  watch(inputs, async ([path, actual, allowed, active], old, cleanup) => {
     if (path !== old[0] || actual !== old[1]) {
-      head.value = undefined
-      headError.value = ''
+      status.value = undefined
+      statusError.value = ''
     }
     reading.value = false
-    if (!allowed || !visible || !active) return
+    if (!actual || !allowed || !active) return
     const controller = new AbortController()
+    const previous = status.value
+    let next: WorkspaceStatus | undefined
     reading.value = true
-    cleanup(() => controller.abort())
-    void readHead(selected.value!, controller.signal).then(result => {
-      if (controller.signal.aborted) return
-      reading.value = false
-      if (result === 'unauthenticated') return session.requestLogin()
-      if (typeof result === 'string') {
-        headError.value = result
-        if (result === 'changed' || result === 'untrusted') recheck.value++
-        return
-      }
-      headError.value = ''
-      head.value = result
-      update({ ...selected.value!, branch: result.branch, commit: result.commit })
+
+    // Don't flash a shorter list on a fast refresh. A long untracked
+    // scan must still let the user see the new tracked changes early.
+    function publish() {
+      if (!next || (previous && !next.files.size)) return
+      status.value = { ...next }
+      statusError.value = ''
+    }
+    let delay = previous && window.setTimeout(() => {
+      delay = undefined
+      publish()
+    }, 150)
+    cleanup(() => {
+      window.clearTimeout(delay)
+      controller.abort()
     })
+
+    const result = await readStatus(selected.value!, controller.signal, batch => {
+      if (controller.signal.aborted) return
+      if ('head' in batch) next = newStatus(batch.head)
+      else if (next) addChanges(next, batch.changes)
+      if (!delay) publish()
+    })
+    window.clearTimeout(delay)
+    if (controller.signal.aborted) return
+    reading.value = false
+    if (result === 'unauthenticated') return visible.value ? session.requestLogin() : session.expire()
+    if (!next || (result !== 'complete' && result !== 'incomplete')) {
+      if (previous) status.value = previous
+      statusError.value = result
+      counts.delete(actual)
+      if (result === 'changed' || result === 'untrusted') recheck.value++
+      return
+    }
+    next.incomplete = result === 'incomplete'
+    next.updated = Date.now()
+    status.value = next
+    statusError.value = ''
+    const partial = next.incomplete || !!next.modules.length || !!next.untrackedFolders.length
+    counts.set(actual, { count: next.files.size, partial })
+    update({ ...selected.value!, branch: next.head.branch, commit: next.head.commit })
   })
+
+  function fileMark(path: string) {
+    if (!trusted.value || !root.value || !status.value) return
+    const full = absolutePath({ root: actualFolder.value, path })
+    const prefix = root.value === '/' ? '/' : root.value + '/'
+    if (full.startsWith(prefix)) return markFor(status.value.files.get(full.slice(prefix.length)))
+  }
 
   return {
     repositories, parent, select, selected, scanning, discoveryError, incomplete, refresh,
-    directories, saved, trustError, head, headError, reading, retryHead,
+    directories, saved, trustError, status, counts, statusError, reading, retryStatus, fileMark,
   }
 }

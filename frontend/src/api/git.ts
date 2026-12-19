@@ -10,6 +10,7 @@ export interface Repository extends Head {
 }
 
 export interface Discovery {
+  root: string
   directories: string[]
   repositories: Repository[]
   parent?: Repository
@@ -91,16 +92,75 @@ export function changeTrust(change: TrustChange, signal: AbortSignal) {
   }, change)
 }
 
-export type HeadFailure = 'ownership' | 'gitMissing' | 'readFailed' | 'changed' | 'untrusted'
+export type ChangeKind = 'A' | 'M' | 'D' | 'R' | 'C' | 'T'
 
-export function readHead({ path, root }: Repository, signal: AbortSignal) {
-  return request<Head | HeadFailure>('head?' + new URLSearchParams({ path, root }), signal, async response => {
+export interface Change {
+  path: string
+  original?: string
+  staged?: ChangeKind
+  unstaged?: ChangeKind
+  untracked?: boolean
+  conflict?: [string, string, string]
+  submodule?: { head?: string; index?: string; checkout: 'unchecked' | 'absent' | 'unavailable' }
+}
+
+type StatusEnd = 'complete' | 'incomplete' | 'readFailed' | 'changed' | 'untrusted'
+type StatusBatch = { head: Head } | { changes: Change[] } | { end: StatusEnd }
+
+export async function readStatus(
+  { path, root }: Repository,
+  signal: AbortSignal,
+  receive: (batch: { head: Head } | { changes: Change[] }) => void,
+): Promise<StatusEnd | Failure | 'ownership' | 'gitMissing'> {
+  const idle = new AbortController()
+  let timer: number | undefined
+  function progress() {
+    window.clearTimeout(timer)
+    timer = window.setTimeout(() => idle.abort(), 15_000)
+  }
+  progress()
+  try {
+    const response = await fetch('/api/git/status?' + new URLSearchParams({ path, root }), {
+      cache: 'no-store', redirect: 'manual', signal: AbortSignal.any([signal, idle.signal]),
+    })
+    if (response.status === 401) return 'unauthenticated'
     if (response.status === 409) return 'changed'
-    if (response.status === 403 && !response.headers.get('Content-Type')) return 'untrusted'
-    const result = await response.json()
-    if (!response.ok) return result === 'ownership' || result === 'gitMissing' ? result : 'readFailed'
-    return result?.branch || result?.commit ? result : 'readFailed'
-  })
+    const type = response.headers.get('Content-Type')
+    if (!response.ok) {
+      if (response.status === 403 && !type) return 'untrusted'
+      if (!type?.startsWith('application/json')) return 'unavailable'
+      const reason = await response.json()
+      return reason === 'ownership' || reason === 'gitMissing' ? reason : 'readFailed'
+    }
+    if (!response.body || !type?.startsWith('application/x-ndjson')) return 'unavailable'
+    const reader = response.body.pipeThrough(new TextDecoderStream()).getReader()
+    let pending = ''
+    let started = false
+    let end: StatusEnd | undefined
+    for (;;) {
+      const { value, done } = await reader.read()
+      // A disconnected response must never make an empty list look clean.
+      if (done) return end ?? 'connection'
+      progress()
+      const lines = (pending + value).split('\n')
+      pending = lines.pop()!
+      for (const line of lines) {
+        const batch: StatusBatch = JSON.parse(line)
+        if (end) return 'unavailable'
+        if ('head' in batch && !started) started = true
+        else if (started && 'end' in batch) {
+          end = batch.end
+          continue
+        } else if (!started || !('changes' in batch) || !Array.isArray(batch.changes)) return 'unavailable'
+        receive(batch)
+      }
+    }
+  } catch (error) {
+    return error instanceof SyntaxError ? 'unavailable' : 'connection'
+  } finally {
+    window.clearTimeout(timer)
+    idle.abort()
+  }
 }
 
 export function addSafeDirectory({ path, root }: Repository, signal: AbortSignal) {

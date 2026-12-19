@@ -2,6 +2,7 @@ package response
 
 import (
 	"compress/gzip"
+	"encoding/json/jsontext"
 	"encoding/json/v2"
 	"io"
 	"net/http"
@@ -30,6 +31,37 @@ func WriteJSON(w http.ResponseWriter, r *http.Request, status int, value any) {
 	writer.finish()
 }
 
+type JSONStream struct {
+	writer  gzipThresholdWriter
+	encoder *jsontext.Encoder
+}
+
+func NewJSONStream(w http.ResponseWriter, r *http.Request) *JSONStream {
+	w.Header().Set("Content-Type", "application/x-ndjson")
+	w.Header().Set("X-Accel-Buffering", "no")
+	stream := &JSONStream{writer: gzipThresholdWriter{w: w, r: r, status: http.StatusOK}}
+	// Send the first batch immediately, even if it is smaller than the threshold.
+	stream.writer.start(-1)
+	stream.encoder = jsontext.NewEncoder(stream.writer.out)
+	return stream
+}
+
+func (s *JSONStream) Send(value any) error {
+	if err := json.MarshalEncode(s.encoder, value); err != nil {
+		return err
+	}
+	if writer, ok := s.writer.out.(*gzip.Writer); ok {
+		if err := writer.Flush(); err != nil {
+			return err
+		}
+	}
+	return http.NewResponseController(s.writer.w).Flush()
+}
+
+func (s *JSONStream) Close() {
+	s.writer.finish()
+}
+
 type gzipThresholdWriter struct {
 	w       http.ResponseWriter
 	r       *http.Request
@@ -51,7 +83,7 @@ func (g *gzipThresholdWriter) Write(p []byte) (int, error) {
 	return g.out.Write(p)
 }
 
-// A negative length means the JSON stream has already reached the threshold.
+// A negative length starts streaming without a Content-Length.
 func (g *gzipThresholdWriter) start(length int) {
 	// Keep the operation's status even if the client rejects both encodings.
 	// A POST may have already committed its changes.

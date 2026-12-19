@@ -17,6 +17,7 @@ const props = defineProps<{
   active: boolean
   selected: string
   busy: boolean
+  mark?: string
 }>()
 const emit = defineEmits<{
   enter: []
@@ -128,6 +129,8 @@ function scrollPath(event: Event) {
           </span>
         </small>
       </div>
+      <span v-if="mark" class="git-mark" :data-kind="mark" :title="t('git.kind.' + mark)"
+            role="img" :aria-label="t('git.kind.' + mark)">{{ mark }}</span>
       <button v-if="row.status === 'onlyHidden'" class="status reveal" @click.stop="showHidden = true">
         {{ t('files.options.showHidden') }}
       </button>

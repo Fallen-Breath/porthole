@@ -17,6 +17,7 @@ import { useFileBrowser } from './files/browser'
 import { childOnReturn, displayPath, type Directory, type DirectoryAction, type Location } from './files/directory'
 import { view } from './files/listing'
 import ChangesPanel from './git/ChangesPanel.vue'
+import { useRepositories } from './git/repositories'
 import type { RecentFiles as FileHistory } from './history'
 import { useNotices } from './notices'
 import { PopoverContent } from './overlays'
@@ -100,6 +101,7 @@ const discoveryFolders = computed(() => {
   }
   return folders
 })
+const git = useRepositories(root, discoveryFolders, changesVisible)
 const visibleFileName = computed(() => readingVisible.value && source.value
   ? displayPath(source.value.path.split('/').pop()!) : undefined)
 defineExpose({ visibleFileName, traverse })
@@ -491,12 +493,12 @@ function followButton(event: MouseEvent, selector: string) {
                               @retry="retryRefresh('')" />
               <FileOptions />
             </PathBar>
-            <DirectoryList ref="list" :directory="directory" :cursor="cursor" @move-cursor="moveCursor"
+            <DirectoryList ref="list" :directory="directory" :cursor="cursor" :file-mark="git.fileMark" @move-cursor="moveCursor"
                            :revealed-path="revealedPath" :opening="openingPaths" :can-split="!!source"
                            :reading="reading" :branches="view === 'tree' ? branches : undefined"
                            @navigate="browse" @collapse="fold" @retry-refresh="retryRefresh" @open="openFile" />
           </div>
-          <ChangesPanel v-show="sidebar === 'changes'" :root="root" :folders="discoveryFolders" :visible="changesVisible" />
+          <ChangesPanel v-show="sidebar === 'changes'" :git="git" :visible="changesVisible" />
         </div>
       </SplitterPanel>
       <SplitterResizeHandle class="grip" :disabled="!wide" :aria-label="t('workspace.resizeSidebar')"

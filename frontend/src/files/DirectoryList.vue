@@ -23,6 +23,7 @@ const props = defineProps<{
   opening?: readonly string[]
   canSplit?: boolean
   revealedPath?: string
+  fileMark?: (path: string) => string | undefined
 }>()
 const emit = defineEmits<{
   navigate: [target: Location]
@@ -236,6 +237,7 @@ function keydown(event: KeyboardEvent) {
            @keydown.self="keydown">
         <div :style="{ height: list.getTotalSize() + 'px' }">
           <FileEntry v-for="{ slot, row } in visible" :id="id + '-' + slot.index" :key="row.path"
+                     :mark="fileMark?.(row.path)"
                      :row="row" :tree="tree" :class="{ dense: compactDensity }" :selecting="selecting" :active="slot.index === active"
                      :selected="slot.index === active ? selected : ''" :busy="reading.has(row.path) || !!opening?.includes(row.path)"
                      :style="{ height: slot.size + 'px', transform: 'translateY(' + slot.start + 'px)' }"

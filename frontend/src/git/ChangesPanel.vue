@@ -7,16 +7,18 @@ import { useI18n } from 'vue-i18n'
 
 import type { Head, Repository } from '../api/git'
 import { displayPath } from '../files/directory'
+import { modifiedDate } from '../files/display'
 import OwnershipDialog from './OwnershipDialog.vue'
-import { useRepositories } from './repositories'
+import type { useRepositories } from './repositories'
+import SimpleChanges from './SimpleChanges.vue'
 import TrustDialog from './TrustDialog.vue'
 
-const props = defineProps<{ root: string; folders: string[]; visible: boolean }>()
+const props = defineProps<{ git: ReturnType<typeof useRepositories>; visible: boolean }>()
 const { t } = useI18n()
 const {
   repositories, parent, select, selected, scanning, discoveryError, incomplete, refresh,
-  directories, saved, trustError, head, headError, reading, retryHead,
-} = useRepositories(props)
+  directories, saved, trustError, status, counts, statusError, reading, retryStatus,
+} = props.git
 
 const choosing = ref(false)
 const dialog = shallowRef<{ repository?: Repository }>()
@@ -28,16 +30,17 @@ const groups = computed(() => [
 ])
 const repositoryCount = computed(() => repositories.value.length + Number(!!parent.value))
 const canSwitch = computed(() => repositoryCount.value > 1)
+const head = computed(() => status.value?.head)
 const currentHead = computed(() => head.value ?? selected.value)
 const currentRef = computed(() => currentHead.value && refLabel(currentHead.value))
 const failed = computed(() => trustError.value || discoveryError.value)
-const headFailure = computed(() => {
+const statusFailure = computed(() => {
   if (selected.value?.access === 'unavailable') return t('git.error.metadata')
-  const error = headError.value
+  const error = statusError.value
   if (!error || error === failed.value) return ''
   // A branch or detached HEAD from discovery can still be visible before the first Git read.
   const offline = error === 'connection' || error === 'unavailable'
-  return failureMessage(error, !!head.value || (offline && !!currentRef.value))
+  return failureMessage(error, !!status.value?.updated || (offline && !!currentRef.value))
 })
 watch(() => props.visible, visible => { if (!visible) choosing.value = false })
 
@@ -52,6 +55,16 @@ function name(repo: Repository) {
 
 function refLabel(info: Head) {
   return info.branch || (info.commit ? 'HEAD ' + info.commit.slice(0, 8) : '')
+}
+
+function countLabel(repo: Repository) {
+  if (selected.value === repo && reading.value) {
+    const count = status.value?.files.size
+    return count ? t('git.loaded', count) : t('git.loading')
+  }
+  const summary = counts.get(repo.root)
+  if (summary?.partial && !summary.count) return t('git.partialCount')
+  if (summary) return t(summary.partial ? 'git.loaded' : 'git.files', summary.count)
 }
 
 function choose(repo: Repository) {
@@ -70,7 +83,7 @@ function choose(repo: Repository) {
         <ChevronDown v-if="canSwitch" :size="16" :class="{ flip: choosing }" />
       </button>
       <h2 v-else>{{ t('git.choose') }}</h2>
-      <button class="toolbar-button ml-auto" :disabled="!!scanning" :title="t('common.refresh')" :aria-label="t('common.refresh')"
+      <button class="toolbar-button ml-auto" :disabled="!!scanning || reading" :title="t('common.refresh')" :aria-label="t('common.refresh')"
               @click="refresh">
         <LoaderCircle v-if="scanning || reading" :size="17" class="animate-spin" />
         <RefreshCw v-else :size="17" />
@@ -103,6 +116,7 @@ function choose(repo: Repository) {
                     <bdi>{{ refLabel(repo) }}</bdi>
                   </template>
                   <span v-if="repo.access !== 'trusted'" class="status">{{ t('git.' + repo.access) }}</span>
+                  <span v-else class="status">{{ countLabel(repo) }}</span>
                 </span>
               </button>
             </li>
@@ -137,19 +151,28 @@ function choose(repo: Repository) {
             <ShieldQuestionMark :size="18" />{{ t(head ? 'git.trustAgain' : 'git.reviewTrust') }}
           </button>
         </div>
-        <div v-else-if="headFailure" class="folder-error" role="alert">
-          <span>{{ headFailure }}</span>
+        <div v-else-if="statusFailure" class="folder-error" role="alert">
+          <span>{{ statusFailure }}</span>
           <button @click="refresh">{{ t('common.retry') }}</button>
-          <button v-if="selected.access === 'trusted' && headError === 'ownership'"
+          <button v-if="selected.access === 'trusted' && statusError === 'ownership'"
                   @click="exception = selected">{{ t('git.exception.add') }}</button>
         </div>
+        <p v-if="reading && !status?.files.size" class="hint" role="status">{{ t('git.loading') }}</p>
+        <p v-else-if="status?.incomplete || (status && !status.updated && !reading)" class="hint" role="status">
+          {{ t('git.partial') }}
+        </p>
+        <p v-if="status?.updated && (statusError || failed)" class="hint">
+          {{ t('git.updated', { time: modifiedDate.format(status.updated) }) }}
+        </p>
+        <SimpleChanges v-if="status" :key="selected.root" :status="status"
+                       :partial="!status.updated || status.incomplete || !!statusError || !!failed || reading || selected.access !== 'trusted'" />
       </template>
     </div>
 
     <TrustDialog v-if="dialog" :repository="dialog.repository" :directories="directories"
                  @close="dialog = undefined" @saved="saved" />
     <OwnershipDialog v-if="exception" :repository="exception" @close="exception = undefined"
-                     @saved="exception = undefined; retryHead()" />
+                     @saved="exception = undefined; retryStatus()" />
   </section>
 </template>
 
@@ -231,6 +254,7 @@ li + li { border-top: 1px solid var(--border); }
 .head { margin-block: 12px 16px; color: var(--ink); font-size: 14px; }
 .granted { color: var(--accent); }
 .head code { margin-left: auto; font-size: 13px; color: var(--muted); }
+.hint { color: var(--muted); font-size: 13px; margin-block: 8px; }
 
 .trust button {
   --action-height: 44px;
