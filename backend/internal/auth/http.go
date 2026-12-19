@@ -49,6 +49,8 @@ type Handler struct {
 	origins   *http.CrossOriginProtection
 }
 
+var _ http.Handler = &Handler{}
+
 func NewHandler(db *sql.DB, config Config, protected http.Handler) *Handler {
 	h := &Handler{
 		config:    config,
@@ -223,6 +225,8 @@ type sessionWriter struct {
 	http.ResponseWriter
 	ctx context.Context
 }
+
+var _ http.ResponseWriter = sessionWriter{}
 
 func (w sessionWriter) Unwrap() http.ResponseWriter {
 	return w.ResponseWriter

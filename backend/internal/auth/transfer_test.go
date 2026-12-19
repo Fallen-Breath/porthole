@@ -37,6 +37,8 @@ type pipeListener struct {
 	accepted bool
 }
 
+var _ net.Listener = &pipeListener{}
+
 func (l *pipeListener) Addr() net.Addr { return l.conn.LocalAddr() }
 func (l *pipeListener) Close() error   { return nil }
 

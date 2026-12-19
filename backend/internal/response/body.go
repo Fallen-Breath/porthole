@@ -38,6 +38,8 @@ type gzipThresholdWriter struct {
 	out     io.Writer
 }
 
+var _ io.Writer = &gzipThresholdWriter{}
+
 func (g *gzipThresholdWriter) Write(p []byte) (int, error) {
 	if g.out == nil {
 		if len(g.pending)+len(p) < gzipThreshold {
