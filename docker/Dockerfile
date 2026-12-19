@@ -19,7 +19,7 @@ COPY backend/ ./
 RUN CGO_ENABLED=0 go build -o /out/porthole ./cmd/porthole
 
 FROM alpine:latest
-RUN apk add --no-cache tzdata
+RUN apk add --no-cache git tzdata
 
 WORKDIR /app
 COPY --from=backend /out/porthole ./porthole

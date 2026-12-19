@@ -1,0 +1,171 @@
+package gitreview
+
+import (
+	"database/sql"
+	"encoding/json/v2"
+	"errors"
+	"io/fs"
+	"mime"
+	"net/http"
+	"net/url"
+
+	"github.com/Fallen-Breath/porthole/backend/internal/response"
+)
+
+func Register(mux *http.ServeMux, db *sql.DB) error {
+	s, err := newService(db)
+	if err != nil {
+		return err
+	}
+	mux.HandleFunc("POST /api/git/discover", s.discover)
+	mux.HandleFunc("GET /api/git/trust", s.checkTrust)
+	mux.HandleFunc("POST /api/git/trust", s.changeTrust)
+	mux.HandleFunc("GET /api/git/head", s.head)
+	mux.HandleFunc("POST /api/git/safe-directory", s.addSafeDirectory)
+	return nil
+}
+
+func readRequest(w http.ResponseWriter, r *http.Request, req any) bool {
+	contentType, _, err := mime.ParseMediaType(r.Header.Get("Content-Type"))
+	if err != nil || contentType != "application/json" {
+		w.WriteHeader(http.StatusUnsupportedMediaType)
+		return false
+	}
+	if err := json.UnmarshalRead(r.Body, req, json.RejectUnknownMembers(true)); err != nil {
+		w.WriteHeader(http.StatusBadRequest)
+		return false
+	}
+	return true
+}
+
+func (s *service) discover(w http.ResponseWriter, r *http.Request) {
+	var req struct {
+		Root    string   `json:"root"`
+		Folders []string `json:"folders"`
+	}
+	if !readRequest(w, r, &req) {
+		return
+	}
+	if !absolute(req.Root) || len(req.Folders) == 0 {
+		w.WriteHeader(http.StatusBadRequest)
+		return
+	}
+	for _, folder := range req.Folders {
+		if folder != "" && (folder == "." || !fs.ValidPath(folder)) {
+			w.WriteHeader(http.StatusBadRequest)
+			return
+		}
+	}
+	result, err := discover(r.Context(), req.Root, req.Folders, s.directories())
+	if err != nil {
+		w.WriteHeader(http.StatusServiceUnavailable)
+		return
+	}
+	response.WriteJSON(w, r, http.StatusOK, result)
+}
+
+type trustStatus struct {
+	Directories directories `json:"directories"`
+	Repository  *repository `json:"repository,omitzero"`
+}
+
+func (s *service) checkTrust(w http.ResponseWriter, r *http.Request) {
+	query, err := url.ParseQuery(r.URL.RawQuery)
+	if err != nil || (query.Has("path") && (len(query["path"]) != 1 || !absolute(query.Get("path")))) {
+		w.WriteHeader(http.StatusBadRequest)
+		return
+	}
+	status := trustStatus{Directories: s.directories()}
+	if path := query.Get("path"); path != "" {
+		repo := inspect(path, status.Directories)
+		status.Repository = &repo
+	}
+	response.WriteJSON(w, r, http.StatusOK, status)
+}
+
+func (s *service) changeTrust(w http.ResponseWriter, r *http.Request) {
+	var req trustRequest
+	if !readRequest(w, r, &req) {
+		return
+	}
+	if !req.valid() {
+		w.WriteHeader(http.StatusBadRequest)
+		return
+	}
+	var preview []trustPath
+	var err error
+	if req.Action == "remove" {
+		err = s.revoke(req.Path)
+	} else {
+		preview, err = s.grant(r.Context(), req)
+	}
+	switch {
+	case errors.Is(err, errChanged):
+		response.WriteJSON(w, r, http.StatusConflict, preview)
+	case errors.Is(err, errMetadata):
+		w.WriteHeader(http.StatusUnprocessableEntity)
+	case err != nil:
+		w.WriteHeader(http.StatusServiceUnavailable)
+	case req.Action == "preview":
+		response.WriteJSON(w, r, http.StatusOK, preview)
+	default:
+		response.WriteJSON(w, r, http.StatusOK, s.directories())
+	}
+}
+
+func (s *service) head(w http.ResponseWriter, r *http.Request) {
+	params, err := url.ParseQuery(r.URL.RawQuery)
+	path, root := params.Get("path"), params.Get("root")
+	if err != nil || len(params["path"]) != 1 || len(params["root"]) != 1 || !absolute(path) || !absolute(root) {
+		w.WriteHeader(http.StatusBadRequest)
+		return
+	}
+
+	var result head
+	err = s.run(r.Context(), path, root, s.slots, func(q *query) error {
+		var err error
+		result, err = q.readHead()
+		return err
+	})
+	switch {
+	case err == nil:
+		response.WriteJSON(w, r, http.StatusOK, result)
+	case errors.Is(err, errUntrusted):
+		w.WriteHeader(http.StatusForbidden)
+	case errors.Is(err, errChanged):
+		w.WriteHeader(http.StatusConflict)
+	case errors.Is(err, errGitMissing):
+		response.WriteJSON(w, r, http.StatusServiceUnavailable, "gitMissing")
+	case errors.Is(err, errOwnership):
+		response.WriteJSON(w, r, http.StatusForbidden, "ownership")
+	default:
+		response.WriteJSON(w, r, http.StatusServiceUnavailable, "readFailed")
+	}
+}
+
+func (s *service) addSafeDirectory(w http.ResponseWriter, r *http.Request) {
+	var req struct {
+		Path string `json:"path"`
+		Root string `json:"root"`
+	}
+	if !readRequest(w, r, &req) {
+		return
+	}
+	if !absolute(req.Path) || !absolute(req.Root) {
+		w.WriteHeader(http.StatusBadRequest)
+		return
+	}
+	err := s.run(r.Context(), req.Path, req.Root, s.configSlot, (*query).addSafeDirectory)
+	switch {
+	case err == nil:
+		w.WriteHeader(http.StatusNoContent)
+	case errors.Is(err, errUntrusted):
+		w.WriteHeader(http.StatusForbidden)
+	case errors.Is(err, errChanged):
+		w.WriteHeader(http.StatusConflict)
+	case errors.Is(err, errWildcard):
+		w.WriteHeader(http.StatusUnprocessableEntity)
+	default:
+		w.WriteHeader(http.StatusServiceUnavailable)
+	}
+}

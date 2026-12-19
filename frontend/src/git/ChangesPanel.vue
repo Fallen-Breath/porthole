@@ -1,0 +1,251 @@
+<script setup lang="ts">
+import {
+  ChevronDown, FolderGit2, GitBranch, GitCommitHorizontal, LoaderCircle, RefreshCw, ShieldCheck, ShieldQuestionMark,
+} from '@lucide/vue'
+import { computed, ref, shallowRef, watch } from 'vue'
+import { useI18n } from 'vue-i18n'
+
+import type { Head, Repository } from '../api/git'
+import { displayPath } from '../files/directory'
+import OwnershipDialog from './OwnershipDialog.vue'
+import { useRepositories } from './repositories'
+import TrustDialog from './TrustDialog.vue'
+
+const props = defineProps<{ root: string; folders: string[]; visible: boolean }>()
+const { t } = useI18n()
+const {
+  repositories, parent, select, selected, scanning, discoveryError, incomplete, refresh,
+  directories, saved, trustError, head, headError, reading, retryHead,
+} = useRepositories(props)
+
+const choosing = ref(false)
+const dialog = shallowRef<{ repository?: Repository }>()
+const exception = shallowRef<Repository>()
+const showList = computed(() => !selected.value || choosing.value)
+const groups = computed(() => [
+  { parent: false, items: repositories.value },
+  { parent: true, items: parent.value ? [parent.value] : [] },
+])
+const repositoryCount = computed(() => repositories.value.length + Number(!!parent.value))
+const canSwitch = computed(() => repositoryCount.value > 1)
+const currentHead = computed(() => head.value ?? selected.value)
+const currentRef = computed(() => currentHead.value && refLabel(currentHead.value))
+const failed = computed(() => trustError.value || discoveryError.value)
+const headFailure = computed(() => {
+  if (selected.value?.access === 'unavailable') return t('git.error.metadata')
+  const error = headError.value
+  if (!error || error === failed.value) return ''
+  // A branch or detached HEAD from discovery can still be visible before the first Git read.
+  const offline = error === 'connection' || error === 'unavailable'
+  return failureMessage(error, !!head.value || (offline && !!currentRef.value))
+})
+watch(() => props.visible, visible => { if (!visible) choosing.value = false })
+
+function failureMessage(error: string, hasResult: boolean) {
+  const reason = t('git.error.' + error)
+  return hasResult ? t('git.stale', { reason }) : reason
+}
+
+function name(repo: Repository) {
+  return displayPath(repo.path.split('/').pop() || '/')
+}
+
+function refLabel(info: Head) {
+  return info.branch || (info.commit ? 'HEAD ' + info.commit.slice(0, 8) : '')
+}
+
+function choose(repo: Repository) {
+  select(repo)
+  choosing.value = false
+}
+</script>
+
+<template>
+  <section class="changes density-aware" :aria-label="t('git.changes')">
+    <header>
+      <button v-if="selected" class="current toolbar-button" :disabled="!canSwitch"
+              :aria-expanded="canSwitch ? choosing : undefined" @click="choosing = !choosing">
+        <FolderGit2 :size="18" />
+        <bdi class="truncate">{{ name(selected) }}</bdi>
+        <ChevronDown v-if="canSwitch" :size="16" :class="{ flip: choosing }" />
+      </button>
+      <h2 v-else>{{ t('git.choose') }}</h2>
+      <button class="toolbar-button ml-auto" :disabled="!!scanning" :title="t('common.refresh')" :aria-label="t('common.refresh')"
+              @click="refresh">
+        <LoaderCircle v-if="scanning || reading" :size="17" class="animate-spin" />
+        <RefreshCw v-else :size="17" />
+      </button>
+      <button class="toolbar-button shrink-0" @click="dialog = {}">{{ t('git.directories') }}</button>
+    </header>
+    <div class="content">
+      <div v-if="failed || incomplete" class="folder-error" role="status">
+        <span>{{ failed ? failureMessage(failed, repositoryCount > 0) : t('git.incomplete') }}</span>
+        <button @click="refresh">{{ t('common.retry') }}</button>
+      </div>
+      <template v-if="showList">
+        <template v-for="group in groups" :key="String(group.parent)">
+          <h3 v-if="group.parent && group.items.length">{{ t('git.parent') }}</h3>
+          <ul v-if="group.items.length">
+            <li v-for="repo in group.items" :key="repo.path">
+              <button class="repo" :aria-current="selected?.path === repo.path || undefined" @click="choose(repo)">
+                <span class="name">
+                  <FolderGit2 :size="18" />
+                  <bdi>{{ name(repo) }}</bdi>
+                  <span v-if="group.parent && selected !== repo" class="ml-auto text-sm text-(--accent)">
+                    {{ t('git.associate') }}
+                  </span>
+                </span>
+                <bdi class="path">{{ displayPath(repo.path) }}</bdi>
+                <span class="details">
+                  <template v-if="refLabel(repo)">
+                    <GitBranch v-if="repo.branch" :size="14" />
+                    <GitCommitHorizontal v-else :size="14" />
+                    <bdi>{{ refLabel(repo) }}</bdi>
+                  </template>
+                  <span v-if="repo.access !== 'trusted'" class="status">{{ t('git.' + repo.access) }}</span>
+                </span>
+              </button>
+            </li>
+          </ul>
+        </template>
+        <div v-if="!repositoryCount && !failed && !incomplete" class="empty">
+          <LoaderCircle v-if="scanning" :size="20" class="animate-spin" />
+          <template v-else>
+            <FolderGit2 :size="32" />
+            <p>{{ t('git.none') }}</p>
+            <button class="retry" @click="refresh">{{ t('git.rescan') }}</button>
+          </template>
+        </div>
+      </template>
+
+      <template v-else-if="selected">
+        <bdi class="path">{{ displayPath(selected.path) }}</bdi>
+        <bdi v-if="selected.root && selected.path !== selected.root" class="path">→ {{ displayPath(selected.root) }}</bdi>
+        <div v-if="currentHead && currentRef" class="details head">
+          <GitBranch v-if="currentHead.branch" :size="16" />
+          <GitCommitHorizontal v-else :size="16" />
+          <bdi>{{ currentRef }}</bdi>
+          <ShieldCheck v-if="head && selected.access === 'trusted'" class="granted" :size="16"
+                       role="img" :aria-label="t('git.trusted')" />
+          <code v-if="currentHead.branch && currentHead.commit" :title="currentHead.commit">
+            {{ currentHead.commit.slice(0, 8) }}
+          </code>
+          <span v-else-if="head && !head.commit" class="status">{{ t('git.unborn') }}</span>
+        </div>
+        <div v-if="selected.access === 'untrusted'" class="trust">
+          <button class="primary-button" @click="dialog = { repository: selected }">
+            <ShieldQuestionMark :size="18" />{{ t(head ? 'git.trustAgain' : 'git.reviewTrust') }}
+          </button>
+        </div>
+        <div v-else-if="headFailure" class="folder-error" role="alert">
+          <span>{{ headFailure }}</span>
+          <button @click="refresh">{{ t('common.retry') }}</button>
+          <button v-if="selected.access === 'trusted' && headError === 'ownership'"
+                  @click="exception = selected">{{ t('git.exception.add') }}</button>
+        </div>
+      </template>
+    </div>
+
+    <TrustDialog v-if="dialog" :repository="dialog.repository" :directories="directories"
+                 @close="dialog = undefined" @saved="saved" />
+    <OwnershipDialog v-if="exception" :repository="exception" @close="exception = undefined"
+                     @saved="exception = undefined; retryHead()" />
+  </section>
+</template>
+
+<style scoped>
+.changes {
+  height: 100%;
+  display: flex;
+  flex-direction: column;
+  background: var(--surface);
+}
+
+header, .details, .name {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+
+header {
+  flex: none;
+  min-height: var(--workspace-bar-height);
+  padding-inline: 4px;
+  gap: 2px;
+  border-bottom: 1px solid var(--border);
+}
+
+h2, .current {
+  min-width: 0;
+  color: var(--ink);
+  font-size: 15px;
+  font-weight: 630;
+}
+
+h2 { padding-left: 12px; }
+.current:disabled { cursor: default; opacity: 1; }
+.current svg { color: var(--muted); }
+.current[aria-expanded="true"] { background: var(--soft); }
+.flip { transform: rotate(180deg); }
+
+.content {
+  flex: 1;
+  min-height: 0;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  font-size: 14px;
+  padding: 6px clamp(12px, 4%, 38px);
+}
+
+svg { flex-shrink: 0; }
+h3 { margin: 14px 0 5px; font-size: 13px; color: var(--muted); font-weight: 600; }
+li + li { border-top: 1px solid var(--border); }
+
+.repo {
+  display: block;
+  width: calc(100% + 14px);
+  margin-inline: -7px;
+  padding: var(--row-padding) 8px;
+  border-radius: 10px;
+  text-align: left;
+  overflow-wrap: anywhere;
+}
+
+.name { gap: 9px; font-size: 15px; font-weight: 600; }
+.name svg { color: var(--subtle); }
+.repo[aria-current] { background: var(--selected); }
+.repo[aria-current] .name { color: var(--accent); font-weight: 650; }
+
+.path {
+  display: block;
+  margin-top: 4px;
+  color: var(--muted);
+  font: 12px/1.5 ui-monospace, monospace;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
+.details { margin-top: 4px; color: var(--muted); font-size: 13px; }
+.details bdi { overflow-wrap: anywhere; }
+.status { margin-left: auto; font-size: 12px; color: var(--muted); white-space: nowrap; }
+.head { margin-block: 12px 16px; color: var(--ink); font-size: 14px; }
+.granted { color: var(--accent); }
+.head code { margin-left: auto; font-size: 13px; color: var(--muted); }
+
+.trust button {
+  --action-height: 44px;
+  --action-gap: 20px;
+  width: auto;
+  padding-inline: 18px;
+  font-size: 15px;
+}
+
+.empty { margin-top: 15%; text-align: center; color: var(--subtle); }
+.empty svg { margin: 0 auto 10px; }
+.folder-error { padding-inline: 0; }
+.folder-error span { flex: 1 1 100%; }
+
+@media (hover: hover) {
+  .repo:not([aria-current]):hover { background: var(--soft); color: var(--accent); }
+}
+</style>

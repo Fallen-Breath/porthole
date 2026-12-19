@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { ArrowLeft, BookOpen, Files, History, LoaderCircle, PanelLeft, X } from '@lucide/vue'
+import { ArrowLeft, BookOpen, Files, GitBranch, History, LoaderCircle, PanelLeft, X } from '@lucide/vue'
 import {
   PopoverPortal, PopoverRoot, PopoverTrigger, SplitterGroup, SplitterPanel, SplitterResizeHandle,
 } from 'reka-ui'
@@ -16,6 +16,7 @@ import RefreshFailure from './files/RefreshFailure.vue'
 import { useFileBrowser } from './files/browser'
 import { childOnReturn, displayPath, type Directory, type DirectoryAction, type Location } from './files/directory'
 import { view } from './files/listing'
+import ChangesPanel from './git/ChangesPanel.vue'
 import type { RecentFiles as FileHistory } from './history'
 import { useNotices } from './notices'
 import { PopoverContent } from './overlays'
@@ -47,7 +48,8 @@ const rootRefreshError = computed(() => branches.get('')?.refreshError)
 const browser = useTemplateRef('browser')
 const panel = useTemplateRef('panel')
 const list = useTemplateRef('list')
-const page = ref<'files' | 'source' | 'recent'>(navigation.displayed && saved?.reading ? 'source' : 'files')
+const page = ref<'browser' | 'source' | 'recent'>(navigation.displayed && saved?.reading ? 'source' : 'browser')
+const sidebar = ref<'files' | 'changes'>('files')
 const recentPopover = ref(false)
 const managing = ref(false)
 const width = ref(window.innerWidth)
@@ -87,6 +89,17 @@ const recentList = computed(() => ({
   ...recentReads.value,
 }))
 const readingVisible = computed(() => wide.value || page.value === 'source')
+const changesVisible = computed(() => sidebar.value === 'changes' &&
+  (wide.value ? !panel.value?.isCollapsed : page.value === 'browser'))
+const discoveryFolders = computed(() => {
+  // The empty path requests the root and its direct children. Only opened files add deeper paths.
+  const folders = ['']
+  for (const pane of panes) {
+    const path = pane.group.active?.source.path
+    if (path?.includes('/')) folders.push(path.slice(0, path.lastIndexOf('/')))
+  }
+  return folders
+})
 const visibleFileName = computed(() => readingVisible.value && source.value
   ? displayPath(source.value.path.split('/').pop()!) : undefined)
 defineExpose({ visibleFileName, traverse })
@@ -130,7 +143,7 @@ watchPostEffect(onCleanup => {
 watch(wide, () => {
   if (recentPopover.value || page.value === 'recent') cancelRecent()
   recentPopover.value = false
-  page.value = source.value ? 'source' : 'files'
+  page.value = source.value ? 'source' : 'browser'
 })
 
 watch(() => recentVisible.value && session.state !== 'expired',
@@ -166,7 +179,7 @@ saveOnHide(() => {
     tabs: panes.map(pane => pane.group.tabs.map(({ source, pinned, lastUsed }) => ({
       path: source.path, pinned, lastUsed, position: positionOf(pane, source.path, source.position),
     }))),
-    active: current.value.index, reading: page.value !== 'files' && !!source.value,
+    active: current.value.index, reading: page.value !== 'browser' && !!source.value,
     solo: solo.value, direction: preferred.value, ratio,
     sidebarWidth: sidebarWidth.value, collapsed: !!panel.value?.isCollapsed,
   }
@@ -253,16 +266,23 @@ function recordDirectory(path = directory.value.path) {
 }
 
 function showList(revealSelection = false) {
-  page.value = 'files'
+  sidebar.value = 'files'
+  page.value = 'browser'
   if (wide.value && panel.value?.isCollapsed) restoreSidebarWidth()
   nextTick(() => list.value?.focus(revealSelection))
 }
 
 function files() {
-  if (page.value === 'files') return
+  if (page.value === 'browser' && sidebar.value === 'files') return
   leavePage()
   if (navigation.displayed?.kind !== 'directory') recordDirectory()
   showList()
+}
+
+function changes() {
+  leavePage()
+  sidebar.value = 'changes'
+  page.value = 'browser'
 }
 
 // The file browser handles its own in-flight requests, including repeated clicks.
@@ -303,7 +323,7 @@ function locateSource() {
 }
 
 function read() {
-  if (page.value !== 'files') return
+  if (page.value !== 'browser') return
   leavePage()
   if (!source.value) page.value = 'recent'
   else showFile()
@@ -450,21 +470,34 @@ function followButton(event: MouseEvent, selector: string) {
 </script>
 
 <template>
-  <main ref="browser" class="browser" :class="{ narrow: !wide, reading: page !== 'files' }">
+  <main ref="browser" class="browser" :class="{ narrow: !wide, reading: page !== 'browser' }">
     <SplitterGroup direction="horizontal" class="panes">
       <SplitterPanel ref="panel" class="explorer" collapsible size-unit="px"
                      :min-size="300" :default-size="saved?.collapsed ? 0 : sidebarWidth ?? defaultSidebarWidth"
                      :style="{ flex: `0 0 ${panelWidth}` }">
-        <PathBar :location="directory" :busy="reading.size > 0" :tree="view === 'tree'" @collapse="fold('')"
-                 @navigate="browse" @cancel="cancel">
-          <RefreshFailure v-if="view === 'tree' && rootRefreshError" :error="rootRefreshError" root
-                          @retry="retryRefresh('')" />
-          <FileOptions />
-        </PathBar>
-        <DirectoryList ref="list" :directory="directory" :cursor="cursor" @move-cursor="moveCursor"
-                       :revealed-path="revealedPath" :opening="openingPaths" :can-split="!!source"
-                       :reading="reading" :branches="view === 'tree' ? branches : undefined"
-                       @navigate="browse" @collapse="fold" @retry-refresh="retryRefresh" @open="openFile" />
+        <nav v-if="wide" class="pages side-pages">
+          <button :aria-current="sidebar === 'files' ? 'page' : undefined" @click="sidebar = 'files'">
+            <Files :size="17" />{{ t('files.title') }}
+          </button>
+          <button :aria-current="sidebar === 'changes' ? 'page' : undefined" @click="sidebar = 'changes'">
+            <GitBranch :size="17" />{{ t('git.changes') }}
+          </button>
+        </nav>
+        <div class="side-content">
+          <div class="file-panel" :class="{ concealed: sidebar !== 'files' }">
+            <PathBar :location="directory" :busy="reading.size > 0" :tree="view === 'tree'" @collapse="fold('')"
+                     @navigate="browse" @cancel="cancel">
+              <RefreshFailure v-if="view === 'tree' && rootRefreshError" :error="rootRefreshError" root
+                              @retry="retryRefresh('')" />
+              <FileOptions />
+            </PathBar>
+            <DirectoryList ref="list" :directory="directory" :cursor="cursor" @move-cursor="moveCursor"
+                           :revealed-path="revealedPath" :opening="openingPaths" :can-split="!!source"
+                           :reading="reading" :branches="view === 'tree' ? branches : undefined"
+                           @navigate="browse" @collapse="fold" @retry-refresh="retryRefresh" @open="openFile" />
+          </div>
+          <ChangesPanel v-show="sidebar === 'changes'" :root="root" :folders="discoveryFolders" :visible="changesVisible" />
+        </div>
       </SplitterPanel>
       <SplitterResizeHandle class="grip" :disabled="!wide" :aria-label="t('workspace.resizeSidebar')"
                             @dragging="dragSidebar" @keydown.left.right.end="resizeSidebarByKey"
@@ -555,11 +588,14 @@ function followButton(event: MouseEvent, selector: string) {
       </div>
     </Teleport>
     <nav v-if="!wide" class="pages">
-      <button :aria-current="page === 'files' ? 'page' : undefined" @click="files()">
+      <button :aria-current="page === 'browser' && sidebar === 'files' ? 'page' : undefined" @click="files()">
         <Files :size="19" />{{ t('files.title') }}
       </button>
-      <button :aria-current="page !== 'files' ? 'page' : undefined" @click="read">
+      <button :aria-current="page !== 'browser' ? 'page' : undefined" @click="read">
         <BookOpen :size="19" />{{ t('workspace.reading') }}
+      </button>
+      <button :aria-current="changesVisible ? 'page' : undefined" @click="changes">
+        <GitBranch :size="19" />{{ t('git.changes') }}
       </button>
     </nav>
   </main>
@@ -660,11 +696,26 @@ function followButton(event: MouseEvent, selector: string) {
   pointer-events: none;
 }
 
-.explorer > .path-bar, .reader-top {
+.side-content {
+  position: relative;
+  flex: 1;
+  min-height: 0;
+}
+
+.file-panel {
+  position: absolute;
+  inset: 0;
+  display: flex;
+  flex-direction: column;
+}
+
+.file-panel.concealed { visibility: hidden; }
+
+.file-panel > .path-bar, .reader-top {
   min-height: var(--workspace-bar-height);
 }
 
-.explorer > .path-bar {
+.file-panel > .path-bar {
   align-items: center;
   padding-block: 0;
 }
@@ -750,6 +801,19 @@ h2 {
 .pages [aria-current] {
   color: var(--accent);
   background: var(--soft);
+}
+
+.side-pages {
+  border-top: 0;
+  border-bottom: 1px solid var(--border);
+  min-height: var(--workspace-bar-height);
+  background: var(--page);
+}
+
+.side-pages button + button { border-left: 1px solid var(--border); }
+.side-pages [aria-current] {
+  background: var(--surface);
+  box-shadow: inset 0 2px var(--accent);
 }
 
 @container (width < 840px) or ((width < 1040px) and (height < 420px)) {
