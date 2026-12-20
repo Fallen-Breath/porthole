@@ -129,12 +129,12 @@ function scrollPath(event: Event) {
           </span>
         </small>
       </div>
-      <span v-if="mark" class="git-mark" :data-kind="mark" :title="t('git.kind.' + mark)"
-            role="img" :aria-label="t('git.kind.' + mark)">{{ mark }}</span>
       <button v-if="row.status === 'onlyHidden'" class="status reveal" @click.stop="showHidden = true">
         {{ t('files.options.showHidden') }}
       </button>
       <small v-else-if="row.status === 'emptyFolder'" class="status">{{ t('files.status.emptyFolder') }}</small>
+      <span v-if="mark" class="git-mark" :data-kind="mark" :title="t('git.kind.' + mark)"
+            role="img" :aria-label="t('git.kind.' + mark)">{{ mark === 'folder' ? '' : mark }}</span>
     </div>
     <template v-if="!selecting">
       <span class="size">{{ item.info?.kind === 'file' ? formatSize(item.info.size) : '' }}</span>

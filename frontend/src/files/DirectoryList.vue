@@ -10,7 +10,7 @@ import { useNotices } from '../notices'
 import { compactDensity } from '../preferences'
 import FileActions from './FileActions.vue'
 import FileEntry from './FileEntry.vue'
-import { absolutePath, isFolder, type Directory, type Location } from './directory'
+import { absolutePath, displayPath, isFolder, type Directory, type Location } from './directory'
 import { matchingFolders, showHidden, visibleEntries } from './listing'
 import { fileRows, type FileRow, type Part } from './rows'
 
@@ -23,7 +23,7 @@ const props = defineProps<{
   opening?: readonly string[]
   canSplit?: boolean
   revealedPath?: string
-  fileMark?: (path: string) => string | undefined
+  fileMark?: (path: string, folderPath?: string) => string | undefined
 }>()
 const emit = defineEmits<{
   navigate: [target: Location]
@@ -138,6 +138,21 @@ function toggle(row: FileRow) {
   }
 }
 
+const actionMark = computed(() => {
+  if (!actions.value || !props.fileMark) return
+  const { item, location: { path } } = actions.value
+  const kind = props.fileMark(path, isFolder(item) ? path : undefined)
+  if (kind) return { kind, label: t('git.kind.' + kind) }
+
+  // The dot on a compact row can refer to a folder above the selected segment.
+  const index = model.value.indices.get(path)
+  if (index === undefined) return
+  const first = model.value.rows[index]!.parts[0]!
+  if (first.path !== path && props.fileMark(first.path, first.path) === 'folder') {
+    return { kind: 'folder', label: t('git.changesUnder', { name: displayPath(first.item.name) }) }
+  }
+})
+
 function showActions(part: Part, anchor?: DOMRect) {
   if (selecting.value) return
   viewport.value?.focus({ preventScroll: true })
@@ -213,7 +228,7 @@ function keydown(event: KeyboardEvent) {
 
 <template>
   <div class="directory-list">
-    <FileActions v-if="actions" :key="actions.location.path" v-bind="actions" :can-split="canSplit"
+    <FileActions v-if="actions" :key="actions.location.path" v-bind="actions" :can-split="canSplit" :mark="actionMark"
                  @split="emit('open', actions.location.path, actions.item, true)" @close="actions = undefined" />
     <div v-if="filtered" class="empty" role="status">
       {{ t('files.status.onlyHidden') }}
@@ -237,7 +252,7 @@ function keydown(event: KeyboardEvent) {
            @keydown.self="keydown">
         <div :style="{ height: list.getTotalSize() + 'px' }">
           <FileEntry v-for="{ slot, row } in visible" :id="id + '-' + slot.index" :key="row.path"
-                     :mark="fileMark?.(row.path)"
+                     :mark="fileMark?.(row.path, isFolder(row.item) ? row.parts[0]!.path : undefined)"
                      :row="row" :tree="tree" :class="{ dense: compactDensity }" :selecting="selecting" :active="slot.index === active"
                      :selected="slot.index === active ? selected : ''" :busy="reading.has(row.path) || !!opening?.includes(row.path)"
                      :style="{ height: slot.size + 'px', transform: 'translateY(' + slot.start + 'px)' }"

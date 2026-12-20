@@ -13,11 +13,27 @@ export interface WorkspaceStatus {
   updated?: number
 }
 
+export interface ChangeCount {
+  count: number
+  partial: boolean
+}
+
 export function newStatus(head: Head): WorkspaceStatus {
   return {
     head, files: new Map(), staged: [], unstaged: [], untracked: [], untrackedFolders: [], conflicts: [],
-    modules: [], incomplete: false,
+    modules: [], incomplete: true,
   }
+}
+
+function uncheckedModule(change: Change) {
+  return change.submodule && change.submodule.checkout !== 'absent'
+}
+
+export function changeCount(status: WorkspaceStatus): ChangeCount {
+  // A gitlink with its own change is in a change group, not in modules.
+  const partial = status.incomplete || status.untrackedFolders.length > 0 ||
+    status.modules.some(uncheckedModule) || status.staged.some(uncheckedModule) || status.conflicts.some(uncheckedModule)
+  return { count: status.files.size, partial }
 }
 
 export function addChanges(status: WorkspaceStatus, batch: Change[]) {

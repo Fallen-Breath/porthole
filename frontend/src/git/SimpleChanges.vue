@@ -6,7 +6,7 @@ import type { Change } from '../api/git'
 import { displayPath } from '../files/directory'
 import type { WorkspaceStatus } from './status'
 
-const props = defineProps<{ status: WorkspaceStatus; partial: boolean }>()
+const props = defineProps<{ status: WorkspaceStatus; countLabel: string; clean: boolean }>()
 const { t } = useI18n()
 const view = ref<'grouped' | 'all'>('grouped')
 const limit = ref(100)
@@ -24,16 +24,16 @@ function kinds(c: Change) {
 </script>
 
 <template>
-  <fieldset class="temporary">
+  <fieldset v-if="groups.length || clean" class="temporary">
     <legend class="px-1 text-sm font-bold">{{ t('git.temporary') }}</legend>
     <div v-if="status.files.size" class="summary">
-      <span>{{ t(partial ? 'git.loaded' : 'git.files', status.files.size) }}</span>
+      <span>{{ countLabel }}</span>
       <div class="segmented-control">
         <label><input v-model="view" type="radio" value="grouped">{{ t('git.grouped') }}</label>
         <label><input v-model="view" type="radio" value="all">{{ t('git.all') }}</label>
       </div>
     </div>
-    <p v-else-if="!partial && !groups.length" class="clean">{{ t('git.clean') }}</p>
+    <p v-else-if="clean" class="clean">{{ t('git.clean') }}</p>
     <section v-for="group in groups" :key="group.key">
       <h3 v-if="group.key !== 'all'">{{ t('git.' + group.key) }} <span>{{ group.files.length }}</span></h3>
       <ul>

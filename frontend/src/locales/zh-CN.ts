@@ -168,7 +168,9 @@ export default {
       absent: '未检出',
       unavailable: '无法读取',
     },
+    changesUnder: '{name} 包含 Git 变更',
     kind: {
+      folder: '包含 Git 变更',
       M: '修改', A: '新增', D: '删除', R: '重命名', C: '复制', T: '类型变更', U: '未跟踪', '!': '冲突',
     },
     trustAgain: '重新信任…',

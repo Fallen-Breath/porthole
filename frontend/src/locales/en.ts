@@ -168,7 +168,9 @@ export default {
       absent: 'Not checked out',
       unavailable: 'Could not read',
     },
+    changesUnder: 'Git changes in {name}',
     kind: {
+      folder: 'Contains Git changes',
       M: 'Modified', A: 'Added', D: 'Deleted', R: 'Renamed', C: 'Copied', T: 'Type changed', U: 'Untracked', '!': 'Conflict',
     },
     trustAgain: 'Trust again…',

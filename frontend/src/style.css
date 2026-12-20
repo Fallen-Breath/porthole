@@ -153,6 +153,20 @@ button:focus-visible {
 .git-mark:is([data-kind="M"], [data-kind="T"]) { color: var(--warning); }
 .git-mark:is([data-kind="D"], [data-kind="!"]) { color: var(--error); }
 
+.git-mark[data-kind="folder"] {
+  width: 1ch;
+  display: grid;
+  place-items: center;
+}
+
+.git-mark[data-kind="folder"]::before {
+  content: '';
+  width: 6px;
+  height: 6px;
+  background: currentColor;
+  border-radius: 50%;
+}
+
 .segmented-control {
   display: flex;
   padding: 3px;

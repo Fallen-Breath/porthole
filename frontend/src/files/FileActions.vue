@@ -18,6 +18,7 @@ const props = defineProps<{
   anchor?: DOMRect
   canSplit?: boolean
   item?: DirectoryEntry
+  mark?: { kind: string; label: string }
   location: Location
   position?: { line: number; column: number }
   size?: number
@@ -77,13 +78,17 @@ async function copy(kind: string, value: string) {
 
 <template>
   <FileActionPanel :anchor="anchor" :name="name" :item="item" @close="emit('close')">
-    <div v-if="item?.link || item?.error" class="details">
-      <div v-if="item?.link" class="link-target">
+    <div v-if="item && (mark || item.link || item.error)" class="details">
+      <p v-if="mark" class="flex items-center gap-2">
+        <span class="git-mark" :data-kind="mark.kind" aria-hidden="true">{{ mark.kind === 'folder' ? '' : mark.kind }}</span>
+        {{ mark.label }}
+      </p>
+      <div v-if="item.link" class="link-target">
         <ArrowRight :size="15" class="mt-0.5 shrink-0" :aria-label="t('files.link.target')" />
         <bdi>{{ item.link.target ? displayPath(item.link.target) : t('files.link.unavailable') }}</bdi>
       </div>
       <p v-if="missingLinkTarget(item)" class="text-(--warning)">{{ t('files.link.missing') }}</p>
-      <p v-else-if="item?.error" class="text-(--error)">{{ t('files.error.' + item.error) }}</p>
+      <p v-else-if="item.error" class="text-(--error)">{{ t('files.error.' + item.error) }}</p>
     </div>
     <button v-if="canSplit && file" class="action" @click="emit('split'); emit('close')">
       <Columns2 :size="17" />{{ t('workspace.openInOtherPane') }}
@@ -142,7 +147,7 @@ bdi {
   font-family: ui-monospace, monospace;
 }
 
-.link-target + p {
+.details > * + * {
   margin-top: 6px;
 }
 

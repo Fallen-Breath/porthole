@@ -1,9 +1,10 @@
-import { computed, onScopeDispose, ref, shallowReactive, shallowRef, watch, type Ref } from 'vue'
+import { computed, onScopeDispose, ref, shallowRef, watch, type Ref } from 'vue'
 
-import { checkTrust, discover, readStatus, type Repository, type TrustedDirectory, type TrustStatus } from '../api/git'
+import { checkTrust, discover, type Repository, type TrustedDirectory, type TrustStatus } from '../api/git'
 import { session } from '../auth/session'
 import { absolutePath } from '../files/directory'
-import { addChanges, markFor, newStatus, type WorkspaceStatus } from './status'
+import { markFor } from './status'
+import { useWorkspaceStatus } from './workspaceStatus'
 
 export function useRepositories(folder: string, paths: Ref<string[]>, visible: Ref<boolean>) {
   const actualFolder = ref(folder)
@@ -16,14 +17,20 @@ export function useRepositories(folder: string, paths: Ref<string[]>, visible: R
     ?? (parent.value?.path === selection.value ? parent.value : undefined))
   const scanned = new Set<string>()
   const visited = new Set<string>()
-  const scanning = shallowRef<AbortController>()
+  const scanning = shallowRef<{ controller: AbortController; refreshPath?: string }>()
   const discoveryError = ref('')
   const incomplete = ref(false)
-  const reload = ref(0)
+  const trustError = ref('')
+  const checkingTrust = ref(false)
+  const recheck = ref(0)
 
-  function retryStatus() {
-    reload.value++
-  }
+  const workspace = useWorkspaceStatus(selected, ready, update, error => {
+    if (error === 'unauthenticated') return visible.value ? session.requestLogin() : session.expire()
+    if (error === 'changed' || error === 'untrusted') recheck.value++
+  })
+  const refreshing = computed(() =>
+    !!scanning.value || workspace.reading.value || (!!trustError.value && checkingTrust.value),
+  )
 
   function select(repo: Repository) {
     selection.value = repo.path
@@ -36,16 +43,16 @@ export function useRepositories(folder: string, paths: Ref<string[]>, visible: R
   }
 
   function stopScan() {
-    scanning.value?.abort()
+    scanning.value?.controller.abort()
     scanning.value = undefined
   }
 
-  async function scan(reloadStatus = false) {
+  async function scan(refreshPath?: string) {
     if (scanning.value || !ready.value) return
     const folders = [...visited].filter(folder => !scanned.has(folder))
     if (!folders.length) return
     const controller = new AbortController()
-    scanning.value = controller
+    scanning.value = { controller, refreshPath }
     const result = await discover(folder, folders, controller.signal)
     if (controller.signal.aborted) return
     scanning.value = undefined
@@ -57,6 +64,8 @@ export function useRepositories(folder: string, paths: Ref<string[]>, visible: R
 
     discoveryError.value = ''
     const full = folders.includes('')
+    // A newly opened file may be the first indication that the root link moved.
+    if (!full && result.root !== actualFolder.value) return rescan()
     const found = new Map((full ? [] : repositories.value).map(repo => [repo.path, repo]))
     for (const repo of result.repositories) found.set(repo.path, repo)
     repositories.value = [...found.values()]
@@ -64,25 +73,34 @@ export function useRepositories(folder: string, paths: Ref<string[]>, visible: R
       actualFolder.value = result.root
       parent.value = result.parent
       directories.value = result.directories
+      trustError.value = ''
     }
     incomplete.value = result.incomplete || (!full && incomplete.value)
     if (!selected.value) {
       selection.value = found.has(folder) ? folder : found.size === 1 ? repositories.value[0]!.path : ''
     }
     for (const folder of folders) scanned.add(folder)
-    if (reloadStatus) retryStatus()
+    if (refreshPath && refreshPath === selection.value) workspace.retry()
     if (scanned.size < visited.size) void scan()
   }
 
-  function rescan(reloadStatus = false) {
+  // A permissions change can replace a scan while a manual refresh is waiting for it.
+  function rescan(refreshPath = scanning.value?.refreshPath) {
     stopScan()
     scanned.clear()
-    void scan(reloadStatus)
+    void scan(refreshPath)
   }
 
   function refresh() {
+    if (refreshing.value) return
     if (!ready.value) return session.requestLogin()
-    rescan(true)
+    rescan(selection.value)
+  }
+
+  function retryLookup() {
+    if (refreshing.value) return
+    if (ready.value && trustError.value && !discoveryError.value && !workspace.error.value) recheck.value++
+    else refresh()
   }
 
   watch([paths, ready], ([folders, active]) => {
@@ -92,9 +110,7 @@ export function useRepositories(folder: string, paths: Ref<string[]>, visible: R
   }, { immediate: true })
   onScopeDispose(stopScan)
 
-  const trustError = ref('')
   const foreground = ref(!document.hidden)
-  const recheck = ref(0)
 
   function resume() {
     foreground.value = !document.hidden
@@ -120,18 +136,21 @@ export function useRepositories(folder: string, paths: Ref<string[]>, visible: R
   }
 
   // Checking access never starts a Git process.
-  watch([selection, visible, foreground, ready, recheck], ([path, shown, active, signedIn], _, cleanup) => {
+  watch([selection, visible, foreground, ready, recheck], ([path, shown, active, signedIn, checkId], _, cleanup) => {
     if (!active || !signedIn || (!shown && selected.value?.access !== 'trusted')) return
     const controller = new AbortController()
     let timer: number | undefined
     cleanup(() => {
       controller.abort()
       window.clearTimeout(timer)
+      checkingTrust.value = false
     })
 
     async function check() {
+      checkingTrust.value = true
       const status = await checkTrust(path || undefined, controller.signal)
-      if (controller.signal.aborted) return
+      if (controller.signal.aborted || checkId !== recheck.value) return
+      checkingTrust.value = false
       if (status === 'unauthenticated') return session.expire()
       if (typeof status === 'string') {
         trustError.value = status
@@ -140,88 +159,51 @@ export function useRepositories(folder: string, paths: Ref<string[]>, visible: R
         const previous = directories.value
         directories.value = status.directories
         const repo = status.repository
-        if (repo && (repo.access === 'untrusted' || repo.access !== selected.value?.access || repo.root !== selected.value?.root)) {
-          update(repo)
-        }
-        if (previous && (previous.length !== status.directories.length ||
-          previous.some((dir, i) => dir.path !== status.directories[i]!.path || dir.scope !== status.directories[i]!.scope))) rescan()
+        const moved = repo && repo.root !== selected.value?.root
+        if (repo && (moved || repo.access === 'untrusted' || repo.access !== selected.value?.access)) update(repo)
+        const changed = previous && (previous.length !== status.directories.length ||
+          previous.some((dir, i) => dir.path !== status.directories[i]!.path || dir.scope !== status.directories[i]!.scope))
+        if (moved || changed) rescan()
       }
       timer = window.setTimeout(check, 10_000)
     }
     void check()
   }, { immediate: true })
 
-  const status = shallowRef<WorkspaceStatus>()
-  const counts = shallowReactive(new Map<string, { count: number; partial: boolean }>())
-  const statusError = ref('')
-  const reading = ref(false)
-  const root = computed(() => selected.value?.root)
-  const trusted = computed(() => selected.value?.access === 'trusted')
-  const inputs = [selection, root, trusted, ready, reload] as const
+  const changedFolders = computed(() => {
+    const repo = selected.value
+    const status = workspace.status.value
+    const folders = new Set<string>()
+    if (repo?.access !== 'trusted' || !status) return folders
 
-  watch(inputs, async ([path, actual, allowed, active], old, cleanup) => {
-    if (path !== old[0] || actual !== old[1]) {
-      status.value = undefined
-      statusError.value = ''
+    // The file tree can also show folders above the repository root.
+    for (const change of status.files.values()) {
+      if (!markFor(change)) continue
+      const path = absolutePath({ root: repo.root, path: change.path })
+      for (let end = path.lastIndexOf('/'); end > 0; end = path.lastIndexOf('/', end - 1)) {
+        const parent = path.slice(0, end)
+        if (folders.has(parent)) break
+        folders.add(parent)
+      }
     }
-    reading.value = false
-    if (!actual || !allowed || !active) return
-    const controller = new AbortController()
-    const previous = status.value
-    let next: WorkspaceStatus | undefined
-    reading.value = true
-
-    // Don't flash a shorter list on a fast refresh. A long untracked
-    // scan must still let the user see the new tracked changes early.
-    function publish() {
-      if (!next || (previous && !next.files.size)) return
-      status.value = { ...next }
-      statusError.value = ''
-    }
-    let delay = previous && window.setTimeout(() => {
-      delay = undefined
-      publish()
-    }, 150)
-    cleanup(() => {
-      window.clearTimeout(delay)
-      controller.abort()
-    })
-
-    const result = await readStatus(selected.value!, controller.signal, batch => {
-      if (controller.signal.aborted) return
-      if ('head' in batch) next = newStatus(batch.head)
-      else if (next) addChanges(next, batch.changes)
-      if (!delay) publish()
-    })
-    window.clearTimeout(delay)
-    if (controller.signal.aborted) return
-    reading.value = false
-    if (result === 'unauthenticated') return visible.value ? session.requestLogin() : session.expire()
-    if (!next || (result !== 'complete' && result !== 'incomplete')) {
-      if (previous) status.value = previous
-      statusError.value = result
-      counts.delete(actual)
-      if (result === 'changed' || result === 'untrusted') recheck.value++
-      return
-    }
-    next.incomplete = result === 'incomplete'
-    next.updated = Date.now()
-    status.value = next
-    statusError.value = ''
-    const partial = next.incomplete || !!next.modules.length || !!next.untrackedFolders.length
-    counts.set(actual, { count: next.files.size, partial })
-    update({ ...selected.value!, branch: next.head.branch, commit: next.head.commit })
+    return folders
   })
 
-  function fileMark(path: string) {
-    if (!trusted.value || !root.value || !status.value) return
+  function fileMark(path: string, folderPath?: string) {
+    const repo = selected.value
+    if (repo?.access !== 'trusted') return
     const full = absolutePath({ root: actualFolder.value, path })
-    const prefix = root.value === '/' ? '/' : root.value + '/'
-    if (full.startsWith(prefix)) return markFor(status.value.files.get(full.slice(prefix.length)))
+    const prefix = repo.root === '/' ? '/' : repo.root + '/'
+    if (full.startsWith(prefix)) {
+      const mark = markFor(workspace.status.value?.files.get(full.slice(prefix.length)))
+      if (mark) return mark
+    }
+    // A compact row covers the entire subtree of its first folder.
+    if (folderPath && changedFolders.value.has(absolutePath({ root: actualFolder.value, path: folderPath }))) return 'folder'
   }
 
   return {
-    repositories, parent, select, selected, scanning, discoveryError, incomplete, refresh,
-    directories, saved, trustError, status, counts, statusError, reading, retryStatus, fileMark,
+    repositories, parent, select, selected, scanning, discoveryError, incomplete, refresh, refreshing,
+    directories, saved, trustError, retryLookup, workspace, fileMark,
   }
 }
