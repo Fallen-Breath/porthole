@@ -2,6 +2,7 @@
 import { Columns2, LoaderCircle, X } from '@lucide/vue'
 import { useI18n } from 'vue-i18n'
 
+import BusyButton from '../BusyButton.vue'
 import { displayPath } from '../files/directory'
 import { fileIcon } from '../files/display'
 import type { RecentFiles } from '../history'
@@ -34,7 +35,7 @@ function remove(path: string) {
   <section v-show="visible" class="recent-files">
     <div v-if="recent.loadFailed" class="folder-error" role="alert">
       {{ t(recent.items ? 'common.refreshFailed' : 'recent.files.loadFailed') }}
-      <button @click="recent.load">{{ t('common.retry') }}</button>
+      <BusyButton :busy="recent.loading" @click="recent.load">{{ t('common.retry') }}</BusyButton>
     </div>
     <ul v-if="recent.items?.length" class="density-aware">
       <li v-for="item in recent.items" :key="item.path">
@@ -119,7 +120,7 @@ li {
   font-size: 15px;
 }
 
-.file:hover bdi, .file:hover, .file[aria-current], .file[aria-current] bdi {
+.file:is(:enabled:hover, [aria-current]), .file:is(:enabled:hover, [aria-current]) bdi {
   color: var(--accent);
 }
 
@@ -145,7 +146,7 @@ small {
   border-radius: 7px;
 }
 
-.recent-popover li:hover, .recent-popover li:focus-within, .recent-popover li:has([aria-current]) {
+.recent-popover li:focus-within, .recent-popover li:has(:enabled:hover, [aria-current]) {
   background: var(--soft);
 }
 

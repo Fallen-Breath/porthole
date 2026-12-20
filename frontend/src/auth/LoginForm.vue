@@ -42,7 +42,7 @@ async function signIn() {
         </button>
       </div>
     </div>
-    <button class="primary-button" type="submit" :disabled="!!session.pending">
+    <button class="primary-button" type="submit" :disabled="!!session.pending" :aria-busy="!!session.pending">
       <LoaderCircle v-if="session.pending" :size="18" class="animate-spin" />
       <LogIn v-else :size="18" />
       {{ t(session.pending ? 'auth.signingIn' : 'auth.signIn') }}

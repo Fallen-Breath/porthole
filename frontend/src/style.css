@@ -114,9 +114,14 @@ button {
   touch-action: manipulation;
 }
 
-button:disabled {
-  opacity: .65;
-  cursor: wait;
+button:is(:disabled, [aria-disabled="true"]),
+label:has(> input[type="radio"]:disabled) {
+  cursor: default;
+  opacity: .5;
+}
+
+button[aria-busy="true"] {
+  opacity: 1;
 }
 
 button:focus-visible {
@@ -173,7 +178,7 @@ button:focus-visible {
   inset: 0;
   width: 100%;
   height: 100%;
-  cursor: pointer;
+  cursor: inherit;
   opacity: 0;
 }
 
@@ -278,12 +283,12 @@ main.panel-wait {
 }
 
 @media (hover: hover) {
-  .toolbar-button:hover, .secondary-button:hover:not(:disabled) {
+  :where(.toolbar-button, .secondary-button):enabled:hover:not([aria-disabled="true"]) {
     background: var(--soft);
     color: var(--accent);
   }
 
-  .primary-button:hover:not(:disabled) {
+  .primary-button:enabled:hover:not([aria-disabled="true"]) {
     background: var(--hover);
   }
 }
@@ -376,7 +381,7 @@ main.panel-wait {
 }
 
 @media (hover: hover) {
-  .folder-error button:hover, .retry:hover:not(:disabled) {
+  :is(.folder-error button, .retry):enabled:hover:not([aria-disabled="true"]) {
     color: var(--hover);
     text-decoration: underline;
     text-underline-offset: 4px;

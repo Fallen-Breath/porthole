@@ -5,7 +5,7 @@ import { computed, watchEffect } from 'vue'
 import { useI18n } from 'vue-i18n'
 
 import type { Notice } from '.'
-import RetryButton from './RetryButton.vue'
+import BusyButton from '../BusyButton.vue'
 
 defineProps<{ local?: boolean }>()
 const { t } = useI18n()
@@ -50,8 +50,10 @@ function toggle(event: MouseEvent) {
           <template v-else>{{ t(toast.data.message) }}</template>
           <bdi v-if="toast.data.path" class="path">{{ toast.data.path }}</bdi>
         </div>
-        <RetryButton v-if="toast.data.retry" :busy="toast.status === 'loading'"
-                     @click="retry(toast.id, toast.data.retry)" />
+        <BusyButton v-if="toast.data.retry" class="retry" :busy="toast.status === 'loading'"
+                    @click="retry(toast.id, toast.data.retry)">
+          {{ t('common.retry') }}
+        </BusyButton>
         <button v-if="open.length > 1 && toast.id === open[0]?.id" class="count"
                 :aria-label="t('notices.toggle', { count: open.length })"
                 @pointerdown.prevent @click="toggle">

@@ -3,6 +3,7 @@ import { DialogClose, DialogDescription, DialogOverlay, DialogPortal, DialogRoot
 import { onScopeDispose, ref, shallowRef, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
 
+import BusyButton from '../BusyButton.vue'
 import { addSafeDirectory, type Repository } from '../api/git'
 import { session } from '../auth/session'
 import { displayPath } from '../files/directory'
@@ -52,9 +53,9 @@ onScopeDispose(() => pending.value?.abort())
           <p v-if="error" class="mt-3 text-sm text-(--error)" role="alert">{{ t('git.error.' + error) }}</p>
           <footer>
             <DialogClose class="secondary-button" :disabled="!!pending">{{ t('common.cancel') }}</DialogClose>
-            <button class="primary-button" :disabled="!!pending" @click="confirm">
+            <BusyButton class="primary-button" :busy="!!pending" @click="confirm">
               {{ t(session.state === 'expired' ? 'auth.signInAgain' : 'git.exception.confirm') }}
-            </button>
+            </BusyButton>
           </footer>
         </div>
       </DialogContent>

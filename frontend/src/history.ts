@@ -30,30 +30,37 @@ export function useHistory(currentRoot: () => string | undefined) {
     const items = shallowRef<RecentItem[]>()
     const loadFailed = ref(false)
     const saving = computed(() => edits.has(getRoot?.()))
-    let reading: AbortController | undefined
+    const reading = shallowRef<AbortController>()
+    const loading = computed(() => !!reading.value)
+
+    function stopReading() {
+      reading.value?.abort()
+      reading.value = undefined
+    }
 
     if (getRoot) watch(getRoot, () => {
-      reading?.abort()
+      stopReading()
       items.value = undefined
       loadFailed.value = false
     }, { flush: 'sync' })
 
-    onScopeDispose(() => reading?.abort())
+    onScopeDispose(stopReading)
     watch(() => session.state, state => {
       if (state !== 'expired') return
-      reading?.abort()
+      stopReading()
       if (!items.value) loadFailed.value = true
     })
 
     async function load() {
       if (session.state === 'expired') return session.requestLogin()
-      reading?.abort()
-      reading = new AbortController()
-      const { signal } = reading
+      reading.value?.abort()
+      reading.value = new AbortController()
+      const { signal } = reading.value
       const before = items.value
       const visitsBefore = fileVisits
       const result = await readRecent(signal, getRoot?.())
       if (signal.aborted) return
+      reading.value = undefined
       loadFailed.value = typeof result === 'string'
       if (result === 'unauthenticated') session.requestLogin()
       else if (typeof result !== 'string') {
@@ -66,7 +73,7 @@ export function useHistory(currentRoot: () => string | undefined) {
     }
 
     function recordOpen(path: string) {
-      if (!getRoot) reading?.abort()
+      if (!getRoot) stopReading()
       record(getRoot?.(), path)
     }
 
@@ -74,11 +81,11 @@ export function useHistory(currentRoot: () => string | undefined) {
       if (saving.value) return
       if (session.state === 'expired') return session.requestLogin()
       // A single removal can happen before the rest of the list has loaded.
-      if (change.action === 'clear') reading?.abort()
+      if (change.action === 'clear') stopReading()
       edit(getRoot?.(), change)
     }
 
-    return { items, load, loadFailed, saving, recordOpen, update }
+    return { items, load, loading, loadFailed, saving, recordOpen, update }
   }
 
   function cancelVisits(scope?: { root?: string; path?: string }) {

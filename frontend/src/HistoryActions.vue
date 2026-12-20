@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { RefreshCw } from '@lucide/vue'
+import { LoaderCircle, RefreshCw } from '@lucide/vue'
 import {
   DialogClose, DialogDescription, DialogOverlay, DialogPortal, DialogRoot, DialogTitle, DialogTrigger,
 } from 'reka-ui'
@@ -15,6 +15,7 @@ const emit = defineEmits<{ cancel: []; cleared: [] }>()
 const { t } = useI18n()
 const all = 'hasHistory' in props.recent
 const available = computed(() => 'hasHistory' in props.recent ? props.recent.hasHistory : !!props.recent.items?.length)
+const refreshing = computed(() => props.recent.loading && !!props.recent.items && !props.recent.loadFailed)
 const refresh = useTemplateRef('refresh')
 
 watch(available, value => { if (!value) managing.value = false })
@@ -35,6 +36,9 @@ async function clear() {
 </script>
 
 <template>
+  <span v-if="!all && recent.saving" class="panel-wait shrink-0 self-center text-(--muted)" aria-busy="true">
+    <LoaderCircle :size="17" class="animate-spin" />
+  </span>
   <DialogRoot v-if="managing">
     <DialogTrigger class="toolbar-button" :disabled="recent.saving" @click="emit('cancel')">
       {{ t('recent.clear') }}
@@ -56,8 +60,9 @@ async function clear() {
     </DialogPortal>
   </DialogRoot>
   <button v-else-if="!all" ref="refresh" class="toolbar-button" :title="t('common.refresh')"
-          :aria-label="t('common.refresh')" @click="recent.load">
-    <RefreshCw :size="17" />
+          :aria-label="t('common.refresh')" :aria-busy="refreshing" :aria-disabled="recent.loading"
+          @click="!recent.loading && recent.load()">
+    <RefreshCw :size="17" :class="{ 'animate-spin': refreshing }" />
   </button>
   <button v-if="available" class="toolbar-button" @click="toggle">
     {{ t(managing ? 'recent.done' : 'recent.manage') }}

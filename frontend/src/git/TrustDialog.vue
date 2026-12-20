@@ -1,9 +1,10 @@
 <script setup lang="ts">
-import { ChevronUp, Ellipsis, Folder, LoaderCircle, Plus, TriangleAlert, X } from '@lucide/vue'
+import { ChevronUp, Ellipsis, Folder, Plus, TriangleAlert, X } from '@lucide/vue'
 import { DialogClose, DialogOverlay, DialogPortal, DialogRoot, DialogTitle } from 'reka-ui'
 import { computed, onScopeDispose, ref, shallowRef, useTemplateRef, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
 
+import BusyButton from '../BusyButton.vue'
 import { changeTrust, type Repository, type TrustedDirectory, type TrustScope, type TrustStatus } from '../api/git'
 import { session } from '../auth/session'
 import { displayPath } from '../files/directory'
@@ -196,10 +197,9 @@ function back() {
               <input ref="input" v-model="draft" :placeholder="t('files.picker.absolutePath')"
                      :aria-label="t('files.picker.absolutePath')" :aria-invalid="relativePath" @input="cancel"
                      autocomplete="off" autocapitalize="off" autocorrect="off" :spellcheck="false">
-              <button class="toolbar-button relative shrink-0" :disabled="!draft || relativePath || !!pending">
-                <LoaderCircle v-if="pending" class="absolute animate-spin" :size="16" />
-                <span :class="{ invisible: !!pending }">{{ t('git.add') }}</span>
-              </button>
+              <BusyButton class="toolbar-button shrink-0" :disabled="!draft || relativePath" :busy="!!pending">
+                {{ t('git.add') }}
+              </BusyButton>
             </form>
             <p v-if="relativePath" class="error" role="alert">{{ t('files.error.invalidPath') }}</p>
             <ul v-if="directories?.length">
@@ -218,9 +218,9 @@ function back() {
             <button class="secondary-button" :disabled="saving" @click="back">{{ t('common.cancel') }}</button>
             <button v-if="session.state === 'expired'" class="primary-button"
                     @click="session.requestLogin()">{{ t('auth.signInAgain') }}</button>
-            <button v-else class="primary-button" :disabled="saving" @click="confirm">
+            <BusyButton v-else class="primary-button" :busy="saving" @click="confirm">
               {{ t(removing ? 'git.revoke' : 'git.trust') }}
-            </button>
+            </BusyButton>
           </footer>
         </div>
       </DialogContent>
@@ -303,6 +303,7 @@ bdi {
 
 .scopes input {
   appearance: none;
+  cursor: inherit;
   width: 16px;
   height: 16px;
   flex: none;
@@ -313,7 +314,6 @@ bdi {
 .scopes input:checked { border: 5px solid var(--accent); }
 .scopes input:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
 .scopes label:has(:checked) { color: var(--accent); font-weight: 600; }
-.scopes label:has(:disabled) { cursor: default; opacity: .45; }
 
 .scope-tree {
   flex: none;

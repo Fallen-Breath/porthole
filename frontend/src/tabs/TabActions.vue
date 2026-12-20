@@ -59,10 +59,9 @@ button {
 
 button svg { color: var(--muted); }
 hr { margin: 5px 10px; border-color: var(--border); }
-button:disabled { cursor: default; opacity: .5; }
 button:focus-visible { outline-offset: -2px; }
 
 @media (hover: hover) {
-  button:hover:not(:disabled) { color: var(--accent); background: var(--soft); }
+  button:enabled:hover { color: var(--accent); background: var(--soft); }
 }
 </style>

@@ -3,8 +3,8 @@ import { CloudOff, TriangleAlert, X } from '@lucide/vue'
 import { ref } from 'vue'
 import { useI18n } from 'vue-i18n'
 
+import BusyButton from '../BusyButton.vue'
 import type { SessionNotice } from '../auth/session'
-import RetryButton from './RetryButton.vue'
 
 defineProps<{ reason: SessionNotice; busy: boolean }>()
 const emit = defineEmits<{ retry: [] }>()
@@ -19,7 +19,7 @@ const dismissed = ref(false)
     <component :is="reason === 'signOutFailed' ? TriangleAlert : CloudOff"
                class="shrink-0 text-(--warning)" :size="18" aria-hidden="true" />
     <span role="status">{{ t('auth.notice.' + reason) }}</span>
-    <RetryButton :busy="busy" @click="emit('retry')" />
+    <BusyButton class="retry" :busy="busy" @click="emit('retry')">{{ t('common.retry') }}</BusyButton>
     <button class="notice-close" :aria-label="t('common.close')" @click="dismissed = true">
       <X :size="18" />
     </button>

@@ -20,7 +20,7 @@ const { t } = useI18n()
       </div>
     </slot>
     <div class="flex shrink-0 items-center gap-1 sm:gap-3">
-      <button v-if="session.state === 'authenticated'" class="toolbar-button" :disabled="!!session.pending"
+      <button v-if="session.state === 'authenticated'" class="toolbar-button" :disabled="!!session.pending" :aria-busy="!!session.pending"
               :title="t('auth.signOut')" :aria-label="t('auth.signOut')" @click="session.logout()">
         <LoaderCircle v-if="session.pending" :size="18" class="animate-spin" />
         <LogOut v-else :size="18" />

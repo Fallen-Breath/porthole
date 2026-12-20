@@ -98,7 +98,7 @@ function home() {
                            @open="openRoot(rootLocation($event), 'open')" @choose="choosing = true">
           {{ favorites.byPath.get(directory.root)?.name || rootName }}
         </DirectorySwitcher>
-        <FavoriteStar :favorites="favorites" :path="directory.root" />
+        <FavoriteStar :favorites="favorites" :path="directory.root" standalone />
       </div>
     </SiteHeader>
 

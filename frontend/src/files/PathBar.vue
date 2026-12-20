@@ -122,11 +122,6 @@ nav span {
   font-weight: 600;
 }
 
-.toolbar-button:disabled {
-  cursor: default;
-  opacity: .35;
-}
-
 .busy {
   position: relative;
 }

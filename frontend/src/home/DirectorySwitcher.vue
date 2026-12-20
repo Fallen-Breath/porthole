@@ -4,6 +4,7 @@ import { PopoverPortal, PopoverRoot, PopoverTrigger } from 'reka-ui'
 import { computed, ref, useTemplateRef, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
 
+import BusyButton from '../BusyButton.vue'
 import { session } from '../auth/session'
 import type { DirectoryFailure } from '../files/directory'
 import type { RecentDirectories } from '../history'
@@ -69,7 +70,9 @@ function toggle(open: boolean) {
             <h3 v-if="items?.length || list.loadFailed">{{ t(title) }}</h3>
             <div v-if="list.loadFailed" class="folder-error" role="alert">
               {{ t(list.items ? 'common.refreshFailed' : error) }}
-              <button @click="list.load">{{ t('common.retry') }}</button>
+              <BusyButton :busy="list.loading" :disabled="list === favorites && !!list.saving" @click="list.load">
+                {{ t('common.retry') }}
+              </BusyButton>
             </div>
             <ul v-if="items?.length" class="density-aware">
               <LocationRow v-for="{ path } in items" :key="path" class="shortcut"

@@ -4,6 +4,7 @@ import { DialogClose, DialogDescription, DialogOverlay, DialogPortal, DialogRoot
 import { ref, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
 
+import BusyButton from '../BusyButton.vue'
 import { colors, type Favorite } from '../api/locations'
 import { displayPath } from '../files/directory'
 import { DialogContent } from '../overlays'
@@ -71,9 +72,9 @@ async function save() {
             <DialogClose type="button" class="secondary-button" :disabled="!!favorites.saving">
               {{ t('common.cancel') }}
             </DialogClose>
-            <button class="primary-button" :disabled="!!favorites.saving">
-              {{ t(favorites.saving ? 'favorites.saving' : problem ? 'common.retry' : 'favorites.save') }}
-            </button>
+            <BusyButton class="primary-button" :busy="!!favorites.saving">
+              {{ t(problem ? 'common.retry' : 'favorites.save') }}
+            </BusyButton>
           </footer>
         </form>
       </DialogContent>

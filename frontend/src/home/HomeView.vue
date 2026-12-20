@@ -8,6 +8,7 @@ import {
 import { ref, shallowRef, useTemplateRef } from 'vue'
 import { useI18n } from 'vue-i18n'
 
+import BusyButton from '../BusyButton.vue'
 import Coast from '../Coast.vue'
 import HistoryActions from '../HistoryActions.vue'
 import type { Favorite } from '../api/locations'
@@ -70,7 +71,9 @@ function removeRecent(path: string) {
       <div v-if="favorites.items || favorites.loadFailed" class="locations">
         <div v-if="favorites.loadFailed" class="folder-error" role="alert">
           {{ t(favorites.items ? 'common.refreshFailed' : 'favorites.loadFailed') }}
-          <button @click="favorites.load">{{ t('common.retry') }}</button>
+          <BusyButton :busy="favorites.loading" :disabled="!!favorites.saving" @click="favorites.load">
+            {{ t('common.retry') }}
+          </BusyButton>
         </div>
         <ul v-if="favorites.items?.length" class="density-aware">
           <LocationRow v-for="(item, i) in favorites.items" :key="item.path"
@@ -103,7 +106,11 @@ function removeRecent(path: string) {
 
     <section aria-labelledby="recent" :class="{ 'awaiting-favorites': !favorites.items && !favorites.loadFailed }">
       <div class="section-heading">
-        <h2 id="recent" ref="recentTitle" tabindex="-1"><History :size="20" />{{ t('recent.folders.title') }}</h2>
+        <h2 id="recent" ref="recentTitle" tabindex="-1" :aria-busy="recent.saving">
+          <LoaderCircle v-if="recent.saving" :size="20" class="animate-spin" />
+          <History v-else :size="20" />
+          {{ t('recent.folders.title') }}
+        </h2>
         <div class="flex">
           <HistoryActions v-model="managing" :recent="recent" @cancel="opening && emit('cancel')"
                           @cleared="recentTitle?.focus()" />
@@ -112,7 +119,7 @@ function removeRecent(path: string) {
       <div v-if="recent.items || recent.loadFailed" class="locations">
         <div v-if="recent.loadFailed" class="folder-error" role="alert">
           {{ t(recent.items ? 'common.refreshFailed' : 'recent.folders.loadFailed') }}
-          <button @click="recent.load">{{ t('common.retry') }}</button>
+          <BusyButton :busy="recent.loading" @click="recent.load">{{ t('common.retry') }}</BusyButton>
         </div>
         <ul v-if="recent.items?.length" class="density-aware">
           <LocationRow v-for="item in recent.items" :key="item.path"
@@ -227,8 +234,9 @@ h2 svg {
   background: var(--surface);
 }
 
-.home .toolbar-button:disabled {
-  opacity: 1;
+/* A quick save locks the whole list. Delay dimming until the save indicator appears. */
+.locations :deep(.toolbar-button:is(:disabled, [aria-disabled="true"])) {
+  transition: opacity 100ms 400ms;
 }
 
 .empty {

@@ -97,11 +97,6 @@ const staleMessage = computed(() => file.value && props.source.refreshError
   color: var(--accent);
 }
 
-.toolbar-button:disabled {
-  pointer-events: none;
-  opacity: .35;
-}
-
 .separator {
   height: 18px;
   border-left: 1px solid var(--border);

@@ -30,6 +30,7 @@ const groups = computed(() => [
 ])
 const repositoryCount = computed(() => repositories.value.length + Number(!!parent.value))
 const canSwitch = computed(() => repositoryCount.value > 1)
+const refreshing = computed(() => !!scanning.value || reading.value)
 const head = computed(() => status.value?.head)
 const currentHead = computed(() => head.value ?? selected.value)
 const currentRef = computed(() => currentHead.value && refLabel(currentHead.value))
@@ -85,16 +86,20 @@ function trustSaved(result: TrustStatus) {
 <template>
   <section class="changes density-aware" :aria-label="t('git.changes')">
     <header>
-      <button v-if="current" class="current toolbar-button" :disabled="!canSwitch"
-              :aria-expanded="canSwitch ? choosing : undefined" @click="choosing = !choosing">
+      <button v-if="current && canSwitch" class="current toolbar-button"
+              :aria-expanded="choosing" @click="choosing = !choosing">
         <FolderGit2 :size="18" />
         <bdi class="truncate">{{ name(current) }}</bdi>
-        <ChevronDown v-if="canSwitch" :size="16" :class="{ flip: choosing }" />
+        <ChevronDown :size="16" :class="{ flip: choosing }" />
       </button>
+      <h2 v-else-if="current" class="current">
+        <FolderGit2 :size="18" />
+        <bdi class="truncate">{{ name(current) }}</bdi>
+      </h2>
       <h2 v-else>{{ t('git.choose') }}</h2>
-      <button class="toolbar-button ml-auto" :disabled="!!scanning || reading" :title="t('common.refresh')" :aria-label="t('common.refresh')"
-              @click="refresh">
-        <LoaderCircle v-if="scanning || reading" :size="17" class="animate-spin" />
+      <button class="toolbar-button ml-auto" :disabled="refreshing" :aria-busy="refreshing"
+              :title="t('common.refresh')" :aria-label="t('common.refresh')" @click="refresh">
+        <LoaderCircle v-if="refreshing" :size="17" class="animate-spin" />
         <RefreshCw v-else :size="17" />
       </button>
       <button class="toolbar-button shrink-0" @click="dialog = {}">{{ t('git.directories') }}</button>
@@ -102,7 +107,7 @@ function trustSaved(result: TrustStatus) {
     <div class="content">
       <div v-if="failed || incomplete" class="folder-error" role="status">
         <span>{{ failed ? failureMessage(failed, repositoryCount > 0) : t('git.incomplete') }}</span>
-        <button @click="refresh">{{ t('common.retry') }}</button>
+        <button :aria-disabled="refreshing" @click="!refreshing && refresh()">{{ t('common.retry') }}</button>
       </div>
       <template v-if="!current || choosing">
         <template v-for="group in groups" :key="String(group.parent)">
@@ -160,7 +165,7 @@ function trustSaved(result: TrustStatus) {
         </div>
         <div v-else-if="statusFailure" class="folder-error" role="alert">
           <span>{{ statusFailure }}</span>
-          <button @click="refresh">{{ t('common.retry') }}</button>
+          <button :aria-disabled="refreshing" @click="!refreshing && refresh()">{{ t('common.retry') }}</button>
           <button v-if="current.access === 'trusted' && statusError === 'ownership'"
                   @click="exception = current">{{ t('git.exception.add') }}</button>
         </div>
@@ -213,7 +218,7 @@ h2, .current {
 }
 
 h2 { padding-left: 12px; }
-.current:disabled { cursor: default; opacity: 1; }
+h2.current { display: flex; align-items: center; gap: 8px; padding-inline: var(--control-padding); }
 .current svg { color: var(--muted); }
 .current[aria-expanded="true"] { background: var(--soft); }
 .flip { transform: rotate(180deg); }
