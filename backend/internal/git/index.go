@@ -61,10 +61,24 @@ func (s *statusQuery) readIndex() (map[string]change, error) {
 	return entries, err
 }
 
-func (s *statusQuery) staged(commit string, add func(change) error) error {
+func (s *statusQuery) staged(commit string, visit func(change) error) error {
 	entries, err := s.readIndex()
 	if err != nil {
 		return err
+	}
+	add := func(c change) error {
+		// Even --ignore-submodules=all can resolve a submodule's HEAD
+		// during index refresh. Exclude it before either disk pass.
+		if m := c.Submodule; m != nil {
+			m.Checkout = s.checkout(c.Path)
+			if m.Index != "" || c.Conflict != nil || m.Checkout != "absent" {
+				s.excluded = append(s.excluded, c.Path)
+			}
+			if c.Original != "" && s.checkout(c.Original) != "absent" {
+				s.excluded = append(s.excluded, c.Original)
+			}
+		}
+		return visit(c)
 	}
 	if commit == "" {
 		// Compare an unborn branch to the empty tree even if someone commits
@@ -96,6 +110,8 @@ func (s *statusQuery) staged(commit string, add func(change) error) error {
 		delete(entries, path)
 		c.Path = path
 		c.Original = original
+		c.before = object{strings.TrimPrefix(fields[0], ":"), fields[2]}
+		c.after = object{fields[1], fields[3]}
 		if c.Conflict == nil {
 			c.Staged = code
 		}

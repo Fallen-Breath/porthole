@@ -9,20 +9,23 @@ import (
 	"mime"
 	"net/http"
 	"net/url"
+	"strings"
 	"time"
 
 	"github.com/Fallen-Breath/porthole/backend/internal/response"
 )
 
-func Register(mux *http.ServeMux, db *sql.DB) error {
-	s, err := newService(db)
+func Register(mux *http.ServeMux, db *sql.DB, dataDir string) error {
+	s, err := newService(db, dataDir)
 	if err != nil {
 		return err
 	}
+	cleanDiffInputs(s.diffDir)
 	mux.HandleFunc("POST /api/git/discover", s.discover)
 	mux.HandleFunc("GET /api/git/trust", s.checkTrust)
 	mux.HandleFunc("POST /api/git/trust", s.changeTrust)
 	mux.HandleFunc("GET /api/git/status", s.status)
+	mux.HandleFunc("GET /api/git/diff", s.diff)
 	mux.HandleFunc("POST /api/git/safe-directory", s.addSafeDirectory)
 	return nil
 }
@@ -137,7 +140,7 @@ func (s *service) status(w http.ResponseWriter, r *http.Request) {
 
 	var stream *response.JSONStream
 	var incomplete bool
-	err = s.run(r.Context(), path, root, s.slots, statusTimeout, func(q *query) error {
+	err = s.run(r.Context(), path, root, readTimeout, func(q *query) error {
 		info, err := q.readHead()
 		if err != nil {
 			return err
@@ -159,7 +162,7 @@ func (s *service) status(w http.ResponseWriter, r *http.Request) {
 			return send(statusBatch{Changes: changes})
 		})
 		return err
-	})
+	}, s.slots)
 	if stream != nil {
 		end := "complete"
 		switch {
@@ -182,7 +185,43 @@ func (s *service) status(w http.ResponseWriter, r *http.Request) {
 		stream.Close()
 		return
 	}
+	writeReadError(w, r, err)
+}
+
+func (s *service) diff(w http.ResponseWriter, r *http.Request) {
+	params, err := url.ParseQuery(r.URL.RawQuery)
+	path, root := params.Get("path"), params.Get("root")
+	file, scope := params.Get("file"), params.Get("scope")
+	if err != nil || len(params["path"]) != 1 || len(params["root"]) != 1 || !absolute(path) || !absolute(root) ||
+		len(params["file"]) != 1 || !fs.ValidPath(file) || file == "." || strings.ContainsRune(file, 0) ||
+		len(params["scope"]) != 1 || (scope != "staged" && scope != "unstaged" && scope != "all" && scope != "untracked") {
+		w.WriteHeader(http.StatusBadRequest)
+		return
+	}
+
+	sent := false
+	err = s.run(r.Context(), path, root, readTimeout, func(q *query) error {
+		result, err := q.compare(scope, file, s.diffDir)
+		if err != nil {
+			return err
+		}
+		if err := q.ctx.Err(); err != nil {
+			return err
+		}
+		defer response.InterruptWritesOnCancel(w, q.ctx)()
+		response.WriteJSON(w, r, http.StatusOK, result)
+		sent = true
+		return nil
+	}, s.diffSlots, s.slots)
+	if !sent {
+		writeReadError(w, r, err)
+	}
+}
+
+func writeReadError(w http.ResponseWriter, r *http.Request, err error) {
 	switch {
+	case errors.Is(err, errGone):
+		w.WriteHeader(http.StatusGone)
 	case errors.Is(err, errUntrusted):
 		w.WriteHeader(http.StatusForbidden)
 	case errors.Is(err, errChanged):
@@ -214,7 +253,7 @@ func (s *service) addSafeDirectory(w http.ResponseWriter, r *http.Request) {
 		w.WriteHeader(http.StatusBadRequest)
 		return
 	}
-	err := s.run(r.Context(), req.Path, req.Root, s.configSlot, configTimeout, (*query).addSafeDirectory)
+	err := s.run(r.Context(), req.Path, req.Root, configTimeout, (*query).addSafeDirectory, s.configSlot)
 	switch {
 	case err == nil:
 		w.WriteHeader(http.StatusNoContent)

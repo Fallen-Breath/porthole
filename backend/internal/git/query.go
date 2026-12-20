@@ -8,7 +8,7 @@ import (
 
 const (
 	maxQueries    = 64 // Includes queued work across all browser tabs.
-	statusTimeout = 2 * time.Minute
+	readTimeout   = 2 * time.Minute
 	configTimeout = 10 * time.Second
 )
 
@@ -18,7 +18,7 @@ var (
 )
 
 type query struct {
-	program string
+	program gitBinary
 	path    string
 	tree    worktree
 	ctx     context.Context
@@ -44,7 +44,7 @@ func (s *service) begin(ctx context.Context, path, root string) (*query, error) 
 	return q, nil
 }
 
-func (s *service) run(ctx context.Context, path, root string, slots chan struct{}, timeout time.Duration, execute func(*query) error) error {
+func (s *service) run(ctx context.Context, path, root string, timeout time.Duration, execute func(*query) error, slots ...chan struct{}) error {
 	// Queueing and all subprocesses share the same deadline.
 	ctx, cancel := context.WithTimeout(ctx, timeout)
 	defer cancel()
@@ -59,11 +59,14 @@ func (s *service) run(ctx context.Context, path, root string, slots chan struct{
 		q.cancel(nil)
 	}()
 
-	select {
-	case slots <- struct{}{}:
-		defer func() { <-slots }()
-	case <-q.ctx.Done():
-		return context.Cause(q.ctx)
+	// Reserve a comparison slot before competing with ordinary reads.
+	for _, slot := range slots {
+		select {
+		case slot <- struct{}{}:
+			defer func() { <-slot }()
+		case <-q.ctx.Done():
+			return context.Cause(q.ctx)
+		}
 	}
 	q.program, err = s.findGit(q.ctx)
 	if err == nil {

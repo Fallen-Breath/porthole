@@ -17,7 +17,7 @@ var (
 	errChanged  = errors.New("file changed")
 	errBinary   = errors.New("binary file")
 	errEncoding = errors.New("invalid UTF-8")
-	errTooLarge = errors.New("file too large")
+	ErrTooLarge = errors.New("file too large")
 )
 
 type regularFile struct {
@@ -96,8 +96,22 @@ func (f *regularFile) checkMetadata() error {
 func (f *regularFile) readSource(ctx context.Context) ([]byte, error) {
 	const maxSourceSize = 1 << 20
 	if f.metadata.size > maxSourceSize {
-		return nil, errTooLarge
+		return nil, ErrTooLarge
 	}
+	data, err := f.readBytes(ctx)
+	if err != nil {
+		return nil, err
+	}
+	if bytes.IndexByte(data, 0) >= 0 {
+		return nil, errBinary
+	}
+	if !utf8.Valid(data) {
+		return nil, errEncoding
+	}
+	return data, nil
+}
+
+func (f *regularFile) readBytes(ctx context.Context) ([]byte, error) {
 	if err := ctx.Err(); err != nil {
 		return nil, err
 	}
@@ -110,12 +124,6 @@ func (f *regularFile) readSource(ctx context.Context) ([]byte, error) {
 	}
 	if err := f.checkMetadata(); err != nil {
 		return nil, err
-	}
-	if bytes.IndexByte(data, 0) >= 0 {
-		return nil, errBinary
-	}
-	if !utf8.Valid(data) {
-		return nil, errEncoding
 	}
 	return data, nil
 }

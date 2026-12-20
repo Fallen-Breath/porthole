@@ -56,6 +56,14 @@ export function addChanges(status: WorkspaceStatus, batch: Change[]) {
     // entry to the final path; a new untracked file may reuse the old one.
     const from = entry.unstaged === 'R' && entry.original
     const previous = status.files.get(from || entry.path)
+    // The destination already existed in HEAD. The final effect is a
+    // replacement there, plus deletion of the source if HEAD had one.
+    if (from && status.files.get(entry.path)?.staged === 'D') {
+      if (previous?.staged === 'A') status.files.delete(from)
+      else status.files.set(from, { ...previous, path: from, unstaged: 'D' })
+      status.files.set(entry.path, { path: entry.path, unstaged: 'M' })
+      continue
+    }
     if (from) status.files.delete(from)
     status.files.set(entry.path, previous
       ? { ...previous, ...entry, original: previous.original ?? entry.original }

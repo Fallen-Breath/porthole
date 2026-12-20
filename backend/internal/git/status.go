@@ -23,24 +23,40 @@ type change struct {
 	Untracked bool       `json:"untracked,omitzero"`
 	Conflict  *[3]string `json:"conflict,omitzero"` // base, ours and theirs
 	Submodule *submodule `json:"submodule,omitzero"`
+
+	// Only used when opening a comparison. The list doesn't pin these versions.
+	before, after object
+}
+
+type object struct {
+	mode, id string
 }
 
 type statusQuery struct {
 	*query
 	index      *os.File
+	excluded   []string
 	incomplete bool
 }
 
-func (q *query) readStatus(commit string, send func([]change) error) (bool, error) {
+func (q *query) openIndex() (*statusQuery, error) {
 	// Git replaces the index on write. Keep the same file across passes so
 	// the gitlinks we exclude match the index Git reads.
 	index, err := os.OpenFile(filepath.Join(q.tree.gitDir, "index"), os.O_RDONLY|syscall.O_NONBLOCK, 0)
-	if err == nil {
-		defer index.Close()
-	} else if !errors.Is(err, fs.ErrNotExist) {
+	if err != nil && !errors.Is(err, fs.ErrNotExist) {
+		return nil, err
+	}
+	return &statusQuery{query: q, index: index}, nil
+}
+
+func (q *query) readStatus(commit string, send func([]change) error) (bool, error) {
+	s, err := q.openIndex()
+	if err != nil {
 		return false, err
 	}
-	s := statusQuery{query: q, index: index}
+	if s.index != nil {
+		defer s.index.Close()
+	}
 
 	const batchSize = 256
 	batch := make([]change, 0, batchSize)
@@ -64,53 +80,49 @@ func (q *query) readStatus(commit string, send func([]change) error) (bool, erro
 		return nil
 	}
 
-	tracked := []string{"status", "--porcelain=v2", "-z", "-uno", "--renames", "--ignore-submodules=all", "--"}
-	others := []string{"ls-files", "-z", "--others", "--exclude-standard"}
-	// Even --ignore-submodules=all can resolve a submodule's HEAD during
-	// index refresh. Exclude its path up front, and prune the directory
-	// before traversing for untracked files.
-	exclude := func(path string) {
-		tracked = append(tracked, ":(top,literal,exclude)"+path)
-		others = append(others, "--exclude=/"+escapeIgnore.Replace(path)+"/")
-	}
-	err = s.staged(commit, func(c change) error {
-		if m := c.Submodule; m != nil {
-			m.Checkout = s.checkout(c.Path)
-			if m.Index != "" || c.Conflict != nil || m.Checkout != "absent" {
-				exclude(c.Path)
-			}
-			if c.Original != "" && s.checkout(c.Original) != "absent" {
-				exclude(c.Original)
-			}
-		}
-		return add(c)
-	})
-	if err != nil {
+	if err := s.staged(commit, add); err != nil {
 		return false, err
 	}
 	if err := flush(); err != nil {
 		return false, err
 	}
-	err = s.records(tracked, func(record *bufio.Scanner) error {
+	if err := s.unstaged(add); err != nil {
+		return false, err
+	}
+	if err := flush(); err != nil {
+		return false, err
+	}
+	if err := s.untracked("", add); err != nil {
+		return false, err
+	}
+	return s.incomplete, flush()
+}
+
+func (s *statusQuery) unstaged(add func(change) error) error {
+	args := []string{"status", "--porcelain=v2", "-z", "-uno", "--renames", "--ignore-submodules=all", "--"}
+	for _, path := range s.excluded {
+		args = append(args, ":(top,literal,exclude)"+path)
+	}
+	return s.records(args, func(record *bufio.Scanner) error {
 		c, err := unstagedChange(record)
 		if err != nil || c.Unstaged == "" {
 			return err
 		}
 		return add(c)
 	})
-	if err != nil {
-		return false, err
+}
+
+func (s *statusQuery) untracked(path string, add func(change) error) error {
+	args := []string{"ls-files", "-z", "--others", "--exclude-standard"}
+	for _, excluded := range s.excluded {
+		args = append(args, "--exclude=/"+escapeIgnore.Replace(excluded)+"/")
 	}
-	if err := flush(); err != nil {
-		return false, err
+	if path != "" {
+		args = append(args, "--", ":(top,literal)"+path)
 	}
-	err = s.records(others, func(record *bufio.Scanner) error {
+	return s.records(args, func(record *bufio.Scanner) error {
 		return add(change{Path: record.Text(), Untracked: true})
 	})
-	if err != nil {
-		return false, err
-	}
-	return s.incomplete, flush()
 }
 
 // Porcelain v2 has a fixed number of fields before each verbatim path.
@@ -146,6 +158,7 @@ func unstagedChange(record *bufio.Scanner) (change, error) {
 	}
 	c.Path = fields[count-1]
 	c.Unstaged = line[3:4]
+	c.before = object{fields[4], fields[7]}
 	return c, nil
 }
 

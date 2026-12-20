@@ -21,16 +21,21 @@ var (
 	errWildcard   = errors.New("git would trust every repository under the parent directory")
 )
 
-func (s *service) findGit(ctx context.Context) (string, error) {
+type gitBinary struct {
+	path      string
+	diffPipes bool
+}
+
+func (s *service) findGit(ctx context.Context) (gitBinary, error) {
 	path, err := exec.LookPath("git")
 	if err != nil || !filepath.IsAbs(path) {
-		return "", errGitMissing
+		return gitBinary{}, errGitMissing
 	}
 	s.mu.Lock()
-	checked := s.checkedGit == path
+	checked := s.checkedGit
 	s.mu.Unlock()
-	if checked {
-		return path, nil
+	if checked.path == path {
+		return checked, nil
 	}
 
 	// Probe outside the worktree. Only cache success so an installation
@@ -42,22 +47,23 @@ func (s *service) findGit(ctx context.Context) (string, error) {
 	cmd.Stdout = &out
 	if err := cmd.Run(); err != nil {
 		if ctx.Err() != nil {
-			return "", ctx.Err()
+			return gitBinary{}, ctx.Err()
 		}
-		return "", errGitMissing
+		return gitBinary{}, errGitMissing
 	}
 	var major, minor, patch uint
 	if _, err := fmt.Sscanf(string(out), "git version %d.%d.%d", &major, &minor, &patch); err != nil {
-		return "", errGitMissing
+		return gitBinary{}, errGitMissing
 	}
 	// rev-parse learned --end-of-options in Git 2.30.
 	if major < 2 || major == 2 && minor < 30 {
-		return "", errGitVersion
+		return gitBinary{}, errGitVersion
 	}
+	binary := gitBinary{path: path, diffPipes: major > 2 || minor >= 42}
 	s.mu.Lock()
-	s.checkedGit = path
+	s.checkedGit = binary
 	s.mu.Unlock()
-	return path, nil
+	return binary, nil
 }
 
 func gitEnvironment() []string {
@@ -103,7 +109,7 @@ func (q *query) command(dir string, args ...string) (*exec.Cmd, error) {
 	if err != nil || tree != q.tree {
 		return nil, errChanged
 	}
-	return newCommand(q.ctx, q.program, dir, args...), nil
+	return newCommand(q.ctx, q.program.path, dir, args...), nil
 }
 
 func (q *query) gitCommand(args ...string) (*exec.Cmd, error) {

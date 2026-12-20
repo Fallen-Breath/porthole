@@ -24,10 +24,12 @@ export function useRepositories(folder: string, paths: Ref<string[]>, visible: R
   const checkingTrust = ref(false)
   const recheck = ref(0)
 
-  const workspace = useWorkspaceStatus(selected, ready, update, error => {
+  function readFailed(error: string) {
     if (error === 'unauthenticated') return visible.value ? session.requestLogin() : session.expire()
     if (error === 'changed' || error === 'untrusted') recheck.value++
-  })
+  }
+
+  const workspace = useWorkspaceStatus(selected, ready, update, readFailed)
   const refreshing = computed(() =>
     !!scanning.value || workspace.reading.value || (!!trustError.value && checkingTrust.value),
   )
@@ -204,6 +206,6 @@ export function useRepositories(folder: string, paths: Ref<string[]>, visible: R
 
   return {
     repositories, parent, select, selected, scanning, discoveryError, incomplete, refresh, refreshing,
-    directories, saved, trustError, retryLookup, workspace, fileMark,
+    directories, saved, trustError, retryLookup, workspace, fileMark, readFailed,
   }
 }

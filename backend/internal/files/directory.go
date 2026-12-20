@@ -255,7 +255,7 @@ func fileError(err error) string {
 		return "tooManyLinks"
 	case errors.Is(err, errChanged):
 		return "changed"
-	case errors.Is(err, errTooLarge):
+	case errors.Is(err, ErrTooLarge):
 		return "tooLarge"
 	case errors.Is(err, errBinary):
 		return "binary"

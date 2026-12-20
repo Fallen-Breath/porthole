@@ -67,16 +67,18 @@ func (dirs directories) required(tree worktree, target trustedDirectory) []trust
 type service struct {
 	db         *sql.DB
 	slots      chan struct{}
+	diffSlots  chan struct{}
+	diffDir    string
 	configSlot chan struct{}
 
 	// Publish an immutable list after each commit. Never hold mu during a scan or query.
 	mu         sync.Mutex
-	checkedGit string
+	checkedGit gitBinary
 	trusted    directories
 	active     map[*query]struct{}
 }
 
-func newService(db *sql.DB) (*service, error) {
+func newService(db *sql.DB, dataDir string) (*service, error) {
 	if _, err := db.Exec(`CREATE TABLE IF NOT EXISTS trusted_directories (
 		path TEXT PRIMARY KEY NOT NULL,
 		scope TEXT NOT NULL
@@ -90,6 +92,7 @@ func newService(db *sql.DB) (*service, error) {
 	defer rows.Close()
 	s := &service{
 		db: db, slots: make(chan struct{}, 4), configSlot: make(chan struct{}, 1),
+		diffSlots: make(chan struct{}, 2), diffDir: filepath.Join(dataDir, "git-diff-tmp"),
 		active: make(map[*query]struct{}),
 	}
 	for rows.Next() {

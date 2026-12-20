@@ -109,6 +109,67 @@ export interface Change {
 type StatusEnd = 'complete' | 'incomplete' | 'readFailed' | 'changed' | 'untrusted' | 'timeout'
 type StatusBatch = { head: Head } | { changes: Change[] } | { end: StatusEnd }
 
+async function readError(response: Response) {
+  if (response.status === 401) return 'unauthenticated'
+  if (response.status === 409) return 'changed'
+  const type = response.headers.get('Content-Type')
+  if (response.status === 403 && !type) return 'untrusted'
+  if (!type?.startsWith('application/json')) return 'unavailable'
+  const reason: unknown = await response.json()
+  switch (reason) {
+    case 'ownership':
+    case 'gitMissing':
+    case 'gitVersion':
+    case 'busy':
+    case 'timeout':
+      return reason
+    default:
+      return 'readFailed'
+  }
+}
+
+export type DiffScope = 'all' | 'staged' | 'unstaged' | 'untracked'
+
+export interface DiffSide {
+  source: 'head' | 'index' | 'worktree' | 'empty'
+  path: string
+  commit?: string
+  mode?: string
+  id?: string
+  lines: number
+}
+
+export interface Comparison {
+  old: DiffSide
+  new: DiffSide
+  kind: 'text' | 'unchanged' | 'binary' | 'encoding' | 'submodule' | 'tooLarge'
+  added: number
+  deleted: number
+  hunks: {
+    oldStart: number
+    oldLines: number
+    newStart: number
+    newLines: number
+    // A space, minus or plus followed by one original line, including its line ending.
+    lines: string[]
+  }[]
+}
+
+export async function readDiff({ path, root }: Repository, scope: DiffScope, file: string, signal: AbortSignal) {
+  try {
+    // Like file reads, a large patch may keep downloading beyond the metadata timeout.
+    const response = await fetch('/api/git/diff?' + new URLSearchParams({ path, root, scope, file }), {
+      cache: 'no-store', redirect: 'manual', signal,
+    })
+    if (response.status === 410) return 'gone'
+    if (!response.ok) return await readError(response)
+    const result: Comparison = await response.json()
+    return result?.old && result.new && Array.isArray(result.hunks) ? result : 'unavailable'
+  } catch (error) {
+    return error instanceof SyntaxError ? 'unavailable' : 'connection'
+  }
+}
+
 export async function readStatus(
   { path, root }: Repository,
   signal: AbortSignal,
@@ -125,24 +186,8 @@ export async function readStatus(
     const response = await fetch('/api/git/status?' + new URLSearchParams({ path, root }), {
       cache: 'no-store', redirect: 'manual', signal: AbortSignal.any([signal, idle.signal]),
     })
-    if (response.status === 401) return 'unauthenticated'
-    if (response.status === 409) return 'changed'
+    if (!response.ok) return await readError(response)
     const type = response.headers.get('Content-Type')
-    if (!response.ok) {
-      if (response.status === 403 && !type) return 'untrusted'
-      if (!type?.startsWith('application/json')) return 'unavailable'
-      const reason = await response.json()
-      switch (reason) {
-        case 'ownership':
-        case 'gitMissing':
-        case 'gitVersion':
-        case 'busy':
-        case 'timeout':
-          return reason
-        default:
-          return 'readFailed'
-      }
-    }
     if (!response.body || !type?.startsWith('application/x-ndjson')) return 'unavailable'
     const reader = response.body.pipeThrough(new TextDecoderStream()).getReader()
     let pending = ''

@@ -184,8 +184,8 @@ function trustSaved(result: TrustStatus) {
         <p v-if="status?.updated && stale" class="hint">
           {{ t('git.updated', { time: modifiedDate.format(status.updated) }) }}
         </p>
-        <SimpleChanges v-if="status && summary" :key="current.root" :status="status"
-                       :count-label="countLabel(summary)" :clean="clean" />
+        <SimpleChanges v-if="status && summary" :key="current.root" :repository="current" :status="status"
+                       :count-label="countLabel(summary)" :clean="clean" @failed="git.readFailed" />
       </div>
     </div>
 
