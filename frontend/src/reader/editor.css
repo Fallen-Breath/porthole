@@ -1,0 +1,56 @@
+.code-editor {
+  flex: 1;
+  min-width: 0;
+  min-height: 0;
+  overflow: hidden;
+  background: var(--surface);
+}
+
+.code-editor .cm-editor {
+  height: 100%;
+  outline: none;
+}
+
+.code-editor .cm-scroller {
+  font: 14px/1.6 ui-monospace, "SFMono-Regular", Consolas, "Liberation Mono", monospace;
+  font-variant-ligatures: none;
+  overscroll-behavior: contain;
+}
+
+.code-editor .cm-content {
+  padding-block: 10px;
+  cursor: text;
+  user-select: text;
+  -webkit-user-select: text;
+}
+
+.code-editor .cm-line {
+  padding-inline: 8px;
+}
+
+.code-editor .cm-indented {
+  background: repeating-linear-gradient(to right, var(--border) 0 1px, transparent 1px 4ch)
+    8px 0 / var(--indent) 100% no-repeat;
+}
+
+.code-editor .cm-lineWrapping .cm-indented {
+  --continuation: min(var(--indent), 30%);
+  padding-left: calc(8px + var(--continuation));
+  text-indent: calc(-1 * var(--continuation));
+}
+
+.code-editor .cm-gutters.cm-gutters-before {
+  background: var(--surface);
+  color: var(--subtle);
+  border: none;
+  user-select: none;
+  -webkit-user-select: none;
+}
+
+.code-editor .cm-cursor {
+  border-left: 2px solid var(--accent);
+}
+
+.code-editor .cm-selectionBackground {
+  background: color-mix(in srgb, var(--accent) 24%, transparent) !important;
+}

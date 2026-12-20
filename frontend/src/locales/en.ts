@@ -137,9 +137,15 @@ export default {
 
   git: {
     changes: 'Changes',
-    temporary: 'Temporary component',
     diff: {
-      loading: 'Loading diff…',
+      hidden: '{count} hidden line | {count} hidden lines',
+      noNewline: 'No newline at end of file',
+      link: 'Symbolic link',
+      file: 'Regular file',
+      executable: 'Executable file',
+      emptyAdded: 'Empty file added',
+      emptyDeleted: 'Empty file deleted',
+      identical: 'Identical contents',
       head: 'HEAD',
       index: 'Index',
       worktree: 'Working tree',

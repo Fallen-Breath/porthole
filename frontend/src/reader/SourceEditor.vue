@@ -2,19 +2,20 @@
 import { standardKeymap } from '@codemirror/commands'
 import { bracketMatching, foldGutter, foldKeymap, foldState, type LanguageDescription } from '@codemirror/language'
 import { highlightSelectionMatches } from '@codemirror/search'
-import { Compartment, EditorState, Transaction } from '@codemirror/state'
+import { Compartment, EditorState } from '@codemirror/state'
 import {
-  drawSelection, EditorView, highlightActiveLine, highlightActiveLineGutter, keymap,
+  EditorView, highlightActiveLine, highlightActiveLineGutter, keymap,
 } from '@codemirror/view'
 import { onBeforeUnmount, onMounted, useTemplateRef, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
 
 import {
-  indentation, jumpTo, numberGutter, readingPosition, revisit, tabSize, viewPosition,
+  indentation, jumpTo, numberGutter, readingPosition, readOnly, revisit, snapshotScroll, viewPosition,
   type InitialPosition, type sourceDocument, type ViewPosition,
 } from './editor'
 import type { ReadingTarget } from './reader'
 import { highlighting } from './syntax'
+import './editor.css'
 
 const props = defineProps<{
   source: ReturnType<typeof sourceDocument>
@@ -85,9 +86,7 @@ onMounted(async () => {
   const wrapWidth = props.wrap ? parent.clientWidth : 0
   let scrollTo
   if (initial && 'scroll' in initial) {
-    scrollTo = initial.wrapWidth !== wrapWidth
-      ? EditorView.scrollIntoView(initial.firstVisible, { y: 'start', x: 'start', yMargin: 0 })
-      : initial.scroll
+    scrollTo = snapshotScroll(initial, wrapWidth)
   } else if (initial) {
     scrollTo = EditorView.scrollIntoView(initial.center, { y: 'center' })
   }
@@ -97,34 +96,7 @@ onMounted(async () => {
     selection: initial?.selection,
     scrollTo,
     extensions: [
-      EditorState.readOnly.of(true),
-      EditorView.editable.of(false),
-      // While unfocused, CodeMirror can read a displaced DOM selection after
-      // highlighting or infer a backward select-all. Keep select.pointer intact.
-      EditorState.transactionFilter.of(tr => {
-        if (!view.hasFocus && tr.selection && !tr.docChanged && !tr.effects.length &&
-            tr.annotation(Transaction.userEvent) === 'select') {
-          return []
-        }
-        return tr
-      }),
-      EditorView.domEventObservers({
-        // Focus before a long press so redrawing matching words preserves the native selection.
-        touchstart: () => view.focus(),
-        pointerdown(event, view) {
-          if (event.pointerType !== 'mouse' || event.button !== 0) return
-          if (event.shiftKey || event.ctrlKey || event.altKey || event.metaKey) return
-          const range = view.state.selection.main
-          if (range.empty) return
-
-          // Collapse before CodeMirror's mousedown so even a one-character drag starts a new selection.
-          const anchor = view.posAtCoords(event)
-          if (anchor !== null && anchor >= range.from && anchor <= range.to) {
-            view.dispatch({ selection: { anchor } })
-          }
-        },
-      }),
-      EditorState.tabSize.of(tabSize),
+      readOnly(() => view),
       labels.of(translations()),
       wrapping.of(props.wrap ? EditorView.lineWrapping : []),
       numberGutter,
@@ -133,7 +105,6 @@ onMounted(async () => {
       }),
       initial ? foldState.init(() => initial.folds) : [],
       keymap.of([...standardKeymap, ...foldKeymap]),
-      drawSelection(),
       highlightActiveLine(),
       highlightActiveLineGutter(),
       highlightSelectionMatches(),
@@ -177,59 +148,10 @@ onBeforeUnmount(() => view.destroy())
 </script>
 
 <template>
-  <div ref="host" class="source-editor" />
+  <div ref="host" class="source-editor code-editor" />
 </template>
 
 <style scoped>
-.source-editor {
-  flex: 1;
-  min-width: 0;
-  min-height: 0;
-  overflow: hidden;
-  background: var(--surface);
-}
-
-.source-editor :deep(.cm-editor) {
-  height: 100%;
-  outline: none;
-}
-
-.source-editor :deep(.cm-scroller) {
-  font: 14px/1.6 ui-monospace, "SFMono-Regular", Consolas, "Liberation Mono", monospace;
-  font-variant-ligatures: none;
-  overscroll-behavior: contain;
-}
-
-.source-editor :deep(.cm-content) {
-  padding-block: 10px;
-  cursor: text;
-  user-select: text;
-  -webkit-user-select: text;
-}
-
-.source-editor :deep(.cm-line) {
-  padding-inline: 8px;
-}
-
-.source-editor :deep(.cm-indented) {
-  background: repeating-linear-gradient(to right, var(--border) 0 1px, transparent 1px 4ch)
-    8px 0 / var(--indent) 100% no-repeat;
-}
-
-.source-editor :deep(.cm-lineWrapping .cm-indented) {
-  --continuation: min(var(--indent), 30%);
-  padding-left: calc(8px + var(--continuation));
-  text-indent: calc(-1 * var(--continuation));
-}
-
-.source-editor :deep(.cm-gutters.cm-gutters-before) {
-  background: var(--surface);
-  color: var(--subtle);
-  border: none;
-  user-select: none;
-  -webkit-user-select: none;
-}
-
 .source-editor :deep(.cm-lineNumbers .cm-gutterElement) {
   min-width: 34px;
   padding: 0 3px 0 8px;
@@ -257,14 +179,6 @@ onBeforeUnmount(() => view.destroy())
 .source-editor :deep(.cm-activeLine) {
   /* CodeMirror paints the selection behind the line. */
   background-color: color-mix(in srgb, var(--accent) 7%, transparent);
-}
-
-.source-editor :deep(.cm-cursor) {
-  border-left: 2px solid var(--accent);
-}
-
-.source-editor :deep(.cm-selectionBackground) {
-  background: color-mix(in srgb, var(--accent) 24%, transparent) !important;
 }
 
 .source-editor :deep(.cm-selectionMatch),

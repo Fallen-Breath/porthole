@@ -1,10 +1,14 @@
 import { computed, proxyRefs, shallowReactive, shallowRef, type Ref } from 'vue'
 
 import type { ViewPosition } from '../reader/editor'
-import type { Source } from '../reader/reader'
+import type { ReadingPage, Source } from '../reader/reader'
+
+export function tabKey({ path, root, scope }: Pick<ReadingPage, 'path' | 'root' | 'scope'>) {
+  return root ? [root, scope, path].join('\0') : path
+}
 
 export interface ReadingTab {
-  source: Source
+  source: ReadingPage
   pinned: boolean
   lastUsed: number
 }
@@ -25,17 +29,17 @@ export function useTabGroups(tabLimit: Ref<number>, saved?: SavedTab[][]) {
     const active = computed(() => tabs.value.reduce<ReadingTab | undefined>((latest, tab) =>
       !latest || tab.lastUsed > latest.lastUsed ? tab : latest, undefined))
 
-    function find(path: string) {
-      return tabs.value.find(tab => tab.source.path === path)
+    function find(key: string) {
+      return tabs.value.find(tab => tabKey(tab.source) === key)
     }
 
     function activate(tab: ReadingTab) {
       tab.lastUsed = ++sequence
     }
 
-    function show(file: Source) {
+    function show(file: ReadingPage) {
       const source = shallowReactive(file)
-      const tab = find(source.path)
+      const tab = find(tabKey(source))
       if (tab) {
         tab.source = source
         activate(tab)

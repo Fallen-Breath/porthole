@@ -137,9 +137,15 @@ export default {
 
   git: {
     changes: '变更',
-    temporary: '临时组件',
     diff: {
-      loading: '正在比较…',
+      hidden: '省略 {count} 行',
+      noNewline: '末尾无换行',
+      link: '符号链接',
+      file: '普通文件',
+      executable: '可执行文件',
+      emptyAdded: '新增空文件',
+      emptyDeleted: '删除空文件',
+      identical: '文件内容相同',
       head: 'HEAD',
       index: '暂存区',
       worktree: '工作区',

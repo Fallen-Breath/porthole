@@ -39,6 +39,11 @@ export function useRepositories(folder: string, paths: Ref<string[]>, visible: R
     if (repo.access === 'trusted' && session.state === 'expired') session.requestLogin()
   }
 
+  function accessFor(root: string) {
+    const repo = parent.value?.root === root ? parent.value : repositories.value.find(repo => repo.root === root)
+    return repo?.access ?? 'unavailable'
+  }
+
   function update(repo: Repository) {
     if (repo.path === parent.value?.path) parent.value = repo
     else repositories.value = repositories.value.map(item => item.path === repo.path ? repo : item)
@@ -205,7 +210,7 @@ export function useRepositories(folder: string, paths: Ref<string[]>, visible: R
   }
 
   return {
-    actualFolder, repositories, parent, select, selected, scanning, discoveryError, incomplete, refresh, refreshing,
+    actualFolder, repositories, parent, select, selected, accessFor, scanning, discoveryError, incomplete, refresh, refreshing,
     directories, saved, trustError, retryLookup, workspace, fileMark, readFailed,
   }
 }

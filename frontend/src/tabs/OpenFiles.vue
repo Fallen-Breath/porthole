@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { ArrowLeft, ChevronDown, Ellipsis, Pin, Settings2, X } from '@lucide/vue'
+import { ArrowLeft, ChevronDown, Ellipsis, FileDiff, Pin, Settings2, X } from '@lucide/vue'
 import { PopoverPortal, PopoverRoot, PopoverTrigger } from 'reka-ui'
 import { computed, nextTick, ref, shallowRef, useTemplateRef, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
@@ -8,10 +8,11 @@ import FileActionPanel from '../files/FileActionPanel.vue'
 import { displayPath } from '../files/directory'
 import { actionAnchor, fileIcon } from '../files/display'
 import { PopoverContent } from '../overlays'
+import { tabPath } from '../reader/reader'
 import TabSettings from './TabSettings.vue'
-import type { ReadingTab } from './tabs'
+import { tabKey, type ReadingTab } from './tabs'
 
-const props = defineProps<{ tabs: ReadingTab[]; active: ReadingTab; wide: boolean }>()
+const props = defineProps<{ root: string; tabs: ReadingTab[]; active: ReadingTab; wide: boolean }>()
 const emit = defineEmits<{
   select: [tab: ReadingTab]
   close: [tab: ReadingTab]
@@ -21,10 +22,14 @@ defineSlots<{ default(props: { tab: ReadingTab; dismiss: () => void; close: () =
 
 const { t } = useI18n()
 const rows = computed(() => props.tabs.map(tab => {
-  const path = displayPath(tab.source.path)
+  const path = displayPath(tabPath(tab.source, props.root))
   const start = path.lastIndexOf('/') + 1
-  const missing = tab.source.refreshError === 'notFound'
-  return { tab, path, missing, directory: path.slice(0, start), name: path.slice(start) }
+  const missing = !tab.source.scope && tab.source.refreshError === 'notFound'
+  const scope = tab.source.scope ? t('git.' + tab.source.scope) : ''
+  return {
+    tab, scope, missing, directory: path.slice(0, start), name: path.slice(start),
+    path: [path, scope].filter(Boolean).join(' '),
+  }
 }))
 const list = useTemplateRef('list')
 const back = useTemplateRef('back')
@@ -134,15 +139,16 @@ function escape(event: KeyboardEvent) {
           </button>
         </header>
         <ul v-show="!inline && !editing" ref="list">
-          <li v-for="({ tab, path, directory, name, missing }, index) in rows" :key="tab.source.path"
+          <li v-for="({ tab, path, directory, name, scope, missing }, index) in rows" :key="tabKey(tab.source)"
               :class="{ current: tab === active, managing: menu?.tab === tab }"
               @contextmenu.prevent="manage(tab, $event)" @keydown="keydown($event, tab, index)">
             <button class="item" :aria-current="tab === active || undefined"
                     :aria-label="missing ? path + ' ' + t('reader.error.notFound') : path"
                     :aria-description="tab.pinned ? t('tabs.pinned') : undefined"
                     @click="toggle(false); emit('select', tab)">
-              <component :is="tab.pinned ? Pin : fileIcon(tab.source.path)" :class="{ pin: tab.pinned }" :size="17" />
+              <component :is="tab.pinned ? Pin : scope ? FileDiff : fileIcon(tab.source.path)" :class="{ pin: tab.pinned }" :size="17" />
               <bdi><span class="directory">{{ directory }}</span><span :class="{ 'line-through': missing }">{{ name }}</span></bdi>
+              <span v-if="scope" class="scope">{{ scope }}</span>
             </button>
             <button class="toolbar-button" :aria-label="t('tabs.actions') + ' ' + path"
                     :title="t('tabs.actions')" @click="manage(tab, $event)">
@@ -229,6 +235,7 @@ li {
 }
 
 .item svg { flex: none; }
+.item .scope { flex: none; font-size: 12px; }
 
 .item bdi {
   flex: 1;

@@ -29,6 +29,11 @@ export function absolutePath({ root, path }: Location) {
   return path ? (root === '/' ? '' : root) + '/' + path : root
 }
 
+export function relativePath(folder: string, full: string) {
+  const prefix = folder === '/' ? '/' : folder + '/'
+  return full.startsWith(prefix) ? full.slice(prefix.length) : undefined
+}
+
 export function rootLocation(input: string): Location {
   // Leave ".." to the server: its meaning depends on symlinks along the way.
   const root = input.replace(/\/{2,}/g, '/')

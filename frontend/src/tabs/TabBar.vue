@@ -1,14 +1,15 @@
 <script setup lang="ts">
-import { Pin, X } from '@lucide/vue'
+import { FileDiff, Pin, X } from '@lucide/vue'
 import { computed, nextTick, onMounted, onUnmounted, ref, useTemplateRef, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
 
 import { displayPath } from '../files/directory'
 import { fileIcon } from '../files/display'
+import { tabPath } from '../reader/reader'
 import { scrollHorizontally } from '../scroll'
-import type { ReadingTab } from './tabs'
+import { tabKey, type ReadingTab } from './tabs'
 
-const props = defineProps<{ tabs: ReadingTab[]; otherTabs: ReadingTab[]; active: ReadingTab }>()
+const props = defineProps<{ root: string; tabs: ReadingTab[]; otherTabs: ReadingTab[]; active: ReadingTab }>()
 const emit = defineEmits<{
   select: [tab: ReadingTab]
   close: [tab: ReadingTab]
@@ -20,9 +21,14 @@ const bar = useTemplateRef('bar')
 
 const labels = computed(() => {
   // The same file can be open in both panes. Only distinct paths need disambiguation.
-  const paths = new Map([...props.tabs, ...props.otherTabs].map(({ source }) => [source.path, source.path.split('/')]))
+  const paths = new Map<string, string[]>()
+  for (const { source } of [...props.tabs, ...props.otherTabs]) {
+    const path = tabPath(source, props.root)
+    paths.set(path, path.split('/'))
+  }
   return props.tabs.map(tab => {
-    const parts = paths.get(tab.source.path)!
+    const path = tabPath(tab.source, props.root)
+    const parts = paths.get(path)!
     // Show one component beyond the longest shared suffix, including the file name.
     let depth = 0
     for (const other of paths.values()) {
@@ -32,9 +38,11 @@ const labels = computed(() => {
       depth = Math.max(depth, shared)
     }
     const directory = depth ? parts.slice(-1 - depth, -1).join('/') || '.' : ''
-    const missing = tab.source.refreshError === 'notFound'
+    const scope = tab.source.scope ? t('git.' + tab.source.scope) : ''
+    const missing = !tab.source.scope && tab.source.refreshError === 'notFound'
     return {
-      tab, missing, name: displayPath(parts.at(-1)!), directory: displayPath(directory), path: displayPath(tab.source.path),
+      tab, missing, name: displayPath(parts.at(-1)!), scope, directory: displayPath(directory),
+      path: [displayPath(path), scope].filter(Boolean).join(' '),
     }
   })
 })
@@ -47,9 +55,8 @@ const resize = new ResizeObserver(showActive)
 onMounted(() => resize.observe(bar.value!))
 onUnmounted(() => resize.disconnect())
 watch([labels, () => props.active], ([next, active], [previous, lastActive]) => {
-  // Only a changed directory hint in this strip warrants scrolling on behalf of the other pane.
-  if (active !== lastActive || next.some(({ tab, directory }, index) =>
-    tab !== previous[index]?.tab || directory !== previous[index]?.directory)) showActive()
+  if (active !== lastActive || next.some(({ tab, directory, scope }, index) =>
+    tab !== previous[index]?.tab || directory !== previous[index]?.directory || scope !== previous[index]?.scope)) showActive()
 }, { flush: 'post' })
 
 function keydown(event: KeyboardEvent, index: number) {
@@ -127,17 +134,20 @@ function drop(event: DragEvent) {
 <template>
   <nav ref="bar" class="tab-bar" :aria-label="t('tabs.title')" @wheel="scrollHorizontally"
        @dragover="dragOver" @drop="drop" @dragend="endDrag">
-    <div v-for="({ tab, name, directory, path, missing }, index) in labels" :key="tab.source.path"
+    <div v-for="({ tab, name, directory, scope, path, missing }, index) in labels" :key="tabKey(tab.source)"
          class="tab" :class="{ active: tab === active, before: insertion === index, after: insertion === index + 1 }"
          @contextmenu.prevent="emit('menu', tab, $event)" @keydown="keydown($event, index)">
       <button class="select" :aria-current="tab === active || undefined" :tabindex="tab === active ? 0 : -1"
               :title="path" :aria-label="missing ? path + ' ' + t('reader.error.notFound') : path"
               :aria-description="tab.pinned ? t('tabs.pinned') : undefined"
               @click="emit('select', tab)" @pointerdown="prepareDrag" @dragstart="startDrag($event, tab)">
-        <component :is="tab.pinned ? Pin : fileIcon(tab.source.path)" :size="16" class="shrink-0"
+        <component :is="tab.pinned ? Pin : tab.source.scope ? FileDiff : fileIcon(tab.source.path)" :size="16" class="shrink-0"
                    :class="{ pin: tab.pinned }" />
         <span>
-          <bdi :class="{ 'line-through': missing }">{{ name }}</bdi>
+          <span class="name">
+            <bdi :class="{ 'line-through': missing }">{{ name }}</bdi>
+            <span v-if="scope" class="diff-scope">{{ scope }}</span>
+          </span>
           <bdi v-if="directory" class="directory">{{ directory }}</bdi>
         </span>
       </button>
@@ -199,6 +209,12 @@ button:focus-visible {
 
 .select span { min-width: 0; }
 
+.name {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+}
+
 bdi {
   display: block;
   white-space: pre;
@@ -233,7 +249,7 @@ bdi {
   .select { flex: 1; }
   .select:not(:has(.pin)) { padding-left: 16px; }
 
-  bdi:only-child {
+  .name:only-child bdi {
     display: -webkit-box;
     white-space: pre-wrap;
     overflow-wrap: anywhere;

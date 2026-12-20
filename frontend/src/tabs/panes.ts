@@ -2,24 +2,44 @@ import { computed, onScopeDispose, proxyRefs, shallowRef, useId, watch, type Ref
 
 import type { DirectoryEntry } from '../api/directory'
 import { readFile } from '../api/file'
+import { readDiff, type Comparison, type DiffScope } from '../api/git'
 import { onLoginDismissed, session } from '../auth/session'
-import { displayPath } from '../files/directory'
+import { displayPath, type Location } from '../files/directory'
 import { useNotices } from '../notices'
 import { preference } from '../preferences'
-import { fileError, type Source } from '../reader/reader'
-import { useTabGroups, type CloseTabs, type ReadingTab, type SavedTab, type TabGroup } from './tabs'
+import { fileError, type ReadingPage, type Source } from '../reader/reader'
+import { tabKey, useTabGroups, type CloseTabs, type ReadingTab, type SavedTab, type TabGroup } from './tabs'
 
 export const tabLimit = preference('porthole.reader.tabLimit', saved => {
   const limit = Number(saved)
   return Number.isSafeInteger(limit) && limit > 0 ? limit : undefined
 }, 0)
 
-type OpenFile = { path: string; item?: DirectoryEntry; retrying?: boolean } & (
-  | { from: 'files' | 'recent' | 'tab'; opened: (foreground: boolean) => void; retry: () => void }
+type OpenAction = { opened: (foreground: boolean) => void; retry: () => void; resolved?: () => boolean }
+type OpenFile = { path: string; root?: string; scope?: never; item?: DirectoryEntry; retrying?: boolean } & (
+  | { from: 'files' | 'recent' | 'tab' } & OpenAction
+  | { from: 'conflict'; location: Location } & OpenAction
   | { from: 'refresh' }
   | { from: 'resume' }
   | { from: 'navigation'; opened: () => void }
 )
+
+type OpenDiff = OpenAction & {
+  from: 'changes'
+  root: string
+  repositoryPath: string
+  scope: DiffScope
+  path: string
+  retrying?: boolean
+  failed: (reason: string) => void
+}
+
+function sameComparison(a: Comparison, b: Comparison) {
+  return a.kind === b.kind && (['old', 'new'] as const).every(side => {
+    const x = a[side], y = b[side]
+    return x.source === y.source && x.path === y.path && x.commit === y.commit && x.mode === y.mode && x.id === y.id
+  })
+}
 
 export function useReadingPanes(
   root: string,
@@ -41,7 +61,7 @@ export function useReadingPanes(
   function createPane(group: TabGroup, index: number) {
     const noticeKey = 'open-file-' + useId()
     const navigationKey = noticeKey + '-navigation'
-    const pending = shallowRef<OpenFile>()
+    const pending = shallowRef<OpenFile | OpenDiff>()
     const refreshed = shallowRef<Source>()
     let refreshTimer: number | undefined
     const recentFailure = shallowRef<{ path: string; message: string }>()
@@ -77,8 +97,8 @@ export function useReadingPanes(
     }
     onScopeDispose(cancel)
 
-    function open(request: OpenFile) {
-      if (pending.value?.path === request.path && pending.value.from === request.from) return
+    function open(request: OpenFile | OpenDiff) {
+      if (pending.value?.from === request.from && tabKey(pending.value) === tabKey(request)) return
       cancel()
       pending.value = request
     }
@@ -91,15 +111,42 @@ export function useReadingPanes(
       if (state !== 'authenticated' && state !== 'disabled') return
 
       const { path, from } = request
-      const previous = group.find(path)?.source
+      const key = tabKey(request)
       const controller = new AbortController()
       onCleanup(() => controller.abort())
       const { signal } = controller
       try {
+        if (from === 'changes') {
+          const { root, scope, repositoryPath } = request
+          const result = await readDiff({ path: repositoryPath, root }, scope, path, signal)
+          if (signal.aborted || pending.value !== request) return
+          if (result === 'unauthenticated') return session.expire()
+          pending.value = undefined
+          if (typeof result === 'string') {
+            request.failed(result)
+            return notices.show(noticeKey, {
+              path: displayPath(path), message: 'git.error.' + (result === 'readFailed' ? 'diffFailed' : result),
+              retry: result === 'gone' || result === 'untrusted' ? undefined : request.retry,
+              resolved: request.resolved,
+            })
+          }
+          const tab = group.find(key)
+          if (tab?.source.scope && sameComparison(tab.source.content, result)) {
+            group.activate(tab)
+          } else {
+            group.show({ root, repositoryPath, path, scope, content: result })
+          }
+          request.opened(target.value.group === group)
+          return
+        }
+
+        const tab = group.find(key)
+        const previous = tab && !tab.source.scope ? tab.source : undefined
         // A manual refresh must pick up edits that the weak ETag can miss.
         const cached = previous?.content
         const etag = (from === 'files' || from === 'recent') && cached && 'text' in cached ? cached.etag : undefined
-        const result = await readFile({ root, path }, signal, etag)
+        const location = from === 'conflict' ? request.location : { root: request.root ?? root, path }
+        const result = await readFile(location, signal, etag)
         if (signal.aborted || pending.value !== request) return
         if (result === 'unauthenticated') return session.expire()
 
@@ -117,7 +164,7 @@ export function useReadingPanes(
             refreshed.value = previous
             refreshTimer = window.setTimeout(() => { refreshed.value = undefined }, 800)
           } else {
-            group.show({ content, path, item: request.item, position: previous?.position })
+            group.show({ content, root: request.root, path, item: request.item, position: previous?.position })
             request.opened(target.value.group === group)
           }
           return
@@ -130,7 +177,7 @@ export function useReadingPanes(
         if (from === 'refresh') {
           notices.show(noticeKey, {
             path: displayPath(path), message, retry: () => open(request),
-            resolved: () => group.find(path)?.source !== previous,
+            resolved: () => group.find(key)?.source !== previous,
           })
         } else if (from === 'recent' && recentVisible.value) {
           recentFailure.value = { path, message }
@@ -138,7 +185,9 @@ export function useReadingPanes(
           notices.show(navigationKey, {
             path: displayPath(path), message, retry: () => open({ ...request, retrying: true }),
           })
-        } else notices.show(noticeKey, { path: displayPath(path), message, retry: request.retry })
+        } else notices.show(noticeKey, {
+          path: displayPath(path), message, retry: request.retry, resolved: request.resolved,
+        })
       } catch (error) {
         if (!signal.aborted) throw error
       }
@@ -191,14 +240,14 @@ export function useReadingPanes(
     pane.group.activate(tab)
   }
 
-  function splitTab(pane: Pane, file: Source) {
+  function splitTab(pane: Pane, file: ReadingPage) {
     target.value = pane
     pane.cancel()
     pane.group.show(file)
   }
 
   function close(pane: Pane, tab: ReadingTab, mode: CloseTabs) {
-    if (mode !== 'one' || pane.pending?.path === tab.source.path) pane.cancel()
+    if (mode !== 'one' || (pane.pending && tabKey(pane.pending) === tabKey(tab.source))) pane.cancel()
     pane.group.close(tab, mode)
     if (!pane.group.active && other(pane).group.active) activate(other(pane))
   }

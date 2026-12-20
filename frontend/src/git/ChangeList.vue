@@ -1,15 +1,14 @@
 <script setup lang="ts">
 import { ListFilter, X } from '@lucide/vue'
 import { defaultRangeExtractor, useVirtualizer, type Range } from '@tanstack/vue-virtual'
-import { computed, nextTick, ref, shallowRef, useId, useTemplateRef, watch, watchPostEffect } from 'vue'
+import { computed, nextTick, ref, useId, useTemplateRef, watch, watchPostEffect } from 'vue'
 import { useI18n } from 'vue-i18n'
 
-import type { Repository } from '../api/git'
+import type { DiffScope, Repository } from '../api/git'
 import { displayPath } from '../files/directory'
 import { compactDensity } from '../preferences'
 import ChangeEntry from './ChangeEntry.vue'
 import { changeRows, diffScope, type ChangeRow } from './changeRows'
-import SimpleDiff from './SimpleDiff.vue'
 import type { WorkspaceStatus } from './status'
 
 const props = defineProps<{
@@ -19,7 +18,7 @@ const props = defineProps<{
   clean: boolean
   loading: boolean
 }>()
-defineEmits<{ failed: [reason: string] }>()
+const emit = defineEmits<{ open: [repository: Repository, path: string, scope?: DiffScope] }>()
 const { t } = useI18n()
 const grouped = ref(true)
 const query = ref('')
@@ -39,7 +38,6 @@ const model = computed(() => props.status
 const rows = computed(() => model.value.rows)
 const cursor = ref('')
 const active = computed(() => cursor.value ? rows.value.findIndex(row => row.key === cursor.value) : -1)
-const preview = shallowRef<ChangeRow>()
 const id = useId()
 const viewport = useTemplateRef('viewport')
 const intro = useTemplateRef('intro')
@@ -105,7 +103,7 @@ function choose(row: ChangeRow) {
     if (row.expanded) collapsed.value.add(row.key)
     else collapsed.value.delete(row.key)
   } else if (props.repository.access === 'trusted' && (row.change?.conflict || diffScope(row))) {
-    preview.value = row
+    emit('open', props.repository, row.path, diffScope(row))
   }
 }
 
@@ -183,8 +181,6 @@ function keydown(event: KeyboardEvent) {
                    :style="{ height: slot.size + 'px', transform: 'translateY(' + (slot.start - margin) + 'px)' }"
                    @click="choose(row)" />
     </div>
-    <SimpleDiff v-if="preview" :repository="repository" :change="preview.change!" :scope="diffScope(preview)"
-                @failed="$emit('failed', $event)" @close="preview = undefined" />
   </div>
 </template>
 

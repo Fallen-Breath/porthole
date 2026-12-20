@@ -8,13 +8,16 @@ import { useI18n } from 'vue-i18n'
 
 import HistoryActions from './HistoryActions.vue'
 import type { DirectoryEntry } from './api/directory'
+import type { DiffScope, Repository } from './api/git'
 import { session } from './auth/session'
 import DirectoryList from './files/DirectoryList.vue'
 import FileOptions from './files/FileOptions.vue'
 import PathBar from './files/PathBar.vue'
 import RefreshFailure from './files/RefreshFailure.vue'
 import { useFileBrowser } from './files/browser'
-import { childOnReturn, displayPath, type Directory, type DirectoryAction, type Location } from './files/directory'
+import {
+  absolutePath, childOnReturn, displayPath, relativePath, type Directory, type DirectoryAction, type Location,
+} from './files/directory'
 import { view } from './files/listing'
 import ChangesPanel from './git/ChangesPanel.vue'
 import { useRepositories } from './git/repositories'
@@ -22,7 +25,7 @@ import type { RecentFiles as FileHistory } from './history'
 import { useNotices } from './notices'
 import { PopoverContent } from './overlays'
 import type { ViewPosition } from './reader/editor'
-import type { ReadingTarget, Source } from './reader/reader'
+import { localFile, type ReadingPage, type ReadingTarget, type Source } from './reader/reader'
 import type { FileLink } from './router/links'
 import { useNavigation, type Arrival, type Visit } from './router/navigation'
 import RecentFiles from './reader/RecentFiles.vue'
@@ -30,7 +33,7 @@ import PaneLayout from './tabs/PaneLayout.vue'
 import ReadingPane from './tabs/ReadingPane.vue'
 import { usePaneLayout } from './tabs/layout'
 import { useReadingPanes } from './tabs/panes'
-import type { CloseTabs, ReadingTab } from './tabs/tabs'
+import { tabKey, type CloseTabs, type ReadingTab } from './tabs/tabs'
 import { saveOnHide, type WorkspaceSnapshot } from './workspaceStorage'
 
 const props = defineProps<{ initial: Directory; recent: FileHistory; arrival?: Arrival; saved?: WorkspaceSnapshot }>()
@@ -80,10 +83,10 @@ const tools = useTemplateRef('tools')
 const { solo, preferred, direction, split, canFit, canRotate, rotate } = usePaneLayout(area, both, wide, saved)
 const first = computed(() => split.value ? panes[0]! : current.value)
 const topRight = computed(() => split.value && direction.value === 'horizontal' ? panes[1]! : first.value)
-const openingPaths = computed(() => visibleOpenings.value.map(({ request }) => request.path))
+const openingPaths = computed(() => visibleOpenings.value.flatMap(({ request }) => request.root ? [] : [request.path]))
 const recentList = computed(() => ({
   visible: recentVisible.value,
-  current: source.value?.path,
+  current: localFile(source.value) ? source.value.path : undefined,
   recent: props.recent,
   managing: managing.value,
   canSplit: !!source.value,
@@ -96,12 +99,20 @@ const discoveryFolders = computed(() => {
   // The empty path requests the root and its direct children. Only opened files add deeper paths.
   const folders = ['']
   for (const pane of panes) {
-    const path = pane.group.active?.source.path
-    if (path?.includes('/')) folders.push(path.slice(0, path.lastIndexOf('/')))
+    const file = pane.group.active?.source
+    if (localFile(file) && file.path.includes('/')) folders.push(file.path.slice(0, file.path.lastIndexOf('/')))
   }
   return folders
 })
-const git = useRepositories(root, discoveryFolders, changesVisible)
+const gitVisible = computed(() => changesVisible.value || (readingVisible.value &&
+  panes.some(pane => (split.value || current.value === pane) && pane.group.active?.source.scope)))
+const git = useRepositories(root, discoveryFolders, gitVisible)
+
+watch(() => git.selected.value?.access === 'trusted' ? git.selected.value.root : undefined, () => {
+  for (const pane of panes) {
+    if (pane.pending?.from === 'changes' || pane.pending?.from === 'conflict') pane.cancel()
+  }
+})
 const visibleFileName = computed(() => readingVisible.value && source.value
   ? displayPath(source.value.path.split('/').pop()!) : undefined)
 defineExpose({ visibleFileName, traverse })
@@ -178,10 +189,11 @@ saveOnHide(() => {
   remember()
   return {
     root, navigation: navigation.snapshot(), browser: snapshot(list.value!.scrollTop()),
-    tabs: panes.map(pane => pane.group.tabs.map(({ source, pinned, lastUsed }) => ({
+    // File history only knows paths relative to the opened folder.
+    tabs: panes.map(pane => pane.group.tabs.flatMap(({ source, pinned, lastUsed }) => localFile(source) ? [{
       path: source.path, pinned, lastUsed, position: positionOf(pane, source.path, source.position),
-    }))),
-    active: current.value.index, reading: page.value !== 'browser' && !!source.value,
+    }] : [])),
+    active: current.value.index, reading: page.value !== 'browser' && localFile(source.value),
     solo: solo.value, direction: preferred.value, ratio,
     sidebarWidth: sidebarWidth.value, collapsed: !!panel.value?.isCollapsed,
   }
@@ -199,8 +211,9 @@ function remember(beforeJump?: ViewPosition) {
   const { pane, path } = previous
   // Closing a tab removes it from the group before its reader unmounts.
   const group = panes[pane]!.group
+  const file = group.find(path)?.source
   const position = beforeJump && pane === current.value.index && path === source.value?.path ? beforeJump
-    : positionOf(panes[pane]!, path, group.find(path)?.source.position)
+    : positionOf(panes[pane]!, path, file?.scope ? undefined : file?.position)
   if (position) bookmark.position = position
 }
 
@@ -227,15 +240,19 @@ function leavePage() {
   cancelFileOpenings()
 }
 
-function showFile({ recent, link, visit }: {
-  recent?: boolean; link?: FileLink & { pane: number }; visit?: FileVisit
+let fromChanges = false
+
+function showFile({ from, link, visit }: {
+  from?: 'files' | 'changes' | 'recent' | 'tab'; link?: FileLink & { pane: number }; visit?: FileVisit
 } = {}) {
   const target = visit ?? link
   const pane = target?.pane ?? current.value.index
   const path = target?.path ?? source.value!.path
   if (!split.value && pane !== current.value.index) return
   if (!target) remember()
+  if (target || (from && from !== 'tab')) fromChanges = from === 'changes'
   page.value = 'source'
+  if (!target && !localFile(source.value)) return
   const next: EditorTarget = {
     pane, path,
     position: visit ? navigation.destination?.position ?? visit.position : link?.position,
@@ -248,13 +265,14 @@ function showFile({ recent, link, visit }: {
         return
       }
       if (visit) navigation.restored(visit)
-      else navigation.record({ kind: 'file', pane, path, position }, recent)
+      else navigation.record({ kind: 'file', pane, path, position }, from === 'recent')
     },
   }
   destination.value = next
 }
 
 function jumped(before: ViewPosition, position: ViewPosition) {
+  if (!localFile(source.value)) return
   cancelArrival()
   current.value.cancelOpening()
   activate(current.value)
@@ -268,6 +286,7 @@ function recordDirectory(path = directory.value.path) {
 }
 
 function showList(revealSelection = false) {
+  fromChanges = false
   sidebar.value = 'files'
   page.value = 'browser'
   if (wide.value && panel.value?.isCollapsed) restoreSidebarWidth()
@@ -303,16 +322,18 @@ function fold(path: string) {
   collapse(path)
 }
 
-function back(path = source.value?.path) {
+function back(file = source.value) {
   if (page.value === 'recent') return files()
+  if (fromChanges) return changes()
   const from = navigation.current?.origin
   if (from === 'recent') showRecent()
   else if (from !== undefined) navigation.returnTo(from)
-  else if (path) {
+  else if (localFile(file)) {
+    const path = file.path
     leavePage()
     showList()
     restoreDirectory(path.slice(0, Math.max(0, path.lastIndexOf('/'))), path, recordDirectory)
-  }
+  } else files()
 }
 
 function locateSource() {
@@ -328,7 +349,7 @@ function read() {
   if (page.value !== 'browser') return
   leavePage()
   if (!source.value) page.value = 'recent'
-  else showFile()
+  else showFile({ from: sidebar.value })
 }
 
 function showRecent() {
@@ -348,7 +369,7 @@ function openPath(pane: Pane, path: string, from: 'files' | 'recent' | 'tab', it
         if (recent || from === 'files') props.recent.recordOpen(path)
         if (!foreground) return
         if (recent) recentPopover.value = false
-        showFile({ recent })
+        showFile({ from })
       },
     })
   }
@@ -364,6 +385,34 @@ function openRecent(path: string, aside = false) {
   openPath(aside ? other(current.value) : current.value, path, 'recent')
 }
 
+function openChange(repository: Repository, path: string, scope?: DiffScope) {
+  const pane = current.value
+  const location = { root: repository.root, path }
+  const local = scope ? undefined : relativePath(git.actualFolder.value, absolutePath(location))
+  function choose(retrying = false) {
+    cancelArrival()
+    activate(pane)
+    const action = {
+      retrying, retry: () => choose(true),
+      resolved: () => git.selected.value?.root !== repository.root,
+      opened(foreground: boolean) {
+        if (local) props.recent.recordOpen(local)
+        if (foreground) showFile({ from: 'changes' })
+      },
+    }
+    if (scope) {
+      pane.open({
+        ...action, from: 'changes', path, scope, root: repository.root,
+        repositoryPath: repository.path, failed: git.readFailed,
+      })
+    } else {
+      // Conflicts open the disk file, including siblings outside the tree.
+      pane.open({ ...action, from: 'conflict', location, path: local ?? path, root: local ? undefined : repository.root })
+    }
+  }
+  choose()
+}
+
 function selectTab(pane: Pane, tab: ReadingTab) {
   const changed = pane.group.active !== tab
   if (!tab.source.content) {
@@ -375,10 +424,10 @@ function selectTab(pane: Pane, tab: ReadingTab) {
   if (changed) showFile()
 }
 
-function compareFile(pane: Pane, file: Source) {
+function compareFile(pane: Pane, file: ReadingPage) {
   const next = other(pane)
   solo.value = false
-  const existing = next.group.find(file.path)
+  const existing = next.group.find(tabKey(file))
   if (!(existing?.source ?? file).content) return openPath(next, file.path, 'tab')
   cancelArrival()
   if (existing) select(next, existing)
@@ -397,7 +446,7 @@ function closeTab(pane: Pane, tab: ReadingTab, mode: CloseTabs) {
   else {
     // The last reader will unmount before the browser returns to the list.
     remember()
-    back(previous?.path)
+    back(previous)
   }
 }
 
@@ -498,7 +547,7 @@ function followButton(event: MouseEvent, selector: string) {
                            :reading="reading" :branches="view === 'tree' ? branches : undefined"
                            @navigate="browse" @collapse="fold" @retry-refresh="retryRefresh" @open="openFile" />
           </div>
-          <ChangesPanel :class="{ concealed: sidebar !== 'changes' }" :git="git" :visible="changesVisible" />
+          <ChangesPanel :class="{ concealed: sidebar !== 'changes' }" :git="git" :visible="changesVisible" @open="openChange" />
         </div>
       </SplitterPanel>
       <SplitterResizeHandle class="grip" :disabled="!wide" :aria-label="t('workspace.resizeSidebar')"
@@ -525,14 +574,15 @@ function followButton(event: MouseEvent, selector: string) {
               <SplitterPanel class="reading-panel" :default-size="pane.index ? undefined : saved?.ratio"
                              :class="{ hidden: !split && current !== pane }" :min-size="28">
                 <ReadingPane v-if="readingVisible && (split || current === pane)" ref="readers" :index="pane.index"
-                             :root="root" :group="pane.group" :other-tabs="other(pane).group.tabs"
+                             :root="root" :actual-folder="git.actualFolder.value" :group="pane.group" :other-tabs="other(pane).group.tabs"
                              :wide="wide" :split="split" :current="current === pane" :tools="tools"
                              :loading="!!pane.pending" :refreshing="pane.pending?.from === 'refresh'"
                              :refreshed="pane.refreshed"
-                             :target="destination?.pane === pane.index && destination.path === pane.group.active?.source.path
+                             :access="pane.group.active?.source.scope ? git.accessFor(pane.group.active.source.root) : undefined"
+                             :target="localFile(pane.group.active?.source) && destination?.pane === pane.index && destination.path === pane.group.active.source.path
                                ? destination : undefined"
                              @resume="path => pane.open({ path, from: 'resume' })"
-                             @refresh="path => pane.open({ path, from: 'refresh' })"
+                             @refresh="file => pane.open({ root: file.root, path: file.path, from: 'refresh' })"
                              @activate="activate(pane)" @select="selectTab(pane, $event)" @limit="setLimit"
                              @close="(tab, mode) => closeTab(pane, tab, mode)" @locate="locateSource"
                              @jump="jumped" @split="compareFile(pane, $event)">
@@ -649,6 +699,21 @@ function followButton(event: MouseEvent, selector: string) {
 }
 
 .reader-tools { container-type: inline-size; }
+
+.reader-tools :deep(.tools) {
+  display: flex;
+  justify-content: flex-end;
+  align-items: center;
+  border-top: 1px solid var(--border);
+  padding-inline: 4px;
+  font-size: 13px;
+  color: var(--muted);
+}
+
+.reader-tools :deep(.tools button[data-state="open"]) {
+  background: var(--soft);
+  color: var(--accent);
+}
 
 .reading-panel {
   min-width: 0;

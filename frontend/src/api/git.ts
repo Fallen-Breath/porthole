@@ -155,7 +155,7 @@ export interface Comparison {
   }[]
 }
 
-export async function readDiff({ path, root }: Repository, scope: DiffScope, file: string, signal: AbortSignal) {
+export async function readDiff({ path, root }: Pick<Repository, 'path' | 'root'>, scope: DiffScope, file: string, signal: AbortSignal) {
   try {
     // Like file reads, a large patch may keep downloading beyond the metadata timeout.
     const response = await fetch('/api/git/diff?' + new URLSearchParams({ path, root, scope, file }), {

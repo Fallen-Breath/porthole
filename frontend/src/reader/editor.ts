@@ -1,23 +1,73 @@
 import { foldedRanges } from '@codemirror/language'
-import { ChangeSet, countColumn, EditorSelection, Text, type ChangeSpec, type EditorState } from '@codemirror/state'
-import { Decoration, EditorView, lineNumbers, ViewPlugin, type ViewUpdate } from '@codemirror/view'
+import { ChangeSet, countColumn, EditorSelection, EditorState, Text, Transaction, type ChangeSpec } from '@codemirror/state'
+import { BlockType, Decoration, drawSelection, EditorView, lineNumbers, ViewPlugin, type ViewUpdate } from '@codemirror/view'
 import { diffLines } from 'diff'
 
 export const tabSize = 4
 
-export function readingPosition(view: EditorView, source: ReturnType<typeof sourceDocument>) {
-  const { left, top, height } = view.scrollDOM.getBoundingClientRect()
+export function readOnly(current: () => EditorView) {
+  return [
+    EditorState.readOnly.of(true),
+    EditorView.editable.of(false),
+    // While unfocused, CodeMirror can read a displaced DOM selection after
+    // highlighting or infer a backward select-all. Keep select.pointer intact.
+    EditorState.transactionFilter.of(tr => {
+      if (!current().hasFocus && tr.selection && !tr.docChanged && !tr.effects.length &&
+          tr.annotation(Transaction.userEvent) === 'select') {
+        return []
+      }
+      return tr
+    }),
+    EditorView.domEventObservers({
+      // Focus before a long press so redrawing matching words preserves the native selection.
+      touchstart: (_event, view) => view.focus(),
+      pointerdown(event, view) {
+        if (event.pointerType !== 'mouse' || event.button !== 0) return
+        if (event.shiftKey || event.ctrlKey || event.altKey || event.metaKey) return
+        const range = view.state.selection.main
+        if (range.empty) return
+
+        // Collapse before CodeMirror's mousedown so even a one-character drag starts a new selection.
+        const anchor = view.posAtCoords(event)
+        if (anchor !== null && anchor >= range.from && anchor <= range.to) {
+          view.dispatch({ selection: { anchor } })
+        }
+      },
+    }),
+    EditorState.tabSize.of(tabSize),
+    drawSelection(),
+  ]
+}
+
+export function editorSnapshot(view: EditorView) {
+  const { left, top } = view.scrollDOM.getBoundingClientRect()
   // Reading coordinates applies any pending scroll before we take the snapshot.
   const firstVisible = view.posAtCoords({ x: left, y: top + view.defaultLineHeight / 2 }, false)
   return {
-    text: source.text,
-    viewport: viewPosition(view, source, firstVisible),
     selection: view.state.selection,
-    folds: foldedRanges(view.state),
     scroll: view.scrollSnapshot(),
     // A pixel offset within a wrapped line only applies to the same layout.
     wrapWidth: view.lineWrapping ? view.dom.clientWidth : 0,
     firstVisible,
+  }
+}
+
+export type EditorSnapshot = ReturnType<typeof editorSnapshot>
+
+export function snapshotScroll(initial: EditorSnapshot, wrapWidth: number) {
+  return initial.wrapWidth === wrapWidth
+    ? initial.scroll
+    : EditorView.scrollIntoView(initial.firstVisible, { y: 'start', x: 'start', yMargin: 0 })
+}
+
+export function readingPosition(view: EditorView, source: ReturnType<typeof sourceDocument>) {
+  const { left, top, height } = view.scrollDOM.getBoundingClientRect()
+  const snapshot = editorSnapshot(view)
+  return {
+    ...snapshot,
+    text: source.text,
+    viewport: viewPosition(view, source, snapshot.firstVisible),
+    folds: foldedRanges(view.state),
     center: view.posAtCoords({ x: left, y: top + Math.min(height, view.contentHeight) / 2 }, false),
     scrollLeft: view.scrollDOM.scrollLeft,
   }
@@ -77,21 +127,11 @@ function needsNarrowTabs(line: string) {
   return false
 }
 
-export function sourceDocument(text: string) {
-  const bom = text.startsWith('\uFEFF')
-  const source = bom ? text.slice(1) : text
-  const lines = source.split(/\r?\n/)
-  const doc = Text.of(lines)
-  const crlf = source.length - doc.length
-  const newline = doc.lines === 1 ? 'none' : !crlf ? 'LF' : crlf === doc.lines - 1 ? 'CRLF' : 'mixed'
-
-  const starts = new Uint32Array(doc.lines)
-  const indents = new Uint32Array(doc.lines)
+export function lineLayout(lines: string[]) {
+  const indents = new Uint32Array(lines.length)
   const limitedTabs = new Set<number>()
   let previous = -1
   for (let i = 0; i < lines.length; i++) {
-    // CodeMirror counts each line break as one unit, including CRLF.
-    if (i) starts[i] = source.indexOf('\n', starts[i - 1]) + 1
     const line = lines[i]!
     if (needsNarrowTabs(line)) limitedTabs.add(i + 1)
 
@@ -105,6 +145,20 @@ export function sourceDocument(text: string) {
     }
     previous = i
   }
+  return { indents, limitedTabs }
+}
+
+export function sourceDocument(text: string) {
+  const bom = text.startsWith('\uFEFF')
+  const source = bom ? text.slice(1) : text
+  const lines = source.split(/\r?\n/)
+  const doc = Text.of(lines)
+  const crlf = source.length - doc.length
+  const newline = doc.lines === 1 ? 'none' : !crlf ? 'LF' : crlf === doc.lines - 1 ? 'CRLF' : 'mixed'
+
+  const starts = new Uint32Array(doc.lines)
+  // CodeMirror counts each line break as one unit, including CRLF.
+  for (let i = 1; i < lines.length; i++) starts[i] = source.indexOf('\n', starts[i - 1]) + 1
 
   function originalOffset(position: number, line = doc.lineAt(position)) {
     return starts[line.number - 1]! + position - line.from
@@ -139,7 +193,7 @@ export function sourceDocument(text: string) {
     return source.slice(originalOffset(from), originalOffset(to))
   }
 
-  return { text, doc, encoding: bom ? 'UTF-8 BOM' : 'UTF-8', newline, cursorPosition, copyText, limitedTabs, indents } as const
+  return { text, doc, encoding: bom ? 'UTF-8 BOM' : 'UTF-8', newline, cursorPosition, copyText, ...lineLayout(lines) } as const
 }
 
 function columnOffset(doc: Text, number: number, column: number, clamp = false) {
@@ -218,9 +272,10 @@ export const numberGutter = lineNumbers({
 // tabs can otherwise keep the editor remeasuring without reaching the cursor.
 const narrowTabs = Decoration.line({ attributes: { style: 'tab-size: 1' } })
 
-function indentLines(view: EditorView, source: ReturnType<typeof sourceDocument>) {
+function indentLines(view: EditorView, source: ReturnType<typeof lineLayout>) {
   const marks = []
   for (const block of view.viewportLineBlocks) {
+    if (block.type !== BlockType.Text) continue
     const line = view.state.doc.lineAt(block.from)
     if (source.limitedTabs.has(line.number)) {
       marks.push(narrowTabs.range(line.from))
@@ -236,7 +291,7 @@ function indentLines(view: EditorView, source: ReturnType<typeof sourceDocument>
   return Decoration.set(marks)
 }
 
-export function indentation(source: ReturnType<typeof sourceDocument>) {
+export function indentation(source: ReturnType<typeof lineLayout>) {
   return ViewPlugin.define(view => ({
     decorations: indentLines(view, source),
     update(update: ViewUpdate) {
