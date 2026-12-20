@@ -1,11 +1,11 @@
 <script setup lang="ts">
 import {
-  ChevronDown, FolderGit2, GitBranch, GitCommitHorizontal, LoaderCircle, RefreshCw, ShieldCheck, ShieldQuestionMark,
+  ChevronDown, FolderGit2, GitBranch, GitCommitHorizontal, LoaderCircle, RefreshCw, ShieldQuestionMark,
 } from '@lucide/vue'
 import { computed, ref, shallowRef, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
 
-import type { Head, Repository } from '../api/git'
+import type { Head, Repository, TrustStatus } from '../api/git'
 import { displayPath } from '../files/directory'
 import { modifiedDate } from '../files/display'
 import OwnershipDialog from './OwnershipDialog.vue'
@@ -23,7 +23,7 @@ const {
 const choosing = ref(false)
 const dialog = shallowRef<{ repository?: Repository }>()
 const exception = shallowRef<Repository>()
-const showList = computed(() => !selected.value || choosing.value)
+const current = computed(() => selected.value?.access === 'untrusted' && !status.value ? undefined : selected.value)
 const groups = computed(() => [
   { parent: false, items: repositories.value },
   { parent: true, items: parent.value ? [parent.value] : [] },
@@ -68,18 +68,27 @@ function countLabel(repo: Repository) {
 }
 
 function choose(repo: Repository) {
+  if (repo.access === 'untrusted') {
+    dialog.value = { repository: repo }
+    return
+  }
   select(repo)
   choosing.value = false
+}
+
+function trustSaved(result: TrustStatus) {
+  saved(result)
+  if (result.repository) choosing.value = false
 }
 </script>
 
 <template>
   <section class="changes density-aware" :aria-label="t('git.changes')">
     <header>
-      <button v-if="selected" class="current toolbar-button" :disabled="!canSwitch"
+      <button v-if="current" class="current toolbar-button" :disabled="!canSwitch"
               :aria-expanded="canSwitch ? choosing : undefined" @click="choosing = !choosing">
         <FolderGit2 :size="18" />
-        <bdi class="truncate">{{ name(selected) }}</bdi>
+        <bdi class="truncate">{{ name(current) }}</bdi>
         <ChevronDown v-if="canSwitch" :size="16" :class="{ flip: choosing }" />
       </button>
       <h2 v-else>{{ t('git.choose') }}</h2>
@@ -95,7 +104,7 @@ function choose(repo: Repository) {
         <span>{{ failed ? failureMessage(failed, repositoryCount > 0) : t('git.incomplete') }}</span>
         <button @click="refresh">{{ t('common.retry') }}</button>
       </div>
-      <template v-if="showList">
+      <template v-if="!current || choosing">
         <template v-for="group in groups" :key="String(group.parent)">
           <h3 v-if="group.parent && group.items.length">{{ t('git.parent') }}</h3>
           <ul v-if="group.items.length">
@@ -132,30 +141,28 @@ function choose(repo: Repository) {
         </div>
       </template>
 
-      <template v-else-if="selected">
-        <bdi class="path">{{ displayPath(selected.path) }}</bdi>
-        <bdi v-if="selected.root && selected.path !== selected.root" class="path">→ {{ displayPath(selected.root) }}</bdi>
+      <div v-if="current" v-show="!choosing">
+        <bdi class="path">{{ displayPath(current.path) }}</bdi>
+        <bdi v-if="current.root && current.path !== current.root" class="path">→ {{ displayPath(current.root) }}</bdi>
         <div v-if="currentHead && currentRef" class="details head">
           <GitBranch v-if="currentHead.branch" :size="16" />
           <GitCommitHorizontal v-else :size="16" />
           <bdi>{{ currentRef }}</bdi>
-          <ShieldCheck v-if="head && selected.access === 'trusted'" class="granted" :size="16"
-                       role="img" :aria-label="t('git.trusted')" />
           <code v-if="currentHead.branch && currentHead.commit" :title="currentHead.commit">
             {{ currentHead.commit.slice(0, 8) }}
           </code>
           <span v-else-if="head && !head.commit" class="status">{{ t('git.unborn') }}</span>
         </div>
-        <div v-if="selected.access === 'untrusted'" class="trust">
-          <button class="primary-button" @click="dialog = { repository: selected }">
-            <ShieldQuestionMark :size="18" />{{ t(head ? 'git.trustAgain' : 'git.reviewTrust') }}
+        <div v-if="current.access === 'untrusted'" class="trust">
+          <button class="primary-button" @click="choose(current)">
+            <ShieldQuestionMark :size="18" />{{ t('git.trustAgain') }}
           </button>
         </div>
         <div v-else-if="statusFailure" class="folder-error" role="alert">
           <span>{{ statusFailure }}</span>
           <button @click="refresh">{{ t('common.retry') }}</button>
-          <button v-if="selected.access === 'trusted' && statusError === 'ownership'"
-                  @click="exception = selected">{{ t('git.exception.add') }}</button>
+          <button v-if="current.access === 'trusted' && statusError === 'ownership'"
+                  @click="exception = current">{{ t('git.exception.add') }}</button>
         </div>
         <p v-if="reading && !status?.files.size" class="hint" role="status">{{ t('git.loading') }}</p>
         <p v-else-if="status?.incomplete || (status && !status.updated && !reading)" class="hint" role="status">
@@ -164,13 +171,13 @@ function choose(repo: Repository) {
         <p v-if="status?.updated && (statusError || failed)" class="hint">
           {{ t('git.updated', { time: modifiedDate.format(status.updated) }) }}
         </p>
-        <SimpleChanges v-if="status" :key="selected.root" :status="status"
-                       :partial="!status.updated || status.incomplete || !!statusError || !!failed || reading || selected.access !== 'trusted'" />
-      </template>
+        <SimpleChanges v-if="status" :key="current.root" :status="status"
+                       :partial="!status.updated || status.incomplete || !!statusError || !!failed || reading || current.access !== 'trusted'" />
+      </div>
     </div>
 
     <TrustDialog v-if="dialog" :repository="dialog.repository" :directories="directories"
-                 @close="dialog = undefined" @saved="saved" />
+                 @close="dialog = undefined" @saved="trustSaved" />
     <OwnershipDialog v-if="exception" :repository="exception" @close="exception = undefined"
                      @saved="exception = undefined; retryStatus()" />
   </section>
@@ -217,7 +224,7 @@ h2 { padding-left: 12px; }
   overflow-y: auto;
   overscroll-behavior: contain;
   font-size: 14px;
-  padding: 6px clamp(12px, 4%, 38px);
+  padding: 6px 16px;
 }
 
 svg { flex-shrink: 0; }
@@ -252,7 +259,6 @@ li + li { border-top: 1px solid var(--border); }
 .details bdi { overflow-wrap: anywhere; }
 .status { margin-left: auto; font-size: 12px; color: var(--muted); white-space: nowrap; }
 .head { margin-block: 12px 16px; color: var(--ink); font-size: 14px; }
-.granted { color: var(--accent); }
 .head code { margin-left: auto; font-size: 13px; color: var(--muted); }
 .hint { color: var(--muted); font-size: 13px; margin-block: 8px; }
 

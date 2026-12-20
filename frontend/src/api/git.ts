@@ -7,37 +7,39 @@ export interface Repository extends Head {
   path: string
   root: string
   access: 'trusted' | 'untrusted' | 'unavailable'
+  required?: TrustPath[]
+}
+
+export type TrustScope = 'self' | 'children' | 'subtree'
+
+export interface TrustedDirectory {
+  path: string
+  scope: TrustScope
 }
 
 export interface Discovery {
   root: string
-  directories: string[]
+  directories: TrustedDirectory[]
   repositories: Repository[]
   parent?: Repository
   incomplete: boolean
 }
 
 export interface TrustStatus {
-  directories: string[]
+  directories: TrustedDirectory[]
   repository?: Repository
-}
-
-export interface TrustTarget {
-  path: string
-  scope: 'directory' | 'worktree' | 'parent'
 }
 
 export interface TrustPath {
   path: string
-  role: TrustTarget['scope'] | 'git' | 'sharedGit' | 'worktreeGit'
+  role: 'directory' | 'worktree' | 'git' | 'sharedGit' | 'worktreeGit'
 }
 
 type TrustChange =
-  | (TrustTarget & { action: 'preview' })
-  | (TrustTarget & { action: 'add'; confirmed: TrustPath[] })
-  | { action: 'remove'; path: string }
+  | { action: 'preview' | 'remove'; path: string }
+  | { action: 'addDirectory' | 'addRepository'; path: string; scope: TrustScope; parent: boolean; confirmed: TrustPath[] }
 
-type TrustResult = { preview: TrustPath[]; changed: boolean } | { directories: string[] }
+type TrustResult = { preview: TrustPath[]; changed: boolean } | TrustStatus
 
 type Failure = 'unauthenticated' | 'connection' | 'unavailable'
 
@@ -84,11 +86,11 @@ export function changeTrust(change: TrustChange, signal: AbortSignal) {
   return request<TrustResult | 'invalid' | 'unavailable'>('trust', signal, async response => {
     if (response.status === 422) return 'invalid'
     if (!response.ok && response.status !== 409) return 'unavailable'
-    const paths = await response.json()
-    if (!Array.isArray(paths)) return 'unavailable'
-    return change.action === 'preview' || response.status === 409
-      ? { preview: paths, changed: response.status === 409 }
-      : { directories: paths }
+    const result = await response.json()
+    if (change.action === 'preview' || response.status === 409) {
+      return Array.isArray(result) && result.length ? { preview: result, changed: response.status === 409 } : 'unavailable'
+    }
+    return Array.isArray(result?.directories) ? result : 'unavailable'
   }, change)
 }
 

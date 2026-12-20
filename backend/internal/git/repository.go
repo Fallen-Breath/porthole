@@ -24,9 +24,10 @@ type head struct {
 }
 
 type repository struct {
-	Path   string `json:"path"`
-	Root   string `json:"root"`
-	Access string `json:"access"`
+	Path     string      `json:"path"`
+	Root     string      `json:"root"`
+	Access   string      `json:"access"`
+	Required []trustPath `json:"required,omitzero"`
 	head
 }
 
@@ -167,9 +168,10 @@ func inspect(path string, trusted directories) repository {
 	}
 	repo.Root = tree.root
 	repo.head = previewHead(tree.gitDir)
-	repo.Access = "untrusted"
-	if trusted.allows(tree) {
-		repo.Access = "trusted"
+	repo.Required = trusted.missing(tree)
+	repo.Access = "trusted"
+	if len(repo.Required) > 0 {
+		repo.Access = "untrusted"
 	}
 	return repo
 }

@@ -32,7 +32,7 @@ func (s *service) begin(ctx context.Context, path, root string) (*query, error) 
 	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	if !s.trusted.allows(tree) {
+	if len(s.trusted.missing(tree)) != 0 {
 		return nil, errUntrusted
 	}
 	if len(s.active) >= maxQueries {

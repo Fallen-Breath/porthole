@@ -77,8 +77,12 @@ func (s *service) checkTrust(w http.ResponseWriter, r *http.Request) {
 		w.WriteHeader(http.StatusBadRequest)
 		return
 	}
+	s.writeTrustStatus(w, r, query.Get("path"))
+}
+
+func (s *service) writeTrustStatus(w http.ResponseWriter, r *http.Request, path string) {
 	status := trustStatus{Directories: s.directories()}
-	if path := query.Get("path"); path != "" {
+	if path != "" {
 		repo := inspect(path, status.Directories)
 		status.Repository = &repo
 	}
@@ -110,8 +114,10 @@ func (s *service) changeTrust(w http.ResponseWriter, r *http.Request) {
 		w.WriteHeader(http.StatusServiceUnavailable)
 	case req.Action == "preview":
 		response.WriteJSON(w, r, http.StatusOK, preview)
+	case req.Action == "addRepository":
+		s.writeTrustStatus(w, r, req.Path)
 	default:
-		response.WriteJSON(w, r, http.StatusOK, s.directories())
+		s.writeTrustStatus(w, r, "")
 	}
 }
 

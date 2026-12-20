@@ -24,42 +24,54 @@ function kinds(c: Change) {
 </script>
 
 <template>
-  <p class="text-xs text-(--muted)">{{ t('git.temporary') }}</p>
-  <div v-if="status.files.size" class="summary">
-    <span>{{ t(partial ? 'git.loaded' : 'git.files', status.files.size) }}</span>
-    <div class="segmented-control">
-      <label><input v-model="view" type="radio" value="grouped">{{ t('git.grouped') }}</label>
-      <label><input v-model="view" type="radio" value="all">{{ t('git.all') }}</label>
+  <fieldset class="temporary">
+    <legend class="px-1 text-sm font-bold">{{ t('git.temporary') }}</legend>
+    <div v-if="status.files.size" class="summary">
+      <span>{{ t(partial ? 'git.loaded' : 'git.files', status.files.size) }}</span>
+      <div class="segmented-control">
+        <label><input v-model="view" type="radio" value="grouped">{{ t('git.grouped') }}</label>
+        <label><input v-model="view" type="radio" value="all">{{ t('git.all') }}</label>
+      </div>
     </div>
-  </div>
-  <p v-else-if="!partial && !groups.length" class="clean">{{ t('git.clean') }}</p>
-  <section v-for="group in groups" :key="group.key">
-    <h3 v-if="group.key !== 'all'">{{ t('git.' + group.key) }} <span>{{ group.files.length }}</span></h3>
-    <ul>
-      <li v-for="c in group.files.slice(0, limit)" :key="c.path">
-        <div class="path">
-          <template v-if="c.original">
-            <bdi>{{ displayPath(c.original) }}</bdi> →
-          </template>
-          <bdi>{{ displayPath(c.path) }}</bdi>
-          <small v-if="c.submodule">
-            <code>{{ c.submodule.head?.slice(0, 8) || '–' }}</code>
-            <template v-if="c.staged"> → <code>{{ c.submodule.index?.slice(0, 8) || '–' }}</code></template>
-            {{ t('git.module.' + c.submodule.checkout) }}
-          </small>
-        </div>
-        <span v-for="kind in kinds(c)" :key="kind" class="git-mark" :data-kind="kind">
-          {{ t('git.kind.' + kind) }}
-        </span>
-      </li>
-    </ul>
-    <button v-if="group.files.length > limit" class="toolbar-button" @click="limit += 100">
-      {{ t('git.more') }}
-    </button>
-  </section>
+    <p v-else-if="!partial && !groups.length" class="clean">{{ t('git.clean') }}</p>
+    <section v-for="group in groups" :key="group.key">
+      <h3 v-if="group.key !== 'all'">{{ t('git.' + group.key) }} <span>{{ group.files.length }}</span></h3>
+      <ul>
+        <li v-for="c in group.files.slice(0, limit)" :key="c.path">
+          <div class="path">
+            <template v-if="c.original">
+              <bdi>{{ displayPath(c.original) }}</bdi> →
+            </template>
+            <bdi>{{ displayPath(c.path) }}</bdi>
+            <small v-if="c.submodule">
+              <code>{{ c.submodule.head?.slice(0, 8) || '–' }}</code>
+              <template v-if="c.staged"> → <code>{{ c.submodule.index?.slice(0, 8) || '–' }}</code></template>
+              {{ t('git.module.' + c.submodule.checkout) }}
+            </small>
+          </div>
+          <span v-for="kind in kinds(c)" :key="kind" class="git-mark" :data-kind="kind">
+            {{ t('git.kind.' + kind) }}
+          </span>
+        </li>
+      </ul>
+      <button v-if="group.files.length > limit" class="toolbar-button" @click="limit += 100">
+        {{ t('git.more') }}
+      </button>
+    </section>
+  </fieldset>
 </template>
 
 <style scoped>
+.temporary {
+  --temporary-color: light-dark(#bc009d, #ff70e8);
+  min-width: 0;
+  margin-inline: -8px;
+  padding: 4px 6px 6px;
+  border: 2px solid var(--temporary-color);
+}
+
+legend { color: var(--temporary-color); }
+
 .summary, li {
   display: flex;
   align-items: center;

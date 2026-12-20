@@ -1,6 +1,6 @@
 import { computed, onScopeDispose, ref, shallowReactive, shallowRef, watch, type Ref } from 'vue'
 
-import { checkTrust, discover, readStatus, type Repository } from '../api/git'
+import { checkTrust, discover, readStatus, type Repository, type TrustedDirectory, type TrustStatus } from '../api/git'
 import { session } from '../auth/session'
 import { absolutePath } from '../files/directory'
 import { addChanges, markFor, newStatus, type WorkspaceStatus } from './status'
@@ -10,7 +10,7 @@ export function useRepositories(folder: string, paths: Ref<string[]>, visible: R
   const ready = computed(() => session.state === 'authenticated' || session.state === 'disabled')
   const repositories = shallowRef<Repository[]>([])
   const parent = shallowRef<Repository>()
-  const directories = shallowRef<string[]>()
+  const directories = shallowRef<TrustedDirectory[]>()
   const selection = ref('')
   const selected = computed(() => repositories.value.find(repo => repo.path === selection.value)
     ?? (parent.value?.path === selection.value ? parent.value : undefined))
@@ -108,8 +108,13 @@ export function useRepositories(folder: string, paths: Ref<string[]>, visible: R
     document.removeEventListener('visibilitychange', resume)
   })
 
-  function saved(paths: string[]) {
-    directories.value = paths
+  function saved(result: TrustStatus) {
+    directories.value = result.directories
+    if (result.repository) {
+      update(result.repository)
+      select(result.repository)
+    }
+    // Discard any check started before this write, even if the selection didn't change.
     recheck.value++
     rescan()
   }
@@ -135,11 +140,11 @@ export function useRepositories(folder: string, paths: Ref<string[]>, visible: R
         const previous = directories.value
         directories.value = status.directories
         const repo = status.repository
-        if (repo && (repo.access !== selected.value?.access || repo.root !== selected.value?.root)) {
+        if (repo && (repo.access === 'untrusted' || repo.access !== selected.value?.access || repo.root !== selected.value?.root)) {
           update(repo)
         }
         if (previous && (previous.length !== status.directories.length ||
-          previous.some((dir, index) => dir !== status.directories[index]))) rescan()
+          previous.some((dir, i) => dir.path !== status.directories[i]!.path || dir.scope !== status.directories[i]!.scope))) rescan()
       }
       timer = window.setTimeout(check, 10_000)
     }
