@@ -205,7 +205,7 @@ export function useRepositories(folder: string, paths: Ref<string[]>, visible: R
   }
 
   return {
-    repositories, parent, select, selected, scanning, discoveryError, incomplete, refresh, refreshing,
+    actualFolder, repositories, parent, select, selected, scanning, discoveryError, incomplete, refresh, refreshing,
     directories, saved, trustError, retryLookup, workspace, fileMark, readFailed,
   }
 }

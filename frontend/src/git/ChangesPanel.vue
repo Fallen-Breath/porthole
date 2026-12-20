@@ -8,16 +8,16 @@ import { useI18n } from 'vue-i18n'
 import type { Head, Repository, TrustStatus } from '../api/git'
 import { displayPath } from '../files/directory'
 import { modifiedDate } from '../files/display'
+import ChangeList from './ChangeList.vue'
 import OwnershipDialog from './OwnershipDialog.vue'
 import type { useRepositories } from './repositories'
-import SimpleChanges from './SimpleChanges.vue'
 import type { ChangeCount } from './status'
 import TrustDialog from './TrustDialog.vue'
 
 const props = defineProps<{ git: ReturnType<typeof useRepositories>; visible: boolean }>()
 const { t } = useI18n()
 const {
-  repositories, parent, select, selected, scanning, discoveryError, incomplete, refresh, refreshing,
+  actualFolder, repositories, parent, select, selected, scanning, discoveryError, incomplete, refresh, refreshing,
   directories, saved, trustError, retryLookup, workspace,
 } = props.git
 const { status, summary, countFor, error: statusError, reading, retry } = workspace
@@ -113,12 +113,30 @@ function trustSaved(result: TrustStatus) {
       </button>
       <button class="toolbar-button shrink-0" @click="dialog = {}">{{ t('git.directories') }}</button>
     </header>
-    <div class="content">
+    <div class="feedback">
       <div v-if="failed || incomplete" class="folder-error" role="status">
         <span>{{ failed ? failureMessage(failed, repositoryCount > 0) : t('git.incomplete') }}</span>
         <button :aria-disabled="refreshing" @click="retryLookup">{{ t('common.retry') }}</button>
       </div>
-      <template v-if="!current || choosing">
+      <template v-if="current && !choosing">
+        <div v-if="current.access === 'untrusted'" class="trust">
+          <button class="primary-button" @click="choose(current)">
+            <ShieldQuestionMark :size="18" />{{ t('git.trustAgain') }}
+          </button>
+        </div>
+        <div v-else-if="statusFailure" class="folder-error" role="alert">
+          <span>{{ statusFailure }}</span>
+          <button :aria-disabled="refreshing" @click="refresh">{{ t('common.retry') }}</button>
+          <button v-if="current.access === 'trusted' && statusError === 'ownership'"
+                  @click="exception = current">{{ t('git.exception.add') }}</button>
+        </div>
+        <p v-if="status?.updated && stale" class="hint">
+          {{ t('git.updated', { time: modifiedDate.format(status.updated) }) }}
+        </p>
+      </template>
+    </div>
+    <div class="panels">
+      <div v-if="!current || choosing" class="content">
         <template v-for="group in groups" :key="String(group.parent)">
           <h3 v-if="group.parent && group.items.length">{{ t('git.parent') }}</h3>
           <ul v-if="group.items.length">
@@ -152,9 +170,18 @@ function trustSaved(result: TrustStatus) {
             <button class="retry" @click="refresh">{{ t('git.rescan') }}</button>
           </template>
         </div>
-      </template>
+      </div>
 
-      <div v-if="current" v-show="!choosing">
+      <ChangeList v-if="current" :key="current.root" class="content" :class="{ concealed: choosing }"
+                  :repository="current" :folder="actualFolder" :status="status" :clean="clean"
+                  :loading="reading && !status?.updated" @failed="git.readFailed">
+        <template v-if="summary" #count="{ matches }">
+          <template v-if="matches !== undefined && summary.count">
+            <span v-if="summary.partial" class="block">{{ t('git.matched', matches) }}</span>
+            <template v-else>{{ matches }} / </template>
+          </template>
+          {{ countLabel(summary) }}
+        </template>
         <bdi class="path">{{ displayPath(current.path) }}</bdi>
         <bdi v-if="current.root && current.path !== current.root" class="path">→ {{ displayPath(current.root) }}</bdi>
         <div v-if="currentHead && currentRef" class="details head">
@@ -166,27 +193,11 @@ function trustSaved(result: TrustStatus) {
           </code>
           <span v-else-if="head && !head.commit" class="status">{{ t('git.unborn') }}</span>
         </div>
-        <div v-if="current.access === 'untrusted'" class="trust">
-          <button class="primary-button" @click="choose(current)">
-            <ShieldQuestionMark :size="18" />{{ t('git.trustAgain') }}
-          </button>
-        </div>
-        <div v-else-if="statusFailure" class="folder-error" role="alert">
-          <span>{{ statusFailure }}</span>
-          <button :aria-disabled="refreshing" @click="refresh">{{ t('common.retry') }}</button>
-          <button v-if="current.access === 'trusted' && statusError === 'ownership'"
-                  @click="exception = current">{{ t('git.exception.add') }}</button>
-        </div>
         <p v-if="reading && !status" class="hint" role="status">{{ t('git.loading') }}</p>
         <p v-else-if="status?.incomplete && (!reading || status.updated)" class="hint" role="status">
           {{ t('git.partial') }}
         </p>
-        <p v-if="status?.updated && stale" class="hint">
-          {{ t('git.updated', { time: modifiedDate.format(status.updated) }) }}
-        </p>
-        <SimpleChanges v-if="status && summary" :key="current.root" :repository="current" :status="status"
-                       :count-label="countLabel(summary)" :clean="clean" @failed="git.readFailed" />
-      </div>
+      </ChangeList>
     </div>
 
     <TrustDialog v-if="dialog" :repository="dialog.repository" :directories="directories"
@@ -231,14 +242,31 @@ h2.current { display: flex; align-items: center; gap: 8px; padding-inline: var(-
 .current[aria-expanded="true"] { background: var(--soft); }
 .flip { transform: rotate(180deg); }
 
-.content {
+.feedback {
+  flex: none;
+  max-height: 45%;
+  overflow: auto;
+  padding-inline: 16px;
+  font-size: 14px;
+}
+
+.panels {
+  position: relative;
   flex: 1;
   min-height: 0;
+}
+
+.content {
+  position: absolute;
+  inset: 0;
   overflow-y: auto;
   overscroll-behavior: contain;
   font-size: 14px;
   padding: 6px 16px;
 }
+
+.content.change-list { padding: 0; }
+.concealed { visibility: hidden; }
 
 svg { flex-shrink: 0; }
 h3 { margin: 14px 0 5px; font-size: 13px; color: var(--muted); font-weight: 600; }
@@ -275,6 +303,7 @@ li + li { border-top: 1px solid var(--border); }
 .head code { margin-left: auto; font-size: 13px; color: var(--muted); }
 .hint { color: var(--muted); font-size: 13px; margin-block: 8px; }
 
+.trust { padding-top: 8px; }
 .trust button {
   --action-height: 44px;
   --action-gap: 20px;
@@ -286,7 +315,7 @@ li + li { border-top: 1px solid var(--border); }
 .empty { margin-top: 15%; text-align: center; color: var(--subtle); }
 .empty svg { margin: 0 auto 10px; }
 .folder-error { padding-inline: 0; }
-.folder-error span { flex: 1 1 100%; }
+.folder-error span { flex: 1 1 12em; }
 
 @media (hover: hover) {
   .repo:not([aria-current]):hover { background: var(--soft); color: var(--accent); }

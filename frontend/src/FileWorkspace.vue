@@ -498,7 +498,7 @@ function followButton(event: MouseEvent, selector: string) {
                            :reading="reading" :branches="view === 'tree' ? branches : undefined"
                            @navigate="browse" @collapse="fold" @retry-refresh="retryRefresh" @open="openFile" />
           </div>
-          <ChangesPanel v-show="sidebar === 'changes'" :git="git" :visible="changesVisible" />
+          <ChangesPanel :class="{ concealed: sidebar !== 'changes' }" :git="git" :visible="changesVisible" />
         </div>
       </SplitterPanel>
       <SplitterResizeHandle class="grip" :disabled="!wide" :aria-label="t('workspace.resizeSidebar')"
@@ -711,7 +711,7 @@ function followButton(event: MouseEvent, selector: string) {
   flex-direction: column;
 }
 
-.file-panel.concealed { visibility: hidden; }
+.side-content > .concealed { visibility: hidden; }
 
 .file-panel > .path-bar, .reader-top {
   min-height: var(--workspace-bar-height);

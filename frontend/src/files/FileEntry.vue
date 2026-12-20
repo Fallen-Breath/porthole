@@ -4,6 +4,7 @@ import { TooltipContent, TooltipPortal, TooltipRoot, TooltipTrigger } from 'reka
 import { computed, ref, useTemplateRef, watchPostEffect } from 'vue'
 import { useI18n } from 'vue-i18n'
 
+import { scrollPath } from '../scroll'
 import { displayPath, isFolder, missingLinkTarget } from './directory'
 import { actionAnchor, fileIcon, formatSize, modifiedDate } from './display'
 import { showHidden } from './listing'
@@ -62,12 +63,6 @@ function contextMenu(event: MouseEvent, part = target.value) {
   if (!anchor) return
   event.preventDefault()
   emit('actions', part, anchor)
-}
-
-function scrollPath(event: Event) {
-  const path = event.currentTarget as HTMLElement
-  // An ellipsis can hide text even after scrolling to it, especially in RTL.
-  path.classList.toggle('panned', path.scrollLeft !== 0)
 }
 </script>
 
