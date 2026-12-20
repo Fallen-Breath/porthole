@@ -22,11 +22,12 @@ import type { Repository } from '../api/git'
 import { session } from '../auth/session'
 import FileActionPanel from '../files/FileActionPanel.vue'
 import { actionAnchor } from '../files/display'
+import type { DiffEntry } from '../git/changeRows'
 import ReaderBar from '../reader/ReaderBar.vue'
 import TextTools from '../reader/TextTools.vue'
 import UnsupportedView from '../reader/UnsupportedView.vue'
 import type { ViewPosition } from '../reader/editor'
-import { fileError, type ReadingPage, type ReadingTarget, type Source } from '../reader/reader'
+import { fileError, type DiffPage, type Expansion, type ReadingPage, type ReadingTarget } from '../reader/reader'
 import OpenFiles from './OpenFiles.vue'
 import TabActions from './TabActions.vue'
 import TabBar from './TabBar.vue'
@@ -45,7 +46,7 @@ const props = defineProps<{
   split: boolean
   loading: boolean
   refreshing: boolean
-  refreshed?: Source
+  refreshed?: ReadingPage
   tools: HTMLElement | null
 }>()
 const emit = defineEmits<{
@@ -54,9 +55,11 @@ const emit = defineEmits<{
   close: [tab: ReadingTab, mode: CloseTabs]
   split: [source: ReadingPage]
   limit: [limit: number]
-  locate: []
+  locate: [path: string]
   resume: [path: string]
-  refresh: [file: Source]
+  refresh: [file: ReadingPage]
+  expand: [file: DiffPage, range: Expansion]
+  review: [page: DiffPage, entry: DiffEntry]
   jump: [before: ViewPosition, after: ViewPosition]
 }>()
 const { t } = useI18n()
@@ -129,7 +132,8 @@ watch(() => props.group.tabs, tabs => {
     </header>
     <section v-if="page" :key="tabKey(page)" class="pane-content"
              @pointerdown="emit('activate')" @focusin="emit('activate')">
-      <component v-if="diff && views" :is="views.DiffView" ref="comparison" :page="diff" :access="access" />
+      <component v-if="diff && views" :is="views.DiffView" ref="comparison" :page="diff" :access="access"
+                 @expand="range => emit('expand', diff!, range)" @refresh="emit('refresh', diff)" />
       <UnsupportedView v-else-if="content && 'error' in content" :location="{ root: page.root ?? root, path: page.path }"
                        :file="content" :target="target" />
       <component v-else-if="file && content && views" :is="views.SourceView" ref="reader"
@@ -150,12 +154,15 @@ watch(() => props.group.tabs, tabs => {
       </div>
 
       <Teleport v-if="current && tools" :to="tools">
-        <component v-if="diff && views" :is="views.DiffBar" :page="diff" :wide="wide" />
-        <ReaderBar v-else-if="file" :root="root" :source="file" :wide="wide" :position="reader?.cursor"
-                   :refreshing="refreshing" :refreshed="refreshed === file"
-                   @refresh="emit('refresh', file)" @locate="emit('locate')"
+        <ReaderBar :root="root" :actual-folder="actualFolder" :source="page" :wide="wide" :position="reader?.cursor"
+                   :access="access" :refreshing="refreshing" :refreshed="refreshed === page"
+                   @refresh="emit('refresh', page)" @locate="emit('locate', $event)"
                    @split="openInOtherPane(group.active!)">
-          <template v-if="reader" #default="{ filename }">
+          <template v-if="diff && views" #default>
+            <component :is="views.DiffTools" :page="diff" :reader="comparison" :access="access"
+                       @review="entry => emit('review', diff!, entry)" />
+          </template>
+          <template v-else-if="reader" #default="{ filename }">
             <TextTools :wide="wide" :reader="reader" :name="filename" />
           </template>
           <template v-if="reader" #info>

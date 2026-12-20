@@ -138,7 +138,17 @@ export default {
   git: {
     changes: '变更',
     diff: {
-      hidden: '省略 {count} 行',
+      previous: '上一份变更',
+      next: '下一份变更',
+      previousHunk: '上一处修改',
+      nextHunk: '下一处修改',
+      refresh: '刷新变更',
+      originalUnavailable: '无法读取原版本',
+      above: '展开上文',
+      below: '展开下文',
+      expand: '展开 {count} 行',
+      full: '展开全文',
+      collapse: '收起上下文',
       noNewline: '末尾无换行',
       link: '符号链接',
       file: '普通文件',

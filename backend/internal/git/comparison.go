@@ -28,9 +28,10 @@ type side struct {
 }
 
 type comparison struct {
-	Old  side   `json:"old"`
-	New  side   `json:"new"`
-	Kind string `json:"kind"`
+	Old     side   `json:"old"`
+	New     side   `json:"new"`
+	Kind    string `json:"kind"`
+	Context string `json:"context,omitzero"`
 	patch
 }
 
@@ -42,7 +43,7 @@ func objectSide(source, path string, o object) side {
 	return v
 }
 
-func (q *query) compare(scope, path, dir string) (comparison, error) {
+func (q *query) compare(scope, path, dir, contextBase string) (comparison, error) {
 	head, err := q.readHead()
 	if err != nil {
 		return comparison{}, err
@@ -58,7 +59,7 @@ func (q *query) compare(scope, path, dir string) (comparison, error) {
 	if err != nil {
 		return comparison{}, err
 	}
-	err = q.compareContents(&result, scope, dir)
+	err = q.compareContents(&result, scope, dir, contextBase)
 	if errors.Is(err, files.ErrTooLarge) {
 		result.Kind = "tooLarge"
 		result.Old.Lines, result.New.Lines = 0, 0
@@ -67,7 +68,7 @@ func (q *query) compare(scope, path, dir string) (comparison, error) {
 	return result, err
 }
 
-func (q *query) compareContents(result *comparison, scope, dir string) error {
+func (q *query) compareContents(result *comparison, scope, dir, contextBase string) error {
 	// The new side can be a disk entry. Resolve its mode even when HEAD
 	// is too large to read. Git objects already have their modes.
 	next, err := q.readSide(&result.New)
@@ -110,8 +111,23 @@ func (q *query) compareContents(result *comparison, scope, dir string) error {
 		result.patch = oneSided(old, result.Old.Lines, false)
 	default:
 		result.patch, err = q.diffText(old, next, dir)
+		// Refreshing expanded context can reuse the bytes we just compared.
+		// Only send them if the reader has a different base and there are gaps.
+		if err == nil && contextBase != "" && contextBase != result.Old.ID {
+			hidden := result.Old.Lines
+			for _, h := range result.Hunks {
+				hidden -= h.OldLines
+			}
+			if hidden > 0 {
+				result.Context = string(old)
+			}
+		}
 	}
 	return err
+}
+
+func sourceText(data []byte) bool {
+	return bytes.IndexByte(data, 0) < 0 && utf8.Valid(data)
 }
 
 func lineCount(data []byte) int {
@@ -151,8 +167,9 @@ func (q *query) readSide(v *side) ([]byte, error) {
 }
 
 func (q *query) readBlob(id string) ([]byte, error) {
-	// Check the size before asking Git to decompress the full object.
-	raw, err := q.git("cat-file", "-s", id)
+	// The patch and a later context read must refer to the same immutable
+	// blob, even if a replacement ref changes between requests.
+	raw, err := q.git("--no-replace-objects", "cat-file", "-s", id)
 	if err != nil {
 		return nil, err
 	}
@@ -163,7 +180,7 @@ func (q *query) readBlob(id string) ([]byte, error) {
 	if size > maxSourceBytes {
 		return nil, files.ErrTooLarge
 	}
-	cmd, err := q.gitCommand("cat-file", "blob", id)
+	cmd, err := q.gitCommand("--no-replace-objects", "cat-file", "blob", id)
 	if err != nil {
 		return nil, err
 	}

@@ -1,20 +1,13 @@
 import { presentableDiff } from '@codemirror/merge'
-import { Text, type EditorState, type Range } from '@codemirror/state'
+import { ChangeSet, Text, type ChangeSpec, type EditorState, type Range } from '@codemirror/state'
 import { BlockType, Decoration, EditorView, GutterMarker, gutter, ViewPlugin, WidgetType, type ViewUpdate } from '@codemirror/view'
+import { ArrowDown, ArrowUp, UnfoldVertical, type LucideIcon } from '@lucide/vue'
+import { h, render } from 'vue'
 
-import type { Comparison, DiffSide } from '../api/git'
+import type { Comparison } from '../api/git'
 import { displayPath } from '../files/directory'
 import { indentation, lineLayout } from './editor'
-
-export function sideSource(side: DiffSide) {
-  return side.source === 'head' && !side.commit ? 'git.unborn' : 'git.diff.' + side.source
-}
-
-export function sideMode(side: DiffSide) {
-  if (side.mode === '120000') return 'git.diff.link'
-  if (side.mode === '160000') return 'git.diff.submodule'
-  return side.mode === '100755' ? 'git.diff.executable' : 'git.diff.file'
-}
+import type { DiffContext, Expansion } from './reader'
 
 export function diffPath({ old, new: next }: Comparison) {
   return (old.path === next.path ? '' : displayPath(old.path) + ' → ') + displayPath(next.path)
@@ -53,13 +46,58 @@ class Numbers extends GutterMarker {
 }
 
 class Note extends WidgetType {
-  constructor(readonly label: string, readonly block = false) { super() }
+  constructor(readonly label: string) { super() }
 
   toDOM() {
-    const element = document.createElement(this.block ? 'div' : 'span')
-    element.className = this.block ? 'diff-gap' : 'diff-ending'
+    const element = document.createElement('span')
+    element.className = 'diff-ending'
     element.textContent = this.label
     return element
+  }
+}
+
+type Gap = { from: number; first: number; last: number }
+type GapControls = {
+  expand: (count: number) => string
+  above: string
+  below: string
+  disabled: boolean
+  show: (range: Expansion) => void
+}
+
+class FoldedLines extends WidgetType {
+  constructor(readonly gap: Gap, readonly total: number, readonly controls: GapControls) { super() }
+
+  toDOM() {
+    const { first, last } = this.gap
+    const count = last - first + 1
+    const step = 20
+    const bar = document.createElement('div')
+    bar.className = 'diff-gap'
+    const action = (title: string, first: number, last: number) => ({
+      title, 'aria-label': title, disabled: this.controls.disabled,
+      onClick: () => this.controls.show({ first, last }),
+    })
+    const icon = (arrow: LucideIcon) => h(arrow, { size: 14 })
+    const title = this.controls.expand(count)
+    const expand = action(title, first, last)
+    const label = h('span', { class: 'diff-gap-label' }, title)
+    const arrows = []
+    if (count <= step) {
+      arrows.push(icon(first === 1 ? ArrowUp : last === this.total ? ArrowDown : UnfoldVertical))
+    } else {
+      if (first > 1) arrows.push(h('button', action(this.controls.below, first, first + step - 1), [icon(ArrowDown)]))
+      if (last < this.total) arrows.push(h('button', action(this.controls.above, last - step + 1, last), [icon(ArrowUp)]))
+    }
+    const directions = h('span', { class: 'diff-gap-arrows' }, arrows)
+    render(count <= step
+      ? h('button', expand, [directions, label])
+      : h('div', [directions, h('button', expand, [label])]), bar)
+    return bar
+  }
+
+  destroy(bar: HTMLElement) {
+    render(null, bar)
   }
 }
 
@@ -160,34 +198,49 @@ function visibleMarks(view: EditorView, rows: Row[]) {
   return Decoration.set(marks, true)
 }
 
-export function diffDocument(diff: Comparison) {
+export function diffDocument(diff: Comparison, context?: DiffContext) {
   const rows: Row[] = []
-  const gaps: { from: number; count: number }[] = []
+  const hunks: { from: number; change: number; to: number }[] = []
+  const gaps: Gap[] = []
   const unterminated: number[] = []
   let offset = 0
   let old = 1, next = 1
-  function gap(count: number) {
-    if (count > 0) gaps.push({ from: offset, count })
+
+  function append(raw: string, old: number, next: number) {
+    const ending = raw.endsWith('\r\n') ? '\r\n' : raw.endsWith('\n') ? '\n' : ''
+    const text = raw.slice(0, raw.length - ending.length)
+    rows.push({ old, next, from: offset, text, ending })
+    if (!ending) unterminated.push(offset + text.length)
+    offset += text.length + 1
+  }
+
+  function gap(end: number) {
+    let first = old
+    if (context?.shown) {
+      for (; old < end; old++, next++) {
+        if (context.shown !== 'all' && !context.shown[old - 1]) continue
+        if (first < old) gaps.push({ from: offset, first, last: old - 1 })
+        append(context.lines[old - 1]!, old, next)
+        first = old + 1
+      }
+    }
+    if (first < end) gaps.push({ from: offset, first, last: end - 1 })
   }
 
   for (const hunk of diff.hunks) {
-    gap(hunk.oldStart - old)
+    gap(hunk.oldStart)
     old = hunk.oldStart
     next = hunk.newStart
     const start = rows.length
     for (const line of hunk.lines) {
-      const ending = line.endsWith('\r\n') ? '\r\n' : line.endsWith('\n') ? '\n' : ''
-      const text = line.slice(1, line.length - ending.length)
-      rows.push({
-        old: line[0] === '+' ? 0 : old++, next: line[0] === '-' ? 0 : next++,
-        from: offset, text, ending,
-      })
-      if (!ending) unterminated.push(offset + text.length)
-      offset += text.length + 1
+      append(line.slice(1), line[0] === '+' ? 0 : old++, line[0] === '-' ? 0 : next++)
     }
 
+    const blockStart = rows[start]!.from
+    let change: number | undefined
     for (let i = start; i < rows.length;) {
       if (rows[i]!.old && rows[i]!.next) { i++; continue }
+      change ??= rows[i]!.from
       const first = i
       while (i < rows.length && !rows[i]!.next) i++
       const middle = i
@@ -198,17 +251,18 @@ export function diffDocument(diff: Comparison) {
         for (let j = first; j < i; j++) rows[j]!.block = block
       }
     }
+    hunks.push({ from: blockStart, change: change!, to: offset })
   }
-  if (diff.old.lines) gap(diff.old.lines - old + 1)
+  if (diff.old.lines) gap(diff.old.lines + 1)
 
   const lines = rows.map(row => row.text)
   if (rows.at(-1)?.ending) lines.push('')
   const doc = Text.of(lines)
 
-  function notes(hidden: (count: number) => string, noNewline: string) {
-    const marks = gaps.map(({ from, count }) => Decoration.widget({
-      widget: new Note(hidden(count), true), block: true, side: -1,
-    }).range(Math.min(doc.length, from)))
+  function notes(controls: GapControls, noNewline: string) {
+    const marks = gaps.map(gap => Decoration.widget({
+      widget: new FoldedLines(gap, diff.old.lines, controls), block: true, side: -1,
+    }).range(Math.min(doc.length, gap.from)))
     for (const from of unterminated) {
       marks.push(Decoration.widget({ widget: new Note(noNewline), side: 1 }).range(from))
     }
@@ -248,5 +302,30 @@ export function diffDocument(diff: Comparison) {
       },
     }), { decorations: plugin => plugin.decorations }),
   ]
-  return { doc, extensions, notes, limitedTabs: layout.limitedTabs.size > 0 }
+  return { doc, rows, hunks, gaps, extensions, notes, limitedTabs: layout.limitedTabs.size > 0 }
+}
+
+type DiffDocument = ReturnType<typeof diffDocument>
+
+// On a single version, expanding only inserts rows, and folding only removes
+// them. Match by source coordinates so repeated code can't move the selection.
+export function contextChanges(before: DiffDocument, after: DiffDocument) {
+  const adding = after.rows.length > before.rows.length
+  const longer = adding ? after : before
+  const shorter = adding ? before : after
+  const edits: ChangeSpec[] = []
+  let j = 0
+  for (let i = 0; j < longer.rows.length; i++, j++) {
+    const match = shorter.rows[i]
+    const start = longer.rows[j]!.from
+    while (j < longer.rows.length &&
+      (match?.old !== longer.rows[j]!.old || match.next !== longer.rows[j]!.next)) j++
+    const end = longer.rows[j]?.from ?? longer.doc.length
+    if (end > start) {
+      edits.push(adding
+        ? { from: match?.from ?? shorter.doc.length, insert: longer.doc.slice(start, end) }
+        : { from: start, to: end })
+    }
+  }
+  return ChangeSet.of(edits, before.doc.length)
 }

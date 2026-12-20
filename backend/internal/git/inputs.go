@@ -12,6 +12,8 @@ import (
 	"github.com/Fallen-Breath/porthole/backend/internal/files"
 )
 
+// Bound the cost of comparing two versions independently of how much
+// source text the reader displays or transfers at once.
 const (
 	maxSourceBytes = 4 << 20
 	maxSourceLines = 150_000

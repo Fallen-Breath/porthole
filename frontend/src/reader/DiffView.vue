@@ -1,16 +1,17 @@
 <script setup lang="ts">
 import { standardKeymap } from '@codemirror/commands'
 import { Compartment } from '@codemirror/state'
-import { EditorView, keymap } from '@codemirror/view'
-import { ArrowRight, FileDiff } from '@lucide/vue'
-import { computed, onBeforeUnmount, onMounted, useTemplateRef, watch } from 'vue'
+import { Decoration, EditorView, keymap } from '@codemirror/view'
+import { ArrowDown, ArrowRight, ArrowUp, FileDiff } from '@lucide/vue'
+import { computed, onBeforeUnmount, onMounted, ref, useTemplateRef, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
 
 import type { Repository } from '../api/git'
 import { useNotices } from '../notices'
-import { diffDocument, diffPath, sideMode, sideSource } from './diff'
-import { editorSnapshot, readOnly, snapshotScroll } from './editor'
-import { diffWrap, type DiffPage } from './reader'
+import { expand, hasContext } from './context'
+import { contextChanges, diffDocument, diffPath } from './diff'
+import { editorSnapshot, mapReadingPosition, readOnly, snapshotScroll } from './editor'
+import { diffWrap, sideMode, sideSource, type DiffPage, type Expansion } from './reader'
 import { detectLanguage, highlighting } from './syntax'
 import './editor.css'
 
@@ -18,6 +19,7 @@ const props = defineProps<{
   page: DiffPage
   access?: Repository['access']
 }>()
+const emit = defineEmits<{ expand: [range: Expansion]; refresh: [] }>()
 const { t, locale } = useI18n()
 const notices = useNotices()
 const host = useTemplateRef('host')
@@ -40,11 +42,56 @@ let patch: ReturnType<typeof diffDocument>
 const labels = new Compartment()
 const wrapping = new Compartment()
 const language = new Compartment()
+const destination = new Compartment()
+const content = new Compartment()
+const expandable = computed(() => hasContext(diff.value))
+const full = ref(false)
+
+function show(range: Expansion) {
+  if (props.access !== 'trusted') return
+  const { page } = props
+  if (page.context) page.context = expand(page.context.lines, range, page.context)
+  else emit('expand', range)
+}
+
+function collapse() {
+  const { page } = props
+  if (page.context) page.context = { lines: page.context.lines }
+}
+
+function jump(direction: number) {
+  if (!view) return
+  const { hunks } = patch
+  const { head } = view.state.selection.main
+  const { top, bottom, left } = view.scrollDOM.getBoundingClientRect()
+  const caret = view.coordsAtPos(head)
+  // After a manual scroll start from the visible text. Repeated jumps use
+  // the cursor, even if the whole file fits on screen.
+  const anchor = caret && caret.bottom > top && caret.top < bottom
+    ? head : view.posAtCoords({ x: left, y: (top + bottom) / 2 }, false)
+  // A revealed gap lies between two hunks and belongs to neither one.
+  const boundary = direction > 0 ? 'from' : 'to'
+  let i = 0
+  while (i < hunks.length && hunks[i]![boundary] <= anchor) i++
+  const target = direction > 0 ? (hunks[i] ?? hunks[0]!).change : hunks.at(i - 1)!.change
+  const line = Decoration.line({ class: 'diff-target' }).range(target)
+  view.dispatch({
+    selection: { anchor: target },
+    effects: [
+      destination.reconfigure(EditorView.decorations.of(Decoration.set([line]))),
+      EditorView.scrollIntoView(target, { y: 'center' }),
+    ],
+  })
+}
 
 function translations() {
   return [
     EditorView.contentAttributes.of({ tabindex: '0', 'aria-label': t('git.changes') }),
-    patch.notes(count => t('git.diff.hidden', count), t('git.diff.noNewline')),
+    patch.notes({
+      expand: count => t('git.diff.expand', count),
+      above: t('git.diff.above'), below: t('git.diff.below'),
+      disabled: props.access !== 'trusted', show,
+    }, t('git.diff.noNewline')),
   ]
 }
 
@@ -52,34 +99,54 @@ function snapshot() {
   if (view) return editorSnapshot(view)
 }
 
-defineExpose({ snapshot })
+defineExpose({ snapshot, expandable, full, show, collapse })
 
-async function open() {
-  view?.destroy()
-  view = undefined
+async function open(refresh = false) {
   const parent = host.value
-  if (!parent) return
+  if (!parent) {
+    view?.destroy()
+    view = undefined
+    return
+  }
   const { page } = props
   const initial = page.position
   page.position = undefined
-  patch = diffDocument(page.content)
+  patch = diffDocument(page.content, page.context)
+  full.value = !patch.gaps.length
+  let selection = initial?.selection
+  let scrollTo = initial && snapshotScroll(initial, diffWrap.value ? parent.clientWidth : 0)
+  let left = 0
+  if (refresh && view) {
+    const box = view.scrollDOM.getBoundingClientRect()
+    const position = mapReadingPosition(view.state.doc.toString(), patch.doc, {
+      selection: view.state.selection, scrollLeft: view.scrollDOM.scrollLeft,
+      center: view.posAtCoords({ x: box.left, y: box.top + Math.min(box.height, view.contentHeight) / 2 }, false),
+    })
+    selection = position?.selection ?? view.state.selection
+    scrollTo = position ? EditorView.scrollIntoView(position.center, { y: 'center' }) : view.scrollSnapshot()
+    left = position?.scrollLeft ?? 0
+  }
+  view?.destroy()
   if (patch.limitedTabs) notices.show('tabs', { message: 'reader.narrowTabs' })
   const syntax = detectLanguage(page.path, patch.doc.line(1).text)
   const editor: EditorView = new EditorView({
-    parent, doc: patch.doc,
-    selection: initial?.selection,
-    scrollTo: initial && snapshotScroll(initial, diffWrap.value ? parent.clientWidth : 0),
+    parent, doc: patch.doc, selection, scrollTo,
     extensions: [
       readOnly(() => editor),
       keymap.of(standardKeymap),
       labels.of(translations()),
+      destination.of([]),
       wrapping.of(diffWrap.value ? EditorView.lineWrapping : []),
-      patch.extensions,
+      content.of(patch.extensions),
       highlighting,
       language.of(syntax?.support?.language ?? []),
     ],
   })
   view = editor
+  if (left && !diffWrap.value) {
+    editor.coordsAtPos(editor.state.selection.main.head)
+    editor.scrollDOM.scrollLeft = left
+  }
   if (!syntax || syntax.support) return
   try {
     const support = await syntax.load()
@@ -89,12 +156,39 @@ async function open() {
   }
 }
 
-onMounted(open)
-watch(() => props.page, open, { flush: 'post' })
+onMounted(() => open())
+watch([() => props.page, diff, () => props.page.context], ([page, result], [previous, old]) => {
+  if (page !== previous || result !== old) return open(page === previous)
+  if (!view) return
+  const next = diffDocument(result, page.context)
+  const changes = contextChanges(patch, next)
+  let scroll: ReturnType<typeof EditorView.scrollIntoView> | undefined
+  const shown = page.context?.shown
+  if (shown) {
+    // Anchor the text after an upward insertion. When revealing all gaps,
+    // keep the first visible source line, even if it used to start at zero.
+    const anchor = shown === 'all' ? editorSnapshot(view).firstVisible :
+      patch.gaps.find(gap => shown[gap.last - 1] && !shown[gap.first - 1])?.from
+    const at = anchor !== undefined && view.coordsAtPos(anchor)
+    const box = view.scrollDOM.getBoundingClientRect()
+    if (anchor !== undefined && at && at.bottom > box.top && at.top < box.bottom) {
+      scroll = EditorView.scrollIntoView(changes.mapPos(anchor, 1), { y: 'start', yMargin: at.top - box.top })
+    }
+  }
+  scroll ??= view.scrollSnapshot().map(changes)
+  patch = next
+  full.value = !patch.gaps.length
+  view.dispatch({
+    changes,
+    selection: view.state.selection.map(changes, 1),
+    effects: [content.reconfigure(patch.extensions), labels.reconfigure(translations()), destination.reconfigure([])],
+  })
+  if (scroll) view.dispatch({ effects: scroll })
+}, { flush: 'post' })
 watch(diffWrap, wrap => {
   view?.dispatch({ effects: wrapping.reconfigure(wrap ? EditorView.lineWrapping : []) })
 })
-watch(locale, () => {
+watch([locale, () => props.access], () => {
   if (!view) return
   const scroll = view.scrollSnapshot()
   view.dispatch({ effects: labels.reconfigure(translations()) })
@@ -108,18 +202,35 @@ onBeforeUnmount(() => {
 </script>
 
 <template>
-  <header class="comparison">
-    <span class="diff-scope">{{ t('git.' + page.scope) }}</span>
-    <span>{{ t(sideSource(diff.old)) }}</span>
-    <ArrowRight :size="14" />
-    <span>{{ t(sideSource(diff.new)) }}</span>
-    <span v-if="hasPatch" class="counts">
-      <span class="git-mark" data-kind="A">+{{ diff.added }}</span>
-      <span class="git-mark" data-kind="D">−{{ diff.deleted }}</span>
-    </span>
+  <header class="comparison density-aware">
+    <div class="details">
+      <span class="diff-scope">{{ t('git.' + page.scope) }}</span>
+      <span>{{ t(sideSource(diff.old)) }}</span>
+      <ArrowRight :size="14" />
+      <span>{{ t(sideSource(diff.new)) }}</span>
+      <span v-if="hasPatch" class="counts">
+        <span class="git-mark" data-kind="A">+{{ diff.added }}</span>
+        <span class="git-mark" data-kind="D">−{{ diff.deleted }}</span>
+      </span>
+    </div>
+    <div v-if="diff.hunks.length > 1" class="hunk-navigation">
+      <button class="toolbar-button" :title="t('git.diff.previousHunk')" :aria-label="t('git.diff.previousHunk')"
+              @click="jump(-1)"><ArrowUp :size="17" /></button>
+      <button class="toolbar-button" :title="t('git.diff.nextHunk')" :aria-label="t('git.diff.nextHunk')"
+              @click="jump(1)"><ArrowDown :size="17" /></button>
+    </div>
   </header>
   <p v-if="access !== 'trusted'" class="access" role="status">
     {{ t(access === 'untrusted' ? 'git.error.untrusted' : 'git.error.metadata') }}
+  </p>
+  <p v-else-if="page.refreshError" class="access" role="status">
+    <template v-if="page.refreshError === 'git.diff.originalUnavailable'">
+      {{ t(page.refreshError) }}
+      <button class="retry" @click="emit('refresh')">{{ t('common.refresh') }}</button>
+    </template>
+    <template v-else>
+      {{ page.refreshError === 'git.error.gone' ? t(page.refreshError) : t('reader.stale', { reason: t(page.refreshError) }) }}
+    </template>
   </p>
   <div v-if="hasPatch" ref="host" class="code-editor diff-editor" :style="{ '--number-width': digits + 'ch' }" />
   <div v-else class="summary">
@@ -133,16 +244,15 @@ onBeforeUnmount(() => {
 </template>
 
 <style scoped>
-.comparison, .counts {
+.comparison, .details, .counts {
   display: flex;
   align-items: center;
   gap: 8px;
 }
 
 .comparison {
-  gap: 6px;
+  gap: 4px;
   flex: none;
-  flex-wrap: wrap;
   min-height: 34px;
   padding: 5px 14px;
   background: var(--page);
@@ -151,7 +261,10 @@ onBeforeUnmount(() => {
   font-weight: 550;
 }
 .comparison svg { color: var(--muted); }
+.details { flex: 1; flex-wrap: wrap; gap: 2px 5px; }
 .counts { margin-left: auto; font-variant-numeric: tabular-nums; }
+.hunk-navigation { display: flex; margin: -5px -10px -5px 0; }
+.diff-editor :deep(.diff-target) { box-shadow: inset 3px 0 var(--accent); }
 .access { padding: 5px 14px; font-size: 13px; color: var(--warning); }
 .summary {
   flex: 1;
@@ -188,9 +301,14 @@ onBeforeUnmount(() => {
   background-color: color-mix(in srgb, var(--change) 25%, transparent);
 }
 
+.diff-editor {
+  --gutter-width: calc(2 * var(--number-width) + 3 * 8px + 12px);
+}
+
 .diff-editor :deep(.diff-numbers) {
   display: grid;
-  grid-template-columns: repeat(2, var(--number-width)) 12px;
+  width: var(--gutter-width);
+  grid-template-columns: 1fr 1fr 12px;
   gap: 8px;
   padding: 0 0 0 8px;
   font-size: 12px;
@@ -208,13 +326,52 @@ onBeforeUnmount(() => {
   font-weight: 700;
 }
 
+/* CodeMirror hides its gutter from screen readers. Keep the buttons together
+   in the document and extend the row over the sticky gutter (z-index 200). */
 .diff-editor :deep(.diff-gap) {
-  font: 12px/26px system-ui, sans-serif;
+  position: relative;
+  z-index: 201;
+  margin-left: calc(-1 * var(--gutter-width));
+  font-size: 12px;
   background: var(--soft);
-  color: var(--muted);
-  padding-inline: 9px;
   user-select: none;
   -webkit-user-select: none;
+}
+
+.diff-editor :deep(.diff-gap > *) {
+  position: sticky;
+  left: 0;
+  display: flex;
+  gap: 4px;
+  width: max-content;
+}
+
+.diff-editor :deep(.diff-gap-arrows) {
+  display: flex;
+  justify-content: center;
+  width: max(76px, var(--gutter-width));
+}
+
+.diff-editor :deep(.diff-gap button) {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  min-height: 36px;
+  border-radius: 6px;
+  color: var(--muted);
+}
+
+.diff-editor :deep(.diff-gap-label) {
+  padding: 0 8px;
+  color: var(--accent);
+  font: 12px/1.3 system-ui, sans-serif;
+  white-space: nowrap;
+}
+
+.diff-editor :deep(.diff-gap-arrows button) { flex: 1; }
+
+@media (hover: hover) {
+  .diff-editor :deep(.diff-gap button:enabled:hover) { background: var(--selected); }
 }
 
 .diff-editor :deep(.diff-ending) {

@@ -26,6 +26,7 @@ func Register(mux *http.ServeMux, db *sql.DB, dataDir string) error {
 	mux.HandleFunc("POST /api/git/trust", s.changeTrust)
 	mux.HandleFunc("GET /api/git/status", s.status)
 	mux.HandleFunc("GET /api/git/diff", s.diff)
+	mux.HandleFunc("GET /api/git/blob", s.blob)
 	mux.HandleFunc("POST /api/git/safe-directory", s.addSafeDirectory)
 	return nil
 }
@@ -193,6 +194,7 @@ func (s *service) diff(w http.ResponseWriter, r *http.Request) {
 	path, root := params.Get("path"), params.Get("root")
 	file, scope := params.Get("file"), params.Get("scope")
 	if err != nil || len(params["path"]) != 1 || len(params["root"]) != 1 || !absolute(path) || !absolute(root) ||
+		(params.Has("contextBase") && (len(params["contextBase"]) != 1 || !validObjectID(params.Get("contextBase")))) ||
 		len(params["file"]) != 1 || !fs.ValidPath(file) || file == "." || strings.ContainsRune(file, 0) ||
 		len(params["scope"]) != 1 || (scope != "staged" && scope != "unstaged" && scope != "all" && scope != "untracked") {
 		w.WriteHeader(http.StatusBadRequest)
@@ -201,7 +203,7 @@ func (s *service) diff(w http.ResponseWriter, r *http.Request) {
 
 	sent := false
 	err = s.run(r.Context(), path, root, readTimeout, func(q *query) error {
-		result, err := q.compare(scope, file, s.diffDir)
+		result, err := q.compare(scope, file, s.diffDir, params.Get("contextBase"))
 		if err != nil {
 			return err
 		}
@@ -210,6 +212,38 @@ func (s *service) diff(w http.ResponseWriter, r *http.Request) {
 		}
 		defer response.InterruptWritesOnCancel(w, q.ctx)()
 		response.WriteJSON(w, r, http.StatusOK, result)
+		sent = true
+		return nil
+	}, s.diffSlots, s.slots)
+	if !sent {
+		writeReadError(w, r, err)
+	}
+}
+
+func (s *service) blob(w http.ResponseWriter, r *http.Request) {
+	params, err := url.ParseQuery(r.URL.RawQuery)
+	path, root, id := params.Get("path"), params.Get("root"), params.Get("id")
+	if err != nil || len(params["path"]) != 1 || len(params["root"]) != 1 || !absolute(path) || !absolute(root) ||
+		len(params["id"]) != 1 || !validObjectID(id) {
+		w.WriteHeader(http.StatusBadRequest)
+		return
+	}
+
+	sent := false
+	err = s.run(r.Context(), path, root, readTimeout, func(q *query) error {
+		data, err := q.readBlob(id)
+		if err != nil {
+			return err
+		}
+		if !sourceText(data) || lineCount(data) > maxSourceLines {
+			return errMetadata
+		}
+		if err := q.ctx.Err(); err != nil {
+			return err
+		}
+		defer response.InterruptWritesOnCancel(w, q.ctx)()
+		w.Header().Set("Content-Type", "text/plain; charset=utf-8")
+		response.WriteBytes(w, r, data)
 		sent = true
 		return nil
 	}, s.diffSlots, s.slots)

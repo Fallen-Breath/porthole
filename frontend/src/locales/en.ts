@@ -138,7 +138,17 @@ export default {
   git: {
     changes: 'Changes',
     diff: {
-      hidden: '{count} hidden line | {count} hidden lines',
+      previous: 'Previous diff',
+      next: 'Next diff',
+      previousHunk: 'Previous change',
+      nextHunk: 'Next change',
+      refresh: 'Refresh diff',
+      originalUnavailable: 'Original version unavailable',
+      above: 'Expand lines above',
+      below: 'Expand lines below',
+      expand: 'Show {count} line | Show {count} lines',
+      full: 'Expand entire file',
+      collapse: 'Collapse context',
       noNewline: 'No newline at end of file',
       link: 'Symbolic link',
       file: 'Regular file',

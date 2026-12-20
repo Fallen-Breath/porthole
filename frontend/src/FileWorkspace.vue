@@ -8,7 +8,7 @@ import { useI18n } from 'vue-i18n'
 
 import HistoryActions from './HistoryActions.vue'
 import type { DirectoryEntry } from './api/directory'
-import type { DiffScope, Repository } from './api/git'
+import type { Repository } from './api/git'
 import { session } from './auth/session'
 import DirectoryList from './files/DirectoryList.vue'
 import FileOptions from './files/FileOptions.vue'
@@ -20,12 +20,13 @@ import {
 } from './files/directory'
 import { view } from './files/listing'
 import ChangesPanel from './git/ChangesPanel.vue'
+import type { ChangeTarget, DiffEntry } from './git/changeRows'
 import { useRepositories } from './git/repositories'
 import type { RecentFiles as FileHistory } from './history'
 import { useNotices } from './notices'
 import { PopoverContent } from './overlays'
 import type { ViewPosition } from './reader/editor'
-import { localFile, type ReadingPage, type ReadingTarget, type Source } from './reader/reader'
+import { localFile, type DiffPage, type Expansion, type ReadingPage, type ReadingTarget, type Source } from './reader/reader'
 import type { FileLink } from './router/links'
 import { useNavigation, type Arrival, type Visit } from './router/navigation'
 import RecentFiles from './reader/RecentFiles.vue'
@@ -113,6 +114,16 @@ watch(() => git.selected.value?.access === 'trusted' ? git.selected.value.root :
     if (pane.pending?.from === 'changes' || pane.pending?.from === 'conflict') pane.cancel()
   }
 })
+for (const pane of panes) {
+  watch(() => {
+    const request = pane.pending
+    if (!request?.scope) return false
+    if (request.from === 'context' || request.from === 'refresh') {
+      if (!readingVisible.value || (!split.value && current.value !== pane)) return true
+    }
+    return git.accessFor(request.root) !== 'trusted'
+  }, denied => { if (denied) pane.cancel() })
+}
 const visibleFileName = computed(() => readingVisible.value && source.value
   ? displayPath(source.value.path.split('/').pop()!) : undefined)
 defineExpose({ visibleFileName, traverse })
@@ -336,11 +347,11 @@ function back(file = source.value) {
   } else files()
 }
 
-function locateSource() {
+function locateSource(file: string) {
   const switched = !wide.value
   chooseDirectory()
   showList(true)
-  locate(source.value!.path, path => {
+  locate(file, path => {
     if (switched || (view.value === 'list' && path !== directory.value.path)) recordDirectory(path)
   })
 }
@@ -385,7 +396,8 @@ function openRecent(path: string, aside = false) {
   openPath(aside ? other(current.value) : current.value, path, 'recent')
 }
 
-function openChange(repository: Repository, path: string, scope?: DiffScope) {
+function openChange(repository: Repository, target: ChangeTarget) {
+  const { path, scope } = target
   const pane = current.value
   const location = { root: repository.root, path }
   const local = scope ? undefined : relativePath(git.actualFolder.value, absolutePath(location))
@@ -402,7 +414,7 @@ function openChange(repository: Repository, path: string, scope?: DiffScope) {
     }
     if (scope) {
       pane.open({
-        ...action, from: 'changes', path, scope, root: repository.root,
+        ...action, from: 'changes', path, scope, order: target.order, root: repository.root,
         repositoryPath: repository.path, failed: git.readFailed,
       })
     } else {
@@ -411,6 +423,30 @@ function openChange(repository: Repository, path: string, scope?: DiffScope) {
     }
   }
   choose()
+}
+
+function reviewChange(pane: Pane, page: DiffPage, entry: DiffEntry) {
+  const { root, repositoryPath, order } = page
+  function choose(retrying = false) {
+    cancelArrival()
+    pane.open({
+      from: 'review', root, repositoryPath, order, ...entry,
+      failed(reason) {
+        if (reason === 'gone') order.gone.add(entry)
+        git.readFailed(reason)
+      },
+      retrying, retry: () => choose(true), resolved: () => pane.group.active?.source !== page,
+      opened(foreground) { if (foreground) showFile() },
+    })
+  }
+  choose()
+}
+
+function readPage(pane: Pane, page: ReadingPage, range?: Expansion) {
+  const { path, root, scope } = page
+  if (!scope) return pane.open({ root, path, from: 'refresh' })
+  const target = { root, path, scope, repositoryPath: page.repositoryPath, failed: git.readFailed }
+  pane.open(range ? { ...target, from: 'context', range } : { ...target, from: 'refresh' })
 }
 
 function selectTab(pane: Pane, tab: ReadingTab) {
@@ -582,7 +618,8 @@ function followButton(event: MouseEvent, selector: string) {
                              :target="localFile(pane.group.active?.source) && destination?.pane === pane.index && destination.path === pane.group.active.source.path
                                ? destination : undefined"
                              @resume="path => pane.open({ path, from: 'resume' })"
-                             @refresh="file => pane.open({ root: file.root, path: file.path, from: 'refresh' })"
+                             @review="(page, entry) => reviewChange(pane, page, entry)"
+                             @refresh="file => readPage(pane, file)" @expand="(file, range) => readPage(pane, file, range)"
                              @activate="activate(pane)" @select="selectTab(pane, $event)" @limit="setLimit"
                              @close="(tab, mode) => closeTab(pane, tab, mode)" @locate="locateSource"
                              @jump="jumped" @split="compareFile(pane, $event)">
@@ -699,21 +736,6 @@ function followButton(event: MouseEvent, selector: string) {
 }
 
 .reader-tools { container-type: inline-size; }
-
-.reader-tools :deep(.tools) {
-  display: flex;
-  justify-content: flex-end;
-  align-items: center;
-  border-top: 1px solid var(--border);
-  padding-inline: 4px;
-  font-size: 13px;
-  color: var(--muted);
-}
-
-.reader-tools :deep(.tools button[data-state="open"]) {
-  background: var(--soft);
-  color: var(--accent);
-}
 
 .reading-panel {
   min-width: 0;

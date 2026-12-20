@@ -75,19 +75,28 @@ export function readingPosition(view: EditorView, source: ReturnType<typeof sour
 
 export type ReadingPosition = ReturnType<typeof readingPosition>
 
-export function restorePosition(position: ReadingPosition | undefined, source: ReturnType<typeof sourceDocument>) {
+export type InitialPosition = ReadingPosition | ReturnType<typeof mapReadingPosition> | undefined
+
+export function restorePosition(position: ReadingPosition | undefined, source: ReturnType<typeof sourceDocument>): InitialPosition {
   if (!position || position.text === source.text) return position
 
   // Compare in CodeMirror's coordinates, without the BOM or extra CR in CRLF.
   const before = position.text.replace(/^\uFEFF/, '').replaceAll('\r\n', '\n')
-  const after = source.doc.toString()
-  if (before === after) return { ...position, text: source.text }
+  const mapped = mapReadingPosition(before, source.doc, position, position.folds)
+  return mapped ?? { ...position, text: source.text }
+}
 
+export function mapReadingPosition(
+  before: string, doc: Text, position: Pick<ReadingPosition, 'center' | 'scrollLeft' | 'selection'>,
+  folds = Decoration.none,
+) {
   const { center, scrollLeft } = position
+  const after = doc.toString()
+  if (before === after) return
   const parts = diffLines(before, after, { timeout: 25 })
   if (!parts?.some(part => !part.added && !part.removed)) {
     const line = before.slice(0, center).split('\n').length
-    const nearby = source.doc.line(Math.min(line, source.doc.lines)).from
+    const nearby = doc.line(Math.min(line, doc.lines)).from
     return {
       center: nearby, scrollLeft,
       selection: EditorSelection.single(nearby), folds: Decoration.none,
@@ -112,12 +121,10 @@ export function restorePosition(position: ReadingPosition | undefined, source: R
   if (from !== to && before.slice(from, to) !== after.slice(selection.main.from, selection.main.to)) {
     selection = EditorSelection.single(selection.main.head)
   }
-  const folds = position.folds.update({ filter: (start, end) => !changes.touchesRange(start, end) }).map(changes)
+  folds = folds.update({ filter: (start, end) => !changes.touchesRange(start, end) }).map(changes)
   // An insertion at the anchor belongs before the text the user was reading.
   return { center: changes.mapPos(center, 1), scrollLeft, selection, folds }
 }
-
-export type InitialPosition = ReturnType<typeof restorePosition>
 
 function needsNarrowTabs(line: string) {
   let count = 0

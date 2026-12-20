@@ -17,6 +17,7 @@ import FileActionPanel from './FileActionPanel.vue'
 const props = defineProps<{
   anchor?: DOMRect
   canSplit?: boolean
+  diff?: boolean
   item?: DirectoryEntry
   mark?: { kind: string; label: string }
   location: Location
@@ -27,7 +28,7 @@ const emit = defineEmits<{ close: []; split: [] }>()
 const { t } = useI18n()
 const name = props.item?.name ?? props.location.path.split('/').pop()!
 const folder = props.item && isFolder(props.item)
-const file = computed(() => !props.item || (props.item.info?.kind === 'file' && !props.item.error))
+const diskFile = computed(() => !props.diff && (!props.item || (props.item.info?.kind === 'file' && !props.item.error)))
 const size = computed(() => {
   const bytes = props.size ?? props.item?.info?.size
   return bytes === undefined ? '' : formatSize(bytes)
@@ -38,7 +39,7 @@ const paths = [
   { kind: 'relative', icon: FolderTree, value: props.location.path },
 ]
 if (props.item?.link?.target) paths.push({ kind: 'target', icon: FileSymlink, value: props.item.link.target })
-const url = computed(() => file.value ? fileLink(props.location) : '')
+const url = computed(() => diskFile.value ? fileLink(props.location) : '')
 const copies = computed(() => {
   const items = paths.map(item => ({ ...item, preview: displayPath(item.value) }))
   if (url.value) {
@@ -90,7 +91,7 @@ async function copy(kind: string, value: string) {
       <p v-if="missingLinkTarget(item)" class="text-(--warning)">{{ t('files.link.missing') }}</p>
       <p v-else-if="item.error" class="text-(--error)">{{ t('files.error.' + item.error) }}</p>
     </div>
-    <button v-if="canSplit && file" class="action" @click="emit('split'); emit('close')">
+    <button v-if="canSplit && (diff || diskFile)" class="action" @click="emit('split'); emit('close')">
       <Columns2 :size="17" />{{ t('workspace.openInOtherPane') }}
     </button>
     <a v-if="url" class="action" :href="url" target="_blank" rel="noopener" @click="emit('close')">
@@ -112,7 +113,7 @@ async function copy(kind: string, value: string) {
       <p role="status">{{ t('files.copy.failed') }}</p>
       <pre ref="field" tabindex="0">{{ manual }}</pre>
     </div>
-    <button v-if="file" class="action download"
+    <button v-if="diskFile" class="action download"
             :aria-label="downloadLabel" :aria-description="size"
             :aria-busy="downloading" @click="downloading = !downloading">
       <LoaderCircle v-if="downloading" :size="17" class="animate-spin" />

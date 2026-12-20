@@ -1,7 +1,8 @@
 import type { DirectoryEntry } from '../api/directory'
 import type { FileContent, FileReadError, UnsupportedFile } from '../api/file'
-import type { Comparison, DiffScope } from '../api/git'
+import type { Comparison, DiffScope, DiffSide } from '../api/git'
 import { absolutePath, relativePath } from '../files/directory'
+import type { ReviewOrder } from '../git/changeRows'
 import { preference } from '../preferences'
 import type { EditorSnapshot, ReadingPosition, ViewPosition } from './editor'
 
@@ -29,11 +30,31 @@ export interface DiffPage {
   repositoryPath: string
   path: string
   scope: DiffScope
+  order: ReviewOrder
   content: Comparison
+  context?: DiffContext
   position?: EditorSnapshot
+  refreshError?: string
 }
 
+export interface DiffContext {
+  lines: string[]
+  shown?: 'all' | Uint8Array
+}
+
+export type Expansion = 'all' | { first: number; last: number }
+
 export type ReadingPage = Source | DiffPage
+
+export function sideSource(side: DiffSide) {
+  return side.source === 'head' && !side.commit ? 'git.unborn' : 'git.diff.' + side.source
+}
+
+export function sideMode(side: DiffSide) {
+  if (side.mode === '120000') return 'git.diff.link'
+  if (side.mode === '160000') return 'git.diff.submodule'
+  return side.mode === '100755' ? 'git.diff.executable' : 'git.diff.file'
+}
 
 export function localFile(page?: ReadingPage): page is Source & { root?: never } {
   return !!page && !page.root

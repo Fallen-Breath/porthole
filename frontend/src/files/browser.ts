@@ -248,6 +248,8 @@ export function useFileBrowser(initial: Directory, onNavigate: (path: string) =>
       const item = folder?.listing.entries.find(entry => entry.name === name)
       const child = path ? path + '/' + name : name
       const file = target.kind === 'file' && child === target.path
+      // The link itself is a tree entry even if its target is missing or a directory.
+      if (file && item?.link) break
       if (!item || item.error || (file ? item.info?.kind !== 'file' : !isFolder(item))) {
         if (!folder || folder !== fresh) return readBranch(path)
         if (item?.link && item.error === 'notFound') return locateFailed(child, 'files.link.missing')

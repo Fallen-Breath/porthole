@@ -3,6 +3,16 @@ import type { WorkspaceStatus } from './status'
 
 type Group = DiffScope | 'conflicts' | 'untrackedFolders' | 'modules'
 
+export type DiffEntry = { path: string; scope: DiffScope }
+
+export interface ReviewOrder {
+  entries: DiffEntry[]
+  gone: Set<DiffEntry>
+  incomplete: boolean
+}
+
+export type ChangeTarget = (DiffEntry & { order: ReviewOrder }) | { path: string; scope?: never }
+
 interface Folder {
   folders: Map<string, Folder>
   files: Change[]

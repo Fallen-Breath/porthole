@@ -1,14 +1,14 @@
 <script setup lang="ts">
 import { ListFilter, X } from '@lucide/vue'
 import { defaultRangeExtractor, useVirtualizer, type Range } from '@tanstack/vue-virtual'
-import { computed, nextTick, ref, useId, useTemplateRef, watch, watchPostEffect } from 'vue'
+import { computed, nextTick, ref, shallowReactive, useId, useTemplateRef, watch, watchPostEffect } from 'vue'
 import { useI18n } from 'vue-i18n'
 
-import type { DiffScope, Repository } from '../api/git'
+import type { Repository } from '../api/git'
 import { displayPath } from '../files/directory'
 import { compactDensity } from '../preferences'
 import ChangeEntry from './ChangeEntry.vue'
-import { changeRows, diffScope, type ChangeRow } from './changeRows'
+import { changeRows, diffScope, type ChangeRow, type ChangeTarget, type DiffEntry, type ReviewOrder } from './changeRows'
 import type { WorkspaceStatus } from './status'
 
 const props = defineProps<{
@@ -18,7 +18,7 @@ const props = defineProps<{
   clean: boolean
   loading: boolean
 }>()
-const emit = defineEmits<{ open: [repository: Repository, path: string, scope?: DiffScope] }>()
+const emit = defineEmits<{ open: [repository: Repository, target: ChangeTarget] }>()
 const { t } = useI18n()
 const grouped = ref(true)
 const query = ref('')
@@ -96,14 +96,57 @@ function toggleFilter() {
   else query.value = ''
 }
 
+// Folding changes the tree, not the set of comparisons. Only tabs opened
+// during the first scan need to follow subsequent batches of that scan.
+let order: ReviewOrder | undefined
+const scans = new Set<(status: WorkspaceStatus) => void>()
+watch([grouped, query, prefix], () => { order = undefined })
+watch(() => props.status, (next, previous) => {
+  // A late batch may sort ahead of earlier rows. Only an existing review
+  // keeps its prefix; another click uses the order the list now shows.
+  order = undefined
+  if (!next || next.files !== previous?.files) return scans.clear()
+  for (const append of scans) append(next)
+  if (next.updated) scans.clear()
+})
+
+function reviewOrder() {
+  if (order) return order
+  const status = props.status!
+  const filters = [grouped.value, query.value, prefix.value] as const
+  const review = shallowReactive<ReviewOrder>({
+    entries: [], gone: shallowReactive(new Set<DiffEntry>()), incomplete: status.incomplete,
+  })
+  const seen = new Set<string>()
+  function append(next: WorkspaceStatus) {
+    const current = grouped.value === filters[0] && query.value === filters[1] && prefix.value === filters[2]
+    const all = current && !collapsed.value.size ? rows.value : changeRows(next, ...filters, new Set()).rows
+    const added = []
+    for (const row of all) {
+      const scope = diffScope(row)
+      if (!scope || seen.has(row.key)) continue
+      seen.add(row.key)
+      added.push({ path: row.path, scope })
+    }
+    if (added.length) review.entries = review.entries.concat(added)
+    review.incomplete = next.incomplete
+  }
+  append(status)
+  if (props.loading) scans.add(append)
+  order = review
+  return review
+}
+
 function choose(row: ChangeRow) {
   cursor.value = row.key
   tree.value?.focus({ preventScroll: true })
   if (row.expanded !== undefined) {
     if (row.expanded) collapsed.value.add(row.key)
     else collapsed.value.delete(row.key)
-  } else if (props.repository.access === 'trusted' && (row.change?.conflict || diffScope(row))) {
-    emit('open', props.repository, row.path, diffScope(row))
+  } else if (props.repository.access === 'trusted') {
+    const scope = diffScope(row)
+    if (scope) emit('open', props.repository, { path: row.path, scope, order: reviewOrder() })
+    else if (row.change?.conflict) emit('open', props.repository, { path: row.path })
   }
 }
 

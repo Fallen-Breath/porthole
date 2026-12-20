@@ -5,17 +5,18 @@ import {
 import { computed, ref, shallowRef, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
 
-import type { DiffScope, Head, Repository, TrustStatus } from '../api/git'
+import type { Head, Repository, TrustStatus } from '../api/git'
 import { displayPath } from '../files/directory'
 import { modifiedDate } from '../files/display'
 import ChangeList from './ChangeList.vue'
+import type { ChangeTarget } from './changeRows'
 import OwnershipDialog from './OwnershipDialog.vue'
 import type { useRepositories } from './repositories'
 import type { ChangeCount } from './status'
 import TrustDialog from './TrustDialog.vue'
 
 const props = defineProps<{ git: ReturnType<typeof useRepositories>; visible: boolean }>()
-const emit = defineEmits<{ open: [repository: Repository, path: string, scope?: DiffScope] }>()
+const emit = defineEmits<{ open: [repository: Repository, target: ChangeTarget] }>()
 const { t } = useI18n()
 const {
   actualFolder, repositories, parent, select, selected, scanning, discoveryError, incomplete, refresh, refreshing,
@@ -175,7 +176,7 @@ function trustSaved(result: TrustStatus) {
 
       <ChangeList v-if="current" :key="current.root" class="content" :class="{ concealed: choosing }"
                   :repository="current" :folder="actualFolder" :status="status" :clean="clean"
-                  :loading="reading && !status?.updated" @open="(repo, path, scope) => emit('open', repo, path, scope)">
+                  :loading="reading && !status?.updated" @open="(repo, target) => emit('open', repo, target)">
         <template v-if="summary" #count="{ matches }">
           <template v-if="matches !== undefined && summary.count">
             <span v-if="summary.partial" class="block">{{ t('git.matched', matches) }}</span>

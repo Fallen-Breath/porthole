@@ -3,22 +3,25 @@ import { Check, Ellipsis, LocateFixed, RefreshCw, TriangleAlert } from '@lucide/
 import { computed, shallowRef } from 'vue'
 import { useI18n } from 'vue-i18n'
 
+import type { Repository } from '../api/git'
 import FileActions from '../files/FileActions.vue'
-import { absolutePath, displayPath } from '../files/directory'
+import { absolutePath, displayPath, relativePath } from '../files/directory'
 import { actionAnchor, formatSize, modifiedDate } from '../files/display'
 import ReaderInfo from './ReaderInfo.vue'
-import { fileError, type Source } from './reader'
+import { fileError, sideMode, sideSource, type ReadingPage } from './reader'
 
 const props = defineProps<{
   root: string
+  actualFolder: string
   wide: boolean
-  source: Source
+  source: ReadingPage
+  access?: Repository['access']
   position?: { line: number; column: number }
   refreshing: boolean
   refreshed: boolean
 }>()
 const emit = defineEmits<{
-  locate: []
+  locate: [path: string]
   split: []
   refresh: []
 }>()
@@ -29,30 +32,55 @@ const path = absolutePath(location)
 const separator = path.lastIndexOf('/')
 const name = displayPath(path.slice(separator + 1))
 const directory = displayPath(path.slice(0, separator) || '/')
-const file = computed(() => props.source.content)
-const staleMessage = computed(() => file.value && props.source.refreshError
-  ? t('reader.stale', { reason: t(fileError(props.source.refreshError)) }) : undefined)
+const file = computed(() => props.source.scope ? undefined : props.source)
+const diff = computed(() => props.source.scope ? props.source.content : undefined)
+const treePath = computed(() => props.source.root ? relativePath(props.actualFolder, path) : props.source.path)
+const canLocate = computed(() => {
+  const side = diff.value?.new
+  // A deletion in the index can leave the working file in place.
+  if (side?.source === 'worktree' && !side.mode) return false
+  return !!treePath.value && side?.mode !== '160000'
+})
+const actionLocation = computed(() => diff.value && treePath.value
+  ? { root: props.actualFolder, path: treePath.value } : location)
+const refreshLabel = computed(() => t(diff.value ? 'git.diff.refresh' : 'reader.refresh'))
+const staleMessage = computed(() => file.value?.content && file.value.refreshError
+  ? t('reader.stale', { reason: t(fileError(file.value.refreshError)) }) : undefined)
 </script>
 
 <template>
-  <footer class="tools density-aware">
+  <footer class="tools density-aware" :class="{ comparison: diff }">
     <slot :filename="name" />
     <span v-if="$slots.default" class="separator" aria-hidden="true" />
-    <button class="toolbar-button refresh" :title="staleMessage ?? t('reader.refresh')" :aria-label="t('reader.refresh')"
-            :aria-description="staleMessage" :aria-busy="refreshing" :disabled="!file"
+    <button class="toolbar-button refresh" :title="staleMessage ?? refreshLabel" :aria-label="refreshLabel"
+            :aria-description="staleMessage" :aria-busy="refreshing" :disabled="diff ? access !== 'trusted' : !source.content"
             :aria-disabled="refreshing || undefined" @click="emit('refresh')">
       <Check v-if="refreshed" class="text-(--accent)" :size="17" />
       <RefreshCw v-else :class="{ 'animate-spin': refreshing }" :size="17" />
       <TriangleAlert v-if="staleMessage" class="stale" :size="14" />
     </button>
-    <ReaderInfo :wide="wide" :name="name" :directory="directory" :disabled="!file">
-      <template v-if="file">
-        <dt>{{ t('files.fields.size') }}</dt><dd>{{ formatSize(file.size) }}</dd>
-        <dt>{{ t('files.fields.modified') }}</dt><dd>{{ modifiedDate.format(file.modified) }}</dd>
+    <ReaderInfo :wide="wide" :name="name" :directory="directory" :disabled="!source.content">
+      <template v-if="diff">
+        <dt>{{ t('git.changes') }}</dt><dd>{{ t('git.' + source.scope) }}</dd>
+        <template v-for="side in [diff.old, diff.new]" :key="side.source">
+          <dt>{{ t(sideSource(side)) }} <code v-if="side.commit">{{ side.commit.slice(0, 8) }}</code></dt>
+          <dd v-if="!side.mode">–</dd>
+          <dd v-else>
+            <bdi v-if="diff.old.path !== diff.new.path">{{ displayPath(side.path) }}</bdi>
+            <code v-if="side.mode === '160000'">{{ side.id?.slice(0, 8) }}</code>
+            <span v-else-if="diff.kind === 'text'">{{ t('reader.jump.lines', side.lines) }}</span>
+            <span v-if="diff.old.mode !== diff.new.mode || diff.kind !== 'text' || side.mode === '120000'">{{ t(sideMode(side)) }}</span>
+          </dd>
+        </template>
+      </template>
+      <template v-else-if="file?.content">
+        <dt>{{ t('files.fields.size') }}</dt><dd>{{ formatSize(file.content.size) }}</dd>
+        <dt>{{ t('files.fields.modified') }}</dt><dd>{{ modifiedDate.format(file.content.modified) }}</dd>
       </template>
       <template v-if="$slots.info" #info><slot name="info" /></template>
     </ReaderInfo>
-    <button v-if="!source.root" class="toolbar-button" :title="t('files.locate')" :aria-label="t('files.locate')" @click="emit('locate')">
+    <button class="toolbar-button" :disabled="!canLocate" :title="t('files.locate')" :aria-label="t('files.locate')"
+            @click="emit('locate', treePath!)">
       <LocateFixed :size="18" />
     </button>
     <button class="toolbar-button" aria-haspopup="dialog"
@@ -62,16 +90,42 @@ const staleMessage = computed(() => file.value && props.source.refreshError
     </button>
   </footer>
 
-  <FileActions v-if="actions" :location="location" :item="source.item" :size="file?.size" can-split
+  <FileActions v-if="actions" :location="actionLocation" :diff="!!diff" :item="file?.item" :size="file?.content?.size" can-split
                :position="position" :anchor="actions.anchor" @close="actions = undefined" @split="emit('split')" />
 </template>
 
 <style scoped>
+.tools {
+  display: flex;
+  justify-content: flex-end;
+  align-items: center;
+  border-top: 1px solid var(--border);
+  padding-inline: 4px;
+  font-size: 13px;
+  color: var(--muted);
+}
+
+.tools :deep(button[data-state="open"]) {
+  background: var(--soft);
+  color: var(--accent);
+}
+
 .separator {
   height: 18px;
   border-left: 1px solid var(--border);
   margin-inline: 4px;
 }
+
+@container (width < 540px) {
+  .comparison :deep(.toolbar-button) {
+    min-width: 0;
+    width: var(--control-size);
+    padding-inline: 3px;
+  }
+}
+
+dt code { font-size: 13px; }
+dd span { display: block; }
 
 .refresh {
   position: relative;

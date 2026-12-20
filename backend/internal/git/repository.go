@@ -152,12 +152,18 @@ func previewHead(gitDir string) head {
 		}
 		return head{Branch: name}
 	}
-	if len(line) == 40 || len(line) == 64 {
-		if _, err := hex.DecodeString(line); err == nil {
-			return head{Commit: line}
-		}
+	if validObjectID(line) {
+		return head{Commit: line}
 	}
 	return head{}
+}
+
+func validObjectID(id string) bool {
+	if len(id) != 40 && len(id) != 64 {
+		return false
+	}
+	_, err := hex.DecodeString(id)
+	return err == nil
 }
 
 func inspect(path string, trusted directories) repository {

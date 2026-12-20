@@ -2,12 +2,13 @@ import { computed, onScopeDispose, proxyRefs, shallowRef, useId, watch, type Ref
 
 import type { DirectoryEntry } from '../api/directory'
 import { readFile } from '../api/file'
-import { readDiff, type Comparison, type DiffScope } from '../api/git'
+import { readBlob, readDiff, type Comparison } from '../api/git'
 import { onLoginDismissed, session } from '../auth/session'
 import { displayPath, type Location } from '../files/directory'
 import { useNotices } from '../notices'
 import { preference } from '../preferences'
-import { fileError, type ReadingPage, type Source } from '../reader/reader'
+import { expanded, expand, originalLines, refreshContext } from '../reader/context'
+import { fileError, type DiffPage, type Expansion, type ReadingPage } from '../reader/reader'
 import { tabKey, useTabGroups, type CloseTabs, type ReadingTab, type SavedTab, type TabGroup } from './tabs'
 
 export const tabLimit = preference('porthole.reader.tabLimit', saved => {
@@ -24,15 +25,13 @@ type OpenFile = { path: string; root?: string; scope?: never; item?: DirectoryEn
   | { from: 'navigation'; opened: () => void }
 )
 
-type OpenDiff = OpenAction & {
-  from: 'changes'
-  root: string
-  repositoryPath: string
-  scope: DiffScope
-  path: string
-  retrying?: boolean
+type OpenDiff = Pick<DiffPage, 'root' | 'repositoryPath' | 'scope' | 'path'> & {
   failed: (reason: string) => void
-}
+} & (
+  | { from: 'changes' | 'review'; retrying?: boolean; order: DiffPage['order'] } & OpenAction
+  | { from: 'context'; range: Expansion; retrying?: never }
+  | { from: 'refresh' }
+)
 
 function sameComparison(a: Comparison, b: Comparison) {
   return a.kind === b.kind && (['old', 'new'] as const).every(side => {
@@ -62,7 +61,7 @@ export function useReadingPanes(
     const noticeKey = 'open-file-' + useId()
     const navigationKey = noticeKey + '-navigation'
     const pending = shallowRef<OpenFile | OpenDiff>()
-    const refreshed = shallowRef<Source>()
+    const refreshed = shallowRef<ReadingPage>()
     let refreshTimer: number | undefined
     const recentFailure = shallowRef<{ path: string; message: string }>()
 
@@ -97,10 +96,96 @@ export function useReadingPanes(
     }
     onScopeDispose(cancel)
 
+    function confirmRefresh(page: ReadingPage) {
+      refreshed.value = page
+      refreshTimer = window.setTimeout(() => { refreshed.value = undefined }, 800)
+    }
+
     function open(request: OpenFile | OpenDiff) {
-      if (pending.value?.from === request.from && tabKey(pending.value) === tabKey(request)) return
+      const current = pending.value
+      if (current?.from === request.from && tabKey(current) === tabKey(request)) {
+        // The same bytes may be wanted for a different range or review order.
+        if (current.scope && request.scope) Object.assign(current, request)
+        return
+      }
       cancel()
       pending.value = request
+    }
+
+    async function loadDiff(request: OpenDiff, signal: AbortSignal) {
+      const { root, scope, path, repositoryPath } = request
+      const key = tabKey(request)
+      const repo = { path: repositoryPath, root }
+      const active = () => !signal.aborted && pending.value === request
+
+      function fail(reason: string, fallback: string) {
+        if (reason === 'unauthenticated') return session.expire()
+        pending.value = undefined
+        request.failed(reason)
+        const message = reason === 'readFailed' ? fallback : 'git.error.' + reason
+        if (request.from === 'context') {
+          const page = group.find(key)?.source
+          if (reason === 'readFailed' && page?.scope && !page.refreshError) page.refreshError = message
+          else notices.show(noticeKey, { message, path: displayPath(path) })
+          return
+        }
+        if (request.from === 'refresh') {
+          const page = group.find(key)?.source
+          if (page?.scope) page.refreshError = message
+          return
+        }
+        notices.show(noticeKey, {
+          path: displayPath(path), message, resolved: request.resolved,
+          retry: reason === 'gone' || reason === 'untrusted' ? undefined : request.retry,
+        })
+      }
+
+      if (request.from === 'context') {
+        const page = group.find(key)?.source
+        if (!page?.scope) return cancel()
+        const result = await readBlob(repo, page.content.old.id!, signal)
+        if (!active()) return
+        if (typeof result === 'string') return fail(result, 'git.diff.originalUnavailable')
+        pending.value = undefined
+        page.context = expand(originalLines(result.text), request.range)
+        if (page.refreshError === 'git.diff.originalUnavailable') page.refreshError = undefined
+        return
+      }
+
+      const current = group.active?.source
+      const base = request.from === 'refresh' && current?.scope && expanded(current.context)
+        ? current.content.old.id : undefined
+      const response = await readDiff(repo, scope, path, signal, base)
+      if (!active()) return
+      if (typeof response === 'string') return fail(response, 'git.error.diffFailed')
+      const { content: result, context } = response
+      const tab = group.find(key)
+      const page = tab?.source.scope ? tab.source : undefined
+      const unchanged = page && sameComparison(page.content, result)
+      if (request.from === 'refresh') {
+        if (!page) return cancel()
+        if (!unchanged) {
+          page.context = refreshContext(page, result, context)
+          page.content = result
+          page.position = undefined
+        }
+        pending.value = undefined
+        page.refreshError = undefined
+        confirmRefresh(page)
+        return
+      }
+
+      pending.value = undefined
+      const { order } = request
+      if (tab && page && unchanged) {
+        page.order = order
+        page.repositoryPath = repositoryPath
+        page.refreshError = undefined
+        group.activate(tab)
+      } else {
+        group.show({ root, repositoryPath, path, scope, order, content: result })
+      }
+      request.opened(target.value.group === group)
     }
 
     onLoginDismissed(() => { pending.value = undefined })
@@ -116,29 +201,7 @@ export function useReadingPanes(
       onCleanup(() => controller.abort())
       const { signal } = controller
       try {
-        if (from === 'changes') {
-          const { root, scope, repositoryPath } = request
-          const result = await readDiff({ path: repositoryPath, root }, scope, path, signal)
-          if (signal.aborted || pending.value !== request) return
-          if (result === 'unauthenticated') return session.expire()
-          pending.value = undefined
-          if (typeof result === 'string') {
-            request.failed(result)
-            return notices.show(noticeKey, {
-              path: displayPath(path), message: 'git.error.' + (result === 'readFailed' ? 'diffFailed' : result),
-              retry: result === 'gone' || result === 'untrusted' ? undefined : request.retry,
-              resolved: request.resolved,
-            })
-          }
-          const tab = group.find(key)
-          if (tab?.source.scope && sameComparison(tab.source.content, result)) {
-            group.activate(tab)
-          } else {
-            group.show({ root, repositoryPath, path, scope, content: result })
-          }
-          request.opened(target.value.group === group)
-          return
-        }
+        if (request.scope) return await loadDiff(request, signal)
 
         const tab = group.find(key)
         const previous = tab && !tab.source.scope ? tab.source : undefined
@@ -161,8 +224,7 @@ export function useReadingPanes(
             previous.content = content
             previous.refreshError = undefined
             if (from === 'resume') return
-            refreshed.value = previous
-            refreshTimer = window.setTimeout(() => { refreshed.value = undefined }, 800)
+            confirmRefresh(previous)
           } else {
             group.show({ content, root: request.root, path, item: request.item, position: previous?.position })
             request.opened(target.value.group === group)

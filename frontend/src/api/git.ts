@@ -155,18 +155,39 @@ export interface Comparison {
   }[]
 }
 
-export async function readDiff({ path, root }: Pick<Repository, 'path' | 'root'>, scope: DiffScope, file: string, signal: AbortSignal) {
+export async function readDiff(
+  { path, root }: Pick<Repository, 'path' | 'root'>, scope: DiffScope, file: string,
+  signal: AbortSignal, contextBase?: string,
+) {
   try {
     // Like file reads, a large patch may keep downloading beyond the metadata timeout.
-    const response = await fetch('/api/git/diff?' + new URLSearchParams({ path, root, scope, file }), {
+    const params = new URLSearchParams({ path, root, scope, file })
+    if (contextBase) params.set('contextBase', contextBase)
+    const response = await fetch('/api/git/diff?' + params, {
       cache: 'no-store', redirect: 'manual', signal,
     })
     if (response.status === 410) return 'gone'
     if (!response.ok) return await readError(response)
-    const result: Comparison = await response.json()
-    return result?.old && result.new && Array.isArray(result.hunks) ? result : 'unavailable'
+    const { context, ...content }: Comparison & { context?: string } = await response.json()
+    return content.old && content.new && Array.isArray(content.hunks) ? { content, context } : 'unavailable'
   } catch (error) {
     return error instanceof SyntaxError ? 'unavailable' : 'connection'
+  }
+}
+
+// Temporary until streaming reads are available. Fetch one whole old blob
+// at first expansion, then reveal further unchanged lines locally.
+export async function readBlob({ path, root }: Pick<Repository, 'path' | 'root'>, id: string, signal: AbortSignal) {
+  try {
+    const response = await fetch('/api/git/blob?' + new URLSearchParams({ path, root, id }), {
+      cache: 'no-store', redirect: 'manual', signal,
+    })
+    if (!response.ok) return await readError(response)
+    if (!response.headers.get('Content-Type')?.startsWith('text/plain')) return 'unavailable'
+    const text = new TextDecoder('utf-8', { ignoreBOM: true }).decode(await response.arrayBuffer())
+    return { text }
+  } catch {
+    return 'connection'
   }
 }
 
