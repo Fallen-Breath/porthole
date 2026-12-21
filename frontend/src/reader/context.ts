@@ -1,7 +1,7 @@
 import { diffArrays } from 'diff'
 
 import type { Comparison } from '../api/git'
-import type { DiffContext, DiffPage, Expansion } from './reader'
+import type { DiffBookmark, DiffContext, DiffPage, Expansion } from './reader'
 
 export function originalLines(text: string) {
   // Preserve CRLF and a missing final newline when inserting context.
@@ -14,6 +14,36 @@ export function hasContext(diff: Comparison) {
 
 export function expanded(context?: DiffContext) {
   return context?.shown === 'all' || !!context?.shown?.includes(1)
+}
+
+// Record runs of expanded old lines, independent of the rendered patch and its gaps.
+export function bookmark(page: DiffPage, position = page.position): DiffBookmark {
+  const { old, new: next } = page.content
+  const result: DiffBookmark = { old, new: next }
+  if (position) {
+    const { editor, ...point } = position
+    result.position = point
+  }
+  const shown = page.context?.shown
+  if (shown === 'all') result.shown = shown
+  else if (shown) {
+    const ranges: [number, number][] = []
+    for (let i = shown.indexOf(1); i >= 0;) {
+      const end = shown.indexOf(0, i)
+      ranges.push([i, end < 0 ? shown.length : end])
+      if (end < 0) break
+      i = shown.indexOf(1, end)
+    }
+    if (ranges.length) result.shown = ranges
+  }
+  return result
+}
+
+export function restoreContext(lines: string[], ranges: DiffBookmark['shown']): DiffContext {
+  if (!ranges || ranges === 'all') return { lines, shown: ranges }
+  const shown = new Uint8Array(lines.length)
+  for (const [first, end] of ranges) shown.fill(1, first, end)
+  return { lines, shown }
 }
 
 export function expand(lines: string[], range: Expansion, previous?: DiffContext): DiffContext {

@@ -7,8 +7,9 @@ import { computed, nextTick, ref, useTemplateRef } from 'vue'
 import { useI18n } from 'vue-i18n'
 
 import type { DirectoryEntry } from '../api/directory'
+import type { DiffScope } from '../api/git'
 import { copyText } from '../clipboard'
-import { fileLink } from '../router/links'
+import { diffLink, fileLink } from '../router/links'
 import { absolutePath, displayPath, isFolder, missingLinkTarget, type Location } from './directory'
 import { formatSize } from './display'
 import { useDownload } from './download'
@@ -18,6 +19,7 @@ const props = defineProps<{
   anchor?: DOMRect
   canSplit?: boolean
   versioned?: boolean
+  diff?: Location & { scope: DiffScope }
   item?: DirectoryEntry
   mark?: { kind: string; label: string }
   location: Location
@@ -39,10 +41,12 @@ const paths = [
   { kind: 'relative', icon: FolderTree, value: props.location.path },
 ]
 if (props.item?.link?.target) paths.push({ kind: 'target', icon: FileSymlink, value: props.item.link.target })
-const url = computed(() => diskFile.value ? fileLink(props.location) : '')
+const url = computed(() => props.diff ? diffLink(props.diff) : diskFile.value ? fileLink(props.location) : '')
 const copies = computed(() => {
   const items = paths.map(item => ({ ...item, preview: displayPath(item.value) }))
-  if (url.value) {
+  if (props.diff) {
+    items.push({ kind: 'diffLink', icon: Link, value: url.value, preview: t('git.' + props.diff.scope) })
+  } else if (url.value) {
     const preview = decodeURI(url.value.replace(/\/\/.*&file=/, '//…&file='))
     items.push({ kind: 'fileLink', icon: Link, value: url.value, preview: displayPath(preview) })
   }
@@ -101,7 +105,7 @@ async function copy(kind: string, value: string) {
     <h3 class="copy-title">{{ t('files.copy.title') }}</h3>
     <button v-for="{ kind, icon, value, preview } in copies" :key="kind" class="action"
             :aria-label="t('files.copy.action', { item: t('files.copy.' + kind) })"
-            :title="kind === 'fileLink' ? value : preview" @click="copy(kind, value)">
+            :title="kind === 'fileLink' || kind === 'diffLink' ? value : preview" @click="copy(kind, value)">
       <Check v-if="copied === kind" :size="17" class="text-(--accent)" />
       <component :is="icon" v-else :size="17" />
       <span>{{ t('files.copy.' + kind) }}</span>

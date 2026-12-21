@@ -14,7 +14,7 @@ import DiffSources from './DiffSources.vue'
 import { expand, hasContext } from './context'
 import { contextChanges, diffDocument, diffPath } from './diff'
 import { editorSnapshot, mapReadingPosition, readOnly, snapshotScroll } from './editor'
-import { diffWrap, sideMode, sideSource, type DiffPage, type Expansion, type SourceChoice } from './reader'
+import { diffWrap, sideMode, sideSource, type DiffPage, type DiffPoint, type Expansion, type SourceChoice } from './reader'
 import { detectLanguage, highlighting } from './syntax'
 import './editor.css'
 
@@ -133,7 +133,24 @@ function translations() {
 }
 
 function snapshot() {
-  if (view) return { ...editorSnapshot(view), side: selectedSide }
+  if (!view) return
+  const editor = editorSnapshot(view)
+  const point = (offset: number) => {
+    const line = patch.doc.lineAt(offset)
+    // A terminal newline adds an empty editor line without a Git line number.
+    const row = patch.rows[line.number - 1] ?? patch.rows.at(-1)!
+    return { old: row.old, next: row.next, column: Math.min(offset - row.from, row.text.length) }
+  }
+  return {
+    editor, side: selectedSide, cursor: point(editor.selection.main.head),
+    top: point(editor.firstVisible), left: view.scrollDOM.scrollLeft,
+  }
+}
+
+function offset(point: DiffPoint) {
+  const key = point.old ? 'old' : 'next'
+  const row = patch.rows.find(row => row[key] >= point[key]) ?? patch.rows.at(-1)!
+  return row.from + Math.min(row.text.length, point.column)
 }
 
 defineExpose({ page: computed(() => props.page), snapshot, expandable, full, show, collapse })
@@ -152,9 +169,11 @@ async function open(refresh = false) {
   patch = diffDocument(page.content, page.context, choose)
   selectedSide = initial?.side
   full.value = !patch.gaps.length
-  let selection = initial?.selection
-  let scrollTo = initial && snapshotScroll(initial, diffWrap.value ? parent.clientWidth : 0)
-  let left = 0
+  const cursor = initial && offset(initial.cursor)
+  let selection = initial?.editor?.selection ?? (cursor === undefined ? undefined : { anchor: cursor })
+  let scrollTo = initial?.editor ? snapshotScroll(initial.editor, diffWrap.value ? parent.clientWidth : 0)
+    : initial && EditorView.scrollIntoView(offset(initial.top), { y: 'start', yMargin: 0 })
+  let left = initial?.left ?? 0
   if (refresh && view) {
     const box = view.scrollDOM.getBoundingClientRect()
     const position = mapReadingPosition(view.state.doc.toString(), patch.doc, {
@@ -177,7 +196,7 @@ async function open(refresh = false) {
       }),
       keymap.of([{ key: 'F4', run: chooseAtCursor }, { key: 'Enter', run: chooseAtCursor }, ...standardKeymap]),
       labels.of(translations()),
-      destination.of(initial?.side ? mark(patch.doc.lineAt(initial.selection.main.head).from) : []),
+      destination.of(initial?.side ? mark(patch.doc.lineAt(cursor!).from) : []),
       wrapping.of(diffWrap.value ? EditorView.lineWrapping : []),
       content.of(patch.extensions),
       highlighting,
@@ -265,7 +284,7 @@ onBeforeUnmount(() => {
               @click="jump(1)"><ArrowDown :size="17" /></button>
     </div>
   </header>
-  <p v-if="access !== 'trusted'" class="access" role="status">
+  <p v-if="access && access !== 'trusted'" class="access" role="status">
     {{ t(access === 'untrusted' ? 'git.error.untrusted' : 'git.error.metadata') }}
   </p>
   <p v-else-if="page.refreshError" class="access" role="status">

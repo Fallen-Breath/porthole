@@ -1,19 +1,21 @@
 import { inject, onScopeDispose, provide, type InjectionKey } from 'vue'
 import { useRouter } from 'vue-router'
 
+import type { ReviewFilter } from '../git/changeRows'
 import type { ViewPosition } from '../reader/editor'
-import type { DiffBookmark, DiffPage, Source } from '../reader/reader'
-import { linkedFile, type FileLink } from './links'
+import type { DiffBookmark, DiffTarget, Source } from '../reader/reader'
+import { linkedFile, linkedGit, type FileLink, type GitLink } from './links'
 
 const visitSchemaVersion = 1
 
 type Destination =
   | { kind: 'directory'; path: string }
+  | { kind: 'changes' }
   | { kind: 'file'; pane: number; position?: ViewPosition } & Pick<Source, 'root' | 'path' | 'version'>
-  | { kind: 'diff'; pane: number } & Pick<DiffPage, 'root' | 'repositoryPath' | 'scope' | 'path'>
+  | { kind: 'diff'; pane: number; filter?: ReviewFilter } & DiffTarget
 
 export type Visit = Destination & { step: number }
-export type Arrival = { root: string; file?: FileLink; visit?: Visit }
+export type Arrival = { root: string; file?: FileLink; git?: GitLink; visit?: Visit }
 
 const beforeRestore: InjectionKey<Set<() => void>> = Symbol()
 
@@ -33,13 +35,14 @@ export function useAddress(open: (address: Arrival | undefined, delta: number) =
 
   function read(url: string, delta: number) {
     const query = router.resolve(url).query
-    const file = linkedFile(query)
-    const home = query.folder === undefined && !file
+    const git = linkedGit(query)
+    const file = git ? undefined : linkedFile(query)
+    const home = query.folder === undefined && !file && !git
     const root = typeof query.folder === 'string' ? query.folder : ''
     const entry = history.state.visit as (Visit & { schemaVersion: number }) | undefined
-    const visit = !file && entry?.schemaVersion === visitSchemaVersion ? entry : undefined
+    const visit = !file && !git && entry?.schemaVersion === visitSchemaVersion ? entry : undefined
     incomingLink = !home && !visit
-    open(home ? undefined : { root, file, visit }, delta)
+    open(home ? undefined : { root, file, git, visit }, delta)
   }
 
   // The URL can stay identical across many visits. Listen to traversal, not URL changes.
@@ -64,8 +67,10 @@ export function useAddress(open: (address: Arrival | undefined, delta: number) =
   }
 }
 
+type Origin = { panel: 'files' | 'changes' | 'recent'; step?: number }
+
 type Bookmark = {
-  origin?: number | 'recent' | 'changes'
+  origin?: Origin
   position?: ViewPosition
   diff?: DiffBookmark
   list?: { path: string; cursor: string; offset: number }
@@ -97,8 +102,7 @@ export function useNavigation(
     return {
       position: router.options.history.state.position as number,
       step, last, arrived: !!displayed,
-      // Editor snapshots belong to the live workspace, not browser storage.
-      bookmarks: Array.from(bookmarks, ([id, { diff, ...rest }]) => [id, rest]),
+      bookmarks: [...bookmarks],
     }
   }
 
@@ -111,14 +115,18 @@ export function useNavigation(
     return true
   }
 
-  function record(target: Destination, from?: 'files' | 'recent' | 'changes') {
-    const origin = displayed?.kind === 'directory' ? displayed.step : displayed && bookmarks.get(displayed.step)?.origin
+  function record(target: Destination, from?: Origin['panel']) {
+    // A wide sidebar can change without adding a visit. Reuse a step only
+    // if it leads to the panel the reader actually came from.
+    let origin = displayed && bookmarks.get(displayed.step)?.origin
+    if (displayed?.kind === 'directory') origin = { panel: 'files', step: displayed.step }
+    if (displayed?.kind === 'changes') origin = { panel: 'changes', step: displayed.step }
+    if (from && origin?.panel !== from) origin = { panel: from }
     step++
     for (let i = step; i <= last; i++) bookmarks.delete(i)
     last = step
     displayed = { ...target, step }
-    const source = from === 'files' ? (typeof origin === 'number' ? origin : undefined) : from ?? origin
-    bookmarks.set(step, target.kind === 'directory' ? {} : { origin: source })
+    bookmarks.set(step, target.kind === 'directory' || target.kind === 'changes' ? {} : { origin })
     write(displayed)
   }
 

@@ -1,14 +1,16 @@
 <script setup lang="ts">
 import { ListFilter, X } from '@lucide/vue'
 import { defaultRangeExtractor, useVirtualizer, type Range } from '@tanstack/vue-virtual'
-import { computed, nextTick, ref, shallowReactive, useId, useTemplateRef, watch, watchPostEffect } from 'vue'
+import { computed, nextTick, ref, useId, useTemplateRef, watch, watchPostEffect } from 'vue'
 import { useI18n } from 'vue-i18n'
 
 import type { Repository } from '../api/git'
 import { displayPath } from '../files/directory'
 import { compactDensity } from '../preferences'
 import ChangeEntry from './ChangeEntry.vue'
-import { changeRows, diffScope, type ChangeRow, type ChangeTarget, type DiffEntry, type ReviewOrder } from './changeRows'
+import {
+  changeRows, comparisons, diffScope, newReview, type ChangeRow, type ChangeTarget, type ListSnapshot, type ReviewOrder,
+} from './changeRows'
 import type { WorkspaceStatus } from './status'
 
 const props = defineProps<{
@@ -17,13 +19,15 @@ const props = defineProps<{
   status?: WorkspaceStatus
   clean: boolean
   loading: boolean
+  initial?: ListSnapshot
 }>()
 const emit = defineEmits<{ open: [repository: Repository, target: ChangeTarget] }>()
 const { t } = useI18n()
-const grouped = ref(true)
-const query = ref('')
-const filtering = ref(false)
-const local = ref(false)
+const initial = props.initial
+const grouped = ref(initial?.grouped ?? true)
+const query = ref(initial?.query ?? '')
+const filtering = ref(!!query.value)
+const local = ref(initial?.local ?? false)
 const subfolder = computed(() => {
   const root = props.repository.root
   const prefix = root === '/' ? '/' : root + '/'
@@ -31,12 +35,12 @@ const subfolder = computed(() => {
 })
 const prefix = computed(() => local.value && subfolder.value ? subfolder.value + '/' : '')
 const filtered = computed(() => !!(query.value || prefix.value))
-const collapsed = ref(new Set<string>())
+const collapsed = ref(new Set(initial?.collapsed))
 const model = computed(() => props.status
   ? changeRows(props.status, grouped.value, query.value, prefix.value, collapsed.value)
   : { rows: [], count: 0 })
 const rows = computed(() => model.value.rows)
-const cursor = ref('')
+const cursor = ref(initial?.cursor ?? '')
 const active = computed(() => cursor.value ? rows.value.findIndex(row => row.key === cursor.value) : -1)
 const id = useId()
 const viewport = useTemplateRef('viewport')
@@ -47,6 +51,16 @@ const tree = useTemplateRef('tree')
 const margin = ref(0)
 const sticky = ref(0)
 const rowHeight = computed(() => compactDensity.value ? 36 : 48)
+
+let offset = initial?.offset ?? 0
+defineExpose({
+  snapshot(): ListSnapshot {
+    return {
+      grouped: grouped.value, query: query.value, local: local.value,
+      collapsed: [...collapsed.value], cursor: cursor.value, offset: offset || viewport.value?.scrollTop || 0,
+    }
+  },
+})
 
 // The repository details and the tree share one scroll area, including on short screens.
 watchPostEffect(cleanup => {
@@ -84,7 +98,14 @@ const visible = computed(() => list.value.getVirtualItems().map(slot => ({
 })))
 
 watch(rowHeight, () => list.value.measure())
+watch(() => props.status?.updated, updated => {
+  if (updated && offset && viewport.value) {
+    viewport.value.scrollTop = offset
+    offset = 0
+  }
+}, { flush: 'post' })
 watch([query, prefix, grouped], () => {
+  offset = 0
   cursor.value = ''
   if (viewport.value) viewport.value.scrollTop = Math.min(viewport.value.scrollTop, intro.value!.offsetHeight)
 })
@@ -114,20 +135,12 @@ function reviewOrder() {
   if (order) return order
   const status = props.status!
   const filters = [grouped.value, query.value, prefix.value] as const
-  const review = shallowReactive<ReviewOrder>({
-    entries: [], gone: shallowReactive(new Set<DiffEntry>()), incomplete: status.incomplete,
-  })
+  const review = newReview({ query: query.value, prefix: prefix.value })
   const seen = new Set<string>()
   function append(next: WorkspaceStatus) {
     const current = grouped.value === filters[0] && query.value === filters[1] && prefix.value === filters[2]
     const all = current && !collapsed.value.size ? rows.value : changeRows(next, ...filters, new Set()).rows
-    const added = []
-    for (const row of all) {
-      const scope = diffScope(row)
-      if (!scope || seen.has(row.key)) continue
-      seen.add(row.key)
-      added.push({ path: row.path, scope })
-    }
+    const added = comparisons(all, seen)
     if (added.length) review.entries = review.entries.concat(added)
     review.incomplete = next.incomplete
   }
@@ -138,6 +151,7 @@ function reviewOrder() {
 }
 
 function choose(row: ChangeRow) {
+  offset = 0
   cursor.value = row.key
   tree.value?.focus({ preventScroll: true })
   if (row.expanded !== undefined) {

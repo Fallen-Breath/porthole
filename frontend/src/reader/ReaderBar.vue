@@ -98,7 +98,8 @@ const staleMessage = computed(() => file.value?.content && file.value.refreshErr
     </button>
   </footer>
 
-  <FileActions v-if="actions" :location="actionLocation" :versioned="!!diff || !!file?.version" :item="file?.item"
+  <FileActions v-if="actions" :location="actionLocation" :versioned="!!source.scope || !!file?.version" :item="file?.item"
+               :diff="source.scope ? source : undefined"
                :size="file?.content?.size" can-split :position="position"
                :anchor="actions.anchor" @close="actions = undefined" @split="emit('split')">
     <DiffSources v-if="diff && access === 'trusted'" :diff="diff" @open="actions = undefined; emit('open', $event)" />

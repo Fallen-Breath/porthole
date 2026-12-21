@@ -1,16 +1,19 @@
 import { onScopeDispose } from 'vue'
 
 import type { BrowserSnapshot } from './files/browser'
+import type { ListSnapshot } from './git/changeRows'
 import type { NavigationSnapshot } from './router/navigation'
 import type { Direction } from './tabs/layout'
 import type { SavedTab } from './tabs/tabs'
 
 const key = 'porthole.workspace'
-const schemaVersion = 1
+const schemaVersion = 2
 
 export interface WorkspaceSnapshot {
   root: string
   browser: BrowserSnapshot
+  sidebar: 'files' | 'changes'
+  repository?: { path: string; root: string; list?: ListSnapshot }
   navigation: NavigationSnapshot
   tabs: SavedTab[][]
   active: number

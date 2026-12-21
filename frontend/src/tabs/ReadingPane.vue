@@ -28,7 +28,7 @@ import TextTools from '../reader/TextTools.vue'
 import UnsupportedView from '../reader/UnsupportedView.vue'
 import type { ViewPosition } from '../reader/editor'
 import {
-  fileError, versionLabel, type DiffPage, type Expansion, type ReadingPage, type ReadingTarget, type SourceChoice,
+  versionLabel, type DiffPage, type Expansion, type ReadingPage, type ReadingTarget, type SourceChoice,
 } from '../reader/reader'
 import OpenFiles from './OpenFiles.vue'
 import TabActions from './TabActions.vue'
@@ -58,7 +58,7 @@ const emit = defineEmits<{
   split: [source: ReadingPage]
   limit: [limit: number]
   locate: [path: string]
-  resume: [path: string]
+  resume: [file: ReadingPage]
   refresh: [file: ReadingPage]
   expand: [file: DiffPage, range: Expansion]
   review: [page: DiffPage, entry: DiffEntry]
@@ -69,7 +69,7 @@ const { t } = useI18n()
 const page = computed(() => props.group.active?.source)
 const file = computed(() => page.value?.scope ? undefined : page.value)
 const content = computed(() => file.value?.content)
-const diff = computed(() => page.value?.scope ? page.value : undefined)
+const diff = computed(() => page.value?.scope && page.value.content ? page.value : undefined)
 const tabBar = useTemplateRef('tabBar')
 const reader = useTemplateRef('reader')
 const comparison = useTemplateRef('comparison')
@@ -100,7 +100,8 @@ function closeTab(tab: ReadingTab, mode: CloseTabs = 'one') {
 function openInOtherPane(tab: ReadingTab) {
   const source = tab.source
   const active = tab === props.group.active
-  if (source.scope) {
+  if (source.scope && !source.content) emit('split', source)
+  else if (source.scope) {
     const position = active ? comparison.value?.snapshot() ?? source.position : source.position
     emit('split', { ...source, position })
   } else {
@@ -139,7 +140,7 @@ watch(() => props.group.tabs, tabs => {
       <div v-if="file?.version" class="source-version">
         <span class="diff-scope">{{ versionLabel(file.version, t) }}</span>
       </div>
-      <div v-if="file?.version && access !== 'trusted'" class="access" role="status">
+      <div v-if="file?.version && content && access && access !== 'trusted'" class="access" role="status">
         {{ t(access === 'untrusted' ? 'git.error.untrusted' : 'git.error.metadata') }}
       </div>
       <component v-if="diff && views" :is="views.DiffView" ref="comparison" :page="diff" :access="access"
@@ -158,8 +159,8 @@ watch(() => props.group.tabs, tabs => {
         <LoaderCircle class="animate-spin" :size="20" />
       </div>
       <div v-else class="folder-error m-auto justify-center text-center">
-        <span v-if="file?.refreshError" role="alert">{{ t(fileError(file.refreshError)) }}</span>
-        <button @click="emit('resume', page.path)">
+        <span v-if="group.active?.loadError" role="alert">{{ t(group.active.loadError) }}</span>
+        <button @click="emit('resume', page)">
           {{ t(session.state === 'expired' ? 'auth.signInAgain' : 'common.retry') }}
         </button>
       </div>

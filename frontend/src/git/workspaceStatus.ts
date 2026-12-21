@@ -6,8 +6,8 @@ import { addChanges, changeCount, newStatus, type ChangeCount, type WorkspaceSta
 export function useWorkspaceStatus(
   selected: Ref<Repository | undefined>,
   ready: Ref<boolean>,
-  update: (repo: Repository) => void,
   failed: (reason: string) => void,
+  update?: (repo: Repository) => void,
 ) {
   const status = shallowRef<WorkspaceStatus>()
   const summary = computed(() => status.value && changeCount(status.value))
@@ -30,7 +30,7 @@ export function useWorkspaceStatus(
   watch(inputs, async ([path, root, allowed, active], [oldPath, oldRoot, wasTrusted], cleanup) => {
     if (path !== oldPath || root !== oldRoot) {
       // Only the picker needs a count after leaving a worktree.
-      if (oldRoot && wasTrusted && summary.value) counts.set(oldRoot, summary.value)
+      if (update && oldRoot && wasTrusted && summary.value) counts.set(oldRoot, summary.value)
       if (root) counts.delete(root)
       status.value = undefined
       error.value = ''
@@ -69,7 +69,7 @@ export function useWorkspaceStatus(
     next.updated = Date.now()
     status.value = next
     error.value = ''
-    update({ ...selected.value!, branch: next.head.branch, commit: next.head.commit })
+    update?.({ ...selected.value!, branch: next.head.branch, commit: next.head.commit })
   })
 
   return { status, summary, countFor, error, reading, retry }

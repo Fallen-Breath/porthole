@@ -2,20 +2,25 @@
 import {
   ChevronDown, FolderGit2, GitBranch, GitCommitHorizontal, LoaderCircle, RefreshCw, ShieldQuestionMark,
 } from '@lucide/vue'
-import { computed, ref, shallowRef, watch } from 'vue'
+import { computed, ref, shallowRef, useTemplateRef, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
 
 import type { Head, Repository, TrustStatus } from '../api/git'
+import { session } from '../auth/session'
 import { displayPath } from '../files/directory'
 import { modifiedDate } from '../files/display'
 import ChangeList from './ChangeList.vue'
-import type { ChangeTarget } from './changeRows'
+import type { ChangeTarget, ListSnapshot } from './changeRows'
 import OwnershipDialog from './OwnershipDialog.vue'
 import type { useRepositories } from './repositories'
 import type { ChangeCount } from './status'
 import TrustDialog from './TrustDialog.vue'
 
-const props = defineProps<{ git: ReturnType<typeof useRepositories>; visible: boolean }>()
+const props = defineProps<{
+  git: ReturnType<typeof useRepositories>
+  visible: boolean
+  initial?: { root: string; list?: ListSnapshot }
+}>()
 const emit = defineEmits<{ open: [repository: Repository, target: ChangeTarget] }>()
 const { t } = useI18n()
 const {
@@ -25,7 +30,18 @@ const {
 const { status, summary, countFor, error: statusError, reading, retry } = workspace
 
 const choosing = ref(false)
-const dialog = shallowRef<{ repository?: Repository }>()
+const list = useTemplateRef('list')
+const initial = shallowRef(props.initial)
+watch(() => selected.value?.root, root => {
+  if (root && root !== initial.value?.root) initial.value = undefined
+})
+const dialog = shallowRef<{ repository?: Repository; after?: (repo?: Repository) => void }>()
+defineExpose({
+  snapshot: () => list.value?.snapshot() ?? initial.value?.list,
+  requestTrust(repository: Repository, after: (repo?: Repository) => void) {
+    dialog.value = { repository, after }
+  },
+})
 const exception = shallowRef<Repository>()
 const current = computed(() => selected.value?.access === 'untrusted' && !status.value ? undefined : selected.value)
 const groups = computed(() => [
@@ -90,7 +106,16 @@ function choose(repo: Repository) {
 
 function trustSaved(result: TrustStatus) {
   saved(result)
-  if (result.repository) choosing.value = false
+  if (result.repository) {
+    choosing.value = false
+    closeDialog(result.repository)
+  }
+}
+
+function closeDialog(repo?: Repository) {
+  const after = dialog.value?.after
+  dialog.value = undefined
+  after?.(repo)
 }
 </script>
 
@@ -164,7 +189,7 @@ function trustSaved(result: TrustStatus) {
             </li>
           </ul>
         </template>
-        <div v-if="!repositoryCount && !failed && !incomplete" class="empty">
+        <div v-if="!repositoryCount && !failed && !incomplete && session.state !== 'expired'" class="empty">
           <LoaderCircle v-if="scanning" :size="20" class="animate-spin" />
           <template v-else>
             <FolderGit2 :size="32" />
@@ -174,7 +199,8 @@ function trustSaved(result: TrustStatus) {
         </div>
       </div>
 
-      <ChangeList v-if="current" :key="current.root" class="content" :class="{ concealed: choosing }"
+      <ChangeList v-if="current" ref="list" :key="current.root" class="content" :class="{ concealed: choosing }"
+                  :initial="initial?.root === current.root ? initial?.list : undefined"
                   :repository="current" :folder="actualFolder" :status="status" :clean="clean"
                   :loading="reading && !status?.updated" @open="(repo, target) => emit('open', repo, target)">
         <template v-if="summary" #count="{ matches }">
@@ -203,7 +229,7 @@ function trustSaved(result: TrustStatus) {
     </div>
 
     <TrustDialog v-if="dialog" :repository="dialog.repository" :directories="directories"
-                 @close="dialog = undefined" @saved="trustSaved" />
+                 @close="closeDialog()" @saved="trustSaved" />
     <OwnershipDialog v-if="exception" :repository="exception" @close="exception = undefined"
                      @saved="exception = undefined; retry()" />
   </section>

@@ -21,7 +21,7 @@ const emit = defineEmits<{ review: [entry: DiffEntry] }>()
 const { t } = useI18n()
 const diff = computed(() => props.page.content)
 const hasExpanded = computed(() => expanded(props.page.context))
-const entries = computed(() => props.page.order.entries)
+const entries = computed(() => props.page.order?.entries ?? [])
 const index = computed(() => entries.value.findIndex(entry =>
   entry.scope === props.page.scope && entry.path === props.page.path))
 const previous = computed(() => adjacent(-1))
@@ -29,8 +29,9 @@ const next = computed(() => adjacent(1))
 const folder = computed(() => displayPath(props.page.repositoryPath.split('/').pop() || '/'))
 
 function adjacent(step: number) {
+  if (index.value < 0) return
   let i = index.value + step
-  while (entries.value[i] && props.page.order.gone.has(entries.value[i]!)) i += step
+  while (entries.value[i] && props.page.order!.gone.has(entries.value[i]!)) i += step
   return entries.value[i]
 }
 </script>
@@ -40,7 +41,7 @@ function adjacent(step: number) {
     <FolderGit2 :size="16" /><bdi>{{ folder }}</bdi>
     <bdi class="path">{{ diffPath(diff) }}</bdi>
   </div>
-  <div class="sequence">
+  <div v-if="page.order && index >= 0" class="sequence">
     <button class="toolbar-button" :disabled="!previous || access !== 'trusted'" :aria-label="t('git.diff.previous')"
             :title="t('git.diff.previous')" @click="emit('review', previous!)"><ChevronLeft :size="19" /></button>
     <span>{{ index + 1 }}/<wbr>{{ entries.length }}{{ page.order.incomplete ? '+' : '' }}</span>

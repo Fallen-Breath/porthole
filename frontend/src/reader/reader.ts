@@ -2,7 +2,7 @@ import type { DirectoryEntry } from '../api/directory'
 import type { FileContent, FileReadError, UnsupportedFile } from '../api/file'
 import type { Comparison, DiffScope, DiffSide } from '../api/git'
 import { absolutePath, relativePath } from '../files/directory'
-import type { ReviewOrder } from '../git/changeRows'
+import type { ReviewFilter, ReviewOrder } from '../git/changeRows'
 import { preference } from '../preferences'
 import type { EditorSnapshot, ReadingPosition, ViewPosition } from './editor'
 
@@ -34,17 +34,29 @@ export interface Source {
 
 export type SourceChoice = { side: 'old' | 'new'; line?: number; blob?: string }
 
-export interface DiffPage {
+export interface DiffTarget {
   root: string
   repositoryPath: string
   path: string
   scope: DiffScope
-  order: ReviewOrder
+}
+
+export interface DiffPage extends DiffTarget {
+  order?: ReviewOrder
   content: Comparison
   context?: DiffContext
-  position?: EditorSnapshot & { side?: SourceChoice['side'] }
+  position?: DiffPosition & { editor?: EditorSnapshot }
   refreshError?: string
 }
+
+export interface UnloadedDiff extends DiffTarget {
+  content?: never
+  filter?: ReviewFilter
+  bookmark?: DiffBookmark
+}
+
+export type DiffPoint = { old: number; next: number; column: number }
+export type DiffPosition = { cursor: DiffPoint; top: DiffPoint; left: number; side?: SourceChoice['side'] }
 
 export interface DiffContext {
   lines: string[]
@@ -52,13 +64,20 @@ export interface DiffContext {
 }
 
 export type DiffBookmark = Pick<Comparison, 'old' | 'new'> & {
-  position?: DiffPage['position']
-  shown?: DiffContext['shown']
+  position?: DiffPosition
+  shown?: 'all' | [number, number][]
 }
 
 export type Expansion = 'all' | { first: number; last: number }
 
-export type ReadingPage = Source | DiffPage
+export type DiffTab = DiffPage | UnloadedDiff
+export type ReadingPage = Source | DiffTab
+
+export function diffTarget(page: DiffTab) {
+  const { root, repositoryPath, scope, path } = page
+  const filter = page.content ? page.order?.filter : page.filter
+  return { root, repositoryPath, scope, path, filter }
+}
 
 export function tabLabel(page: ReadingPage, t: (key: string) => string) {
   if (page.scope) return t('git.' + page.scope)

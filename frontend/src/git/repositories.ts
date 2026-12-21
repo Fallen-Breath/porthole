@@ -6,7 +6,7 @@ import { absolutePath } from '../files/directory'
 import { markFor } from './status'
 import { useWorkspaceStatus } from './workspaceStatus'
 
-export function useRepositories(folder: string, paths: Ref<string[]>, visible: Ref<boolean>) {
+export function useRepositories(folder: string, paths: Ref<string[]>, visible: Ref<boolean>, initial?: string) {
   const actualFolder = ref(folder)
   const ready = computed(() => session.state === 'authenticated' || session.state === 'disabled')
   const repositories = shallowRef<Repository[]>([])
@@ -29,7 +29,7 @@ export function useRepositories(folder: string, paths: Ref<string[]>, visible: R
     if (error === 'changed' || error === 'untrusted') recheck.value++
   }
 
-  const workspace = useWorkspaceStatus(selected, ready, update, readFailed)
+  const workspace = useWorkspaceStatus(selected, ready, readFailed, update)
   const refreshing = computed(() =>
     !!scanning.value || workspace.reading.value || (!!trustError.value && checkingTrust.value),
   )
@@ -40,8 +40,11 @@ export function useRepositories(folder: string, paths: Ref<string[]>, visible: R
   }
 
   function accessFor(root: string) {
-    const repo = parent.value?.root === root ? parent.value : repositories.value.find(repo => repo.root === root)
-    return repo?.access ?? 'unavailable'
+    return repositoryFor(root)?.access ?? (scanning.value ? undefined : 'unavailable')
+  }
+
+  function repositoryFor(root: string) {
+    return parent.value?.root === root ? parent.value : repositories.value.find(repo => repo.root === root)
   }
 
   function update(repo: Repository) {
@@ -63,7 +66,7 @@ export function useRepositories(folder: string, paths: Ref<string[]>, visible: R
     const result = await discover(folder, folders, controller.signal)
     if (controller.signal.aborted) return
     scanning.value = undefined
-    if (result === 'unauthenticated') return session.expire()
+    if (result === 'unauthenticated') return readFailed(result)
     if (typeof result === 'string') {
       discoveryError.value = result
       return
@@ -83,6 +86,10 @@ export function useRepositories(folder: string, paths: Ref<string[]>, visible: R
       trustError.value = ''
     }
     incomplete.value = result.incomplete || (!full && incomplete.value)
+    if (initial) {
+      selection.value = initial
+      initial = undefined
+    }
     if (!selected.value) {
       selection.value = found.has(folder) ? folder : found.size === 1 ? repositories.value[0]!.path : ''
     }
@@ -211,6 +218,6 @@ export function useRepositories(folder: string, paths: Ref<string[]>, visible: R
 
   return {
     actualFolder, repositories, parent, select, selected, accessFor, scanning, discoveryError, incomplete, refresh, refreshing,
-    directories, saved, trustError, retryLookup, workspace, fileMark, readFailed,
+    directories, saved, trustError, retryLookup, workspace, fileMark, readFailed, ready, repositoryFor,
   }
 }

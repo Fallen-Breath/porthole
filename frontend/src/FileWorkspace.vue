@@ -3,13 +3,15 @@ import { ArrowLeft, BookOpen, Files, GitBranch, History, LoaderCircle, PanelLeft
 import {
   PopoverPortal, PopoverRoot, PopoverTrigger, SplitterGroup, SplitterPanel, SplitterResizeHandle,
 } from 'reka-ui'
-import { computed, nextTick, onMounted, onScopeDispose, ref, shallowReactive, useTemplateRef, watch, watchPostEffect } from 'vue'
+import {
+  computed, nextTick, onMounted, onScopeDispose, ref, shallowReactive, shallowRef, useTemplateRef, watch, watchPostEffect,
+} from 'vue'
 import { useI18n } from 'vue-i18n'
 
 import HistoryActions from './HistoryActions.vue'
 import type { DirectoryEntry } from './api/directory'
 import type { Repository } from './api/git'
-import { session } from './auth/session'
+import { onLoginDismissed, session } from './auth/session'
 import DirectoryList from './files/DirectoryList.vue'
 import FileOptions from './files/FileOptions.vue'
 import PathBar from './files/PathBar.vue'
@@ -20,14 +22,17 @@ import {
 } from './files/directory'
 import { view } from './files/listing'
 import ChangesPanel from './git/ChangesPanel.vue'
-import type { ChangeTarget, DiffEntry } from './git/changeRows'
+import { changeRows, comparisons, type ChangeTarget, type DiffEntry } from './git/changeRows'
 import { useRepositories } from './git/repositories'
+import { useWorkspaceStatus } from './git/workspaceStatus'
 import type { RecentFiles as FileHistory } from './history'
 import { useNotices } from './notices'
 import { PopoverContent } from './overlays'
+import { bookmark } from './reader/context'
 import type { ViewPosition } from './reader/editor'
 import {
-  localFile, type DiffBookmark, type DiffPage, type Expansion, type ReadingPage, type ReadingTarget, type Source, type SourceChoice,
+  diffTarget, localFile, type DiffBookmark, type DiffPage, type DiffTab, type Expansion, type ReadingPage, type ReadingTarget,
+  type Source, type SourceChoice,
 } from './reader/reader'
 import type { FileLink } from './router/links'
 import { useNavigation, type Arrival, type Visit } from './router/navigation'
@@ -36,15 +41,16 @@ import PaneLayout from './tabs/PaneLayout.vue'
 import ReadingPane from './tabs/ReadingPane.vue'
 import { usePaneLayout } from './tabs/layout'
 import { useReadingPanes } from './tabs/panes'
-import { tabKey, type CloseTabs, type ReadingTab } from './tabs/tabs'
+import { tabKey, type CloseTabs, type ReadingTab, type SavedTab } from './tabs/tabs'
 import { saveOnHide, type WorkspaceSnapshot } from './workspaceStorage'
 
 const props = defineProps<{ initial: Directory; recent: FileHistory; arrival?: Arrival; saved?: WorkspaceSnapshot }>()
 const emit = defineEmits<{ visit: [root: string, visit: Visit] }>()
 const { t } = useI18n()
 const root = props.initial.root
-const { visit, file } = props.arrival ?? {}
+const { visit, file, git: link } = props.arrival ?? {}
 const saved = props.saved
+const linkedDiff = shallowRef(link?.view === 'diff' ? link : undefined)
 const navigation = useNavigation(visit, saved?.navigation, target => emit('visit', root, target))
 const notices = useNotices()
 const {
@@ -56,7 +62,9 @@ const browser = useTemplateRef('browser')
 const panel = useTemplateRef('panel')
 const list = useTemplateRef('list')
 const page = ref<'browser' | 'source' | 'recent'>(navigation.displayed && saved?.reading ? 'source' : 'browser')
-const sidebar = ref<'files' | 'changes'>('files')
+const changesPanel = useTemplateRef('changesPanel')
+const sidebar = ref<'files' | 'changes'>(link?.view === 'diff' || link?.view === 'git' ? 'changes' : saved?.sidebar ??
+  (visit?.kind === 'changes' || visit?.kind === 'diff' || (visit?.kind === 'file' && visit.version) ? 'changes' : 'files'))
 const recentPopover = ref(false)
 const managing = ref(false)
 const width = ref(window.innerWidth)
@@ -98,12 +106,20 @@ const recentList = computed(() => ({
 const readingVisible = computed(() => wide.value || page.value === 'source')
 const changesVisible = computed(() => sidebar.value === 'changes' &&
   (wide.value ? !panel.value?.isCollapsed : page.value === 'browser'))
+const initialRepo = link?.view === 'diff' ? root : saved?.repository?.path ??
+  (visit?.kind === 'diff' ? visit.repositoryPath : visit?.kind === 'file' ? visit.version?.repositoryPath : undefined)
 const discoveryFolders = computed(() => {
-  // The empty path requests the root and its direct children. Only opened files add deeper paths.
+  // Include known nested repositories even when their original file tab is closed.
   const folders = ['']
+  function include(path?: string) {
+    const relative = path && relativePath(root, path)
+    if (relative?.includes('/')) folders.push(relative)
+  }
+  include(initialRepo)
   for (const pane of panes) {
     const file = pane.group.active?.source
     if (localFile(file) && file.path.includes('/')) folders.push(file.path.slice(0, file.path.lastIndexOf('/')))
+    else include(file?.scope ? file.repositoryPath : file?.version?.repositoryPath)
   }
   return folders
 })
@@ -113,7 +129,37 @@ function gitRoot(file?: ReadingPage) {
 
 const gitVisible = computed(() => changesVisible.value || (readingVisible.value &&
   panes.some(pane => (split.value || current.value === pane) && gitRoot(pane.group.active?.source))))
-const git = useRepositories(root, discoveryFolders, gitVisible)
+const git = useRepositories(root, discoveryFolders, gitVisible, initialRepo)
+
+// Only the active pane needs previous/next controls. Keep the original
+// filter even when the sidebar now shows a different list or repository.
+const pendingReview = computed(() => {
+  const file = source.value
+  if (readingVisible.value && file?.scope && file.content && file.order && !file.order.entries.length) return file
+})
+const otherRepo = computed(() => {
+  const root = pendingReview.value?.root
+  if (root && root !== git.selected.value?.root) return git.repositoryFor(root)
+})
+const otherStatus = useWorkspaceStatus(otherRepo, git.ready, git.readFailed)
+watch([pendingReview, () => (otherRepo.value ? otherStatus : git.workspace).status.value], ([diff, status]) => {
+  if (!diff?.order || !status?.updated || (otherRepo.value ?? git.selected.value)?.root !== diff.root) return
+  const { query, prefix } = diff.order.filter
+  const { rows } = changeRows(status, diff.scope !== 'all', query, prefix, new Set())
+  diff.order = { ...diff.order, entries: comparisons(rows), incomplete: status.incomplete }
+})
+watch(() => {
+  if (!git.ready.value || otherStatus.reading.value || !otherStatus.error.value) return
+  const repo = otherRepo.value
+  if (repo?.access === 'trusted') return repo.path
+}, (path, _, cleanup) => {
+  if (!path) return
+  notices.show('review', {
+    message: 'git.error.reviewList', name: displayPath(path.split('/').pop() || '/'),
+    retry: otherStatus.retry,
+  })
+  cleanup(() => notices.close('review'))
+})
 
 watch(() => git.selected.value?.access === 'trusted' ? git.selected.value.root : undefined, () => {
   for (const pane of panes) {
@@ -126,14 +172,10 @@ for (const pane of panes) {
   watch(() => {
     const request = pane.pending
     if (!request?.scope && !request?.version) return
-    const access = git.accessFor(request.root)
-    if (request.from === 'navigation' ? access === 'untrusted' : access !== 'trusted') return request
+    // Restoring tabs can race discovery. The server verifies every request.
+    if (git.accessFor(request.root) === 'untrusted') return request
   }, denied => {
-    if (!denied) return
-    pane.cancel()
-    if (denied.from === 'navigation') {
-      notices.show('position', { message: 'git.error.untrusted', path: displayPath(denied.path) })
-    }
+    if (denied) pane.denyGit(denied)
   }, { flush: 'sync' })
   watch(() => {
     const request = pane.pending
@@ -216,13 +258,18 @@ function positionOf(pane: Pane, key: string, stored?: Source['position']) {
 
 saveOnHide(() => {
   remember()
+  const repo = git.selected.value
   return {
     root, navigation: navigation.snapshot(), browser: snapshot(list.value!.scrollTop()),
-    // File history only knows paths relative to the opened folder.
-    tabs: panes.map(pane => pane.group.tabs.flatMap(({ source, pinned, lastUsed }) => localFile(source) ? [{
-      path: source.path, pinned, lastUsed, position: positionOf(pane, source.path, source.position),
-    }] : [])),
-    active: current.value.index, reading: page.value !== 'browser' && localFile(source.value),
+    sidebar: sidebar.value,
+    repository: repo ? { root: repo.root, path: repo.path, list: changesPanel.value?.snapshot() } : saved?.repository,
+    tabs: panes.map(pane => pane.group.tabs.map(({ source, pinned, lastUsed }): SavedTab => {
+      const key = tabKey(source)
+      if (source.scope) return { ...diffTarget(source), pinned, lastUsed, bookmark: bookmarkDiff(pane.index, key, source) }
+      const { root, path, version } = source
+      return { root, path, pinned, lastUsed, version, position: positionOf(pane, key, source.position) }
+    })),
+    active: current.value.index, reading: page.value !== 'browser' && !!source.value,
     solo: solo.value, direction: preferred.value, ratio,
     sidebarWidth: sidebarWidth.value, collapsed: !!panel.value?.isCollapsed,
   }
@@ -233,9 +280,7 @@ function bookmarkDiff(pane: number, key: string, stored?: ReadingPage): DiffBook
   const visible = reader && tabKey(reader.page) === key ? reader : undefined
   const diff = visible?.page ?? stored
   if (!diff?.scope) return
-  return {
-    old: diff.content.old, new: diff.content.new, position: visible?.snapshot() ?? diff.position, shown: diff.context?.shown,
-  }
+  return diff.content ? bookmark(diff, visible?.snapshot()) : diff.bookmark
 }
 
 // Take the position from the visit being left, even if focus has since moved to the other pane.
@@ -243,6 +288,7 @@ function remember(beforeJump?: ViewPosition) {
   const previous = navigation.displayed
   const bookmark = navigation.current
   if (!previous || !bookmark) return
+  if (previous.kind === 'changes') return
   if (previous.kind === 'directory') {
     bookmark.list = listPosition(list.value!.scrollTop())
     return
@@ -264,6 +310,7 @@ function remember(beforeJump?: ViewPosition) {
 
 // Cancel on a new choice. A slow read finishing later must leave newer choices alone.
 function cancelFileNavigation() {
+  linkedDiff.value = undefined
   destinations.length = 0
   notices.close('position')
   for (const pane of panes) pane.cancelNavigation()
@@ -285,8 +332,8 @@ function leavePage() {
   cancelFileOpenings()
 }
 
-function recordDiff(pane: number, { path, scope, root, repositoryPath }: DiffPage, from?: 'files' | 'changes' | 'recent') {
-  navigation.record({ kind: 'diff', pane, path, scope, root, repositoryPath }, from)
+function recordDiff(pane: number, diff: DiffTab, from?: 'files' | 'changes' | 'recent') {
+  navigation.record({ kind: 'diff', pane, ...diffTarget(diff) }, from)
 }
 
 type SourceJump = { pane: number; line?: number; diff: DiffPage; bookmark: DiffBookmark }
@@ -303,7 +350,7 @@ function recordOrigin({ pane, diff, bookmark }: SourceJump) {
 }
 
 function showFile({ from, link, visit, jump }: {
-  from?: 'files' | 'changes' | 'recent' | 'tab'
+  from?: 'files' | 'changes' | 'recent'
   link?: FileLink & { pane: number }
   visit?: FileVisit
   jump?: SourceJump
@@ -317,7 +364,7 @@ function showFile({ from, link, visit, jump }: {
   if (!target) remember()
   if (!background) page.value = 'source'
   const file = panes[pane]!.group.active!.source
-  if (file.scope) return recordDiff(pane, file, from === 'tab' ? undefined : from)
+  if (file.scope) return recordDiff(pane, file, from)
   const { path, root, version } = file
   const coordinates = jump?.line ? { line: jump.line, column: 1 } : link?.position
   const next: EditorTarget = {
@@ -333,7 +380,7 @@ function showFile({ from, link, visit, jump }: {
       if (background) return
       if (visit) return navigation.restored(visit)
       if (jump) recordOrigin(jump)
-      navigation.record({ kind: 'file', pane, root, version, path, position }, from === 'tab' ? undefined : from)
+      navigation.record({ kind: 'file', pane, root, version, path, position }, from)
     },
   }
   destinations[pane] = next
@@ -368,10 +415,19 @@ function files() {
   showList()
 }
 
-function changes() {
-  leavePage()
+function showChanges() {
   sidebar.value = 'changes'
   page.value = 'browser'
+  if (wide.value && panel.value?.isCollapsed) restoreSidebarWidth()
+}
+
+function changes() {
+  leavePage()
+  if (navigation.displayed?.kind !== 'changes') {
+    remember()
+    navigation.record({ kind: 'changes' })
+  }
+  showChanges()
 }
 
 // The file browser handles its own in-flight requests, including repeated clicks.
@@ -393,9 +449,9 @@ function fold(path: string) {
 function back(file = source.value) {
   if (page.value === 'recent') return files()
   const from = navigation.current?.origin
-  if (from === 'changes') changes()
-  else if (from === 'recent') showRecent()
-  else if (from !== undefined) navigation.returnTo(from)
+  if (from?.step !== undefined) navigation.returnTo(from.step)
+  else if (from?.panel === 'changes') changes()
+  else if (from?.panel === 'recent') showRecent()
   else if (localFile(file)) {
     const path = file.path
     leavePage()
@@ -425,7 +481,7 @@ function showRecent() {
   page.value = 'recent'
 }
 
-function openPath(pane: Pane, path: string, from: 'files' | 'recent' | 'tab', item?: DirectoryEntry) {
+function openPath(pane: Pane, path: string, from: 'files' | 'recent', item?: DirectoryEntry) {
   function choose(retrying = false) {
     cancelArrival()
     if (pane !== current.value) solo.value = false
@@ -484,12 +540,13 @@ function openChange(repository: Repository, target: ChangeTarget) {
 
 function reviewChange(pane: Pane, page: DiffPage, entry: DiffEntry) {
   const { root, repositoryPath, order } = page
+  if (!order) return
   function choose(retrying = false) {
     cancelArrival()
     pane.open({
       from: 'review', root, repositoryPath, order, ...entry,
       failed(reason) {
-        if (reason === 'gone') order.gone.add(entry)
+        if (reason === 'gone') order?.gone.add(entry)
         git.readFailed(reason)
       },
       retrying, retry: () => choose(true), resolved: () => pane.group.active?.source !== page,
@@ -530,14 +587,36 @@ function readPage(pane: Pane, page: ReadingPage, range?: Expansion) {
   const { path, root, scope } = page
   if (!scope && page.version) return
   if (!scope) return pane.open({ root, path, from: 'refresh' })
+  if (!page.content) return
   const target = { root, path, scope, repositoryPath: page.repositoryPath, failed: git.readFailed }
   pane.open(range ? { ...target, from: 'context', range } : { ...target, from: 'refresh' })
+}
+
+// Restoring a visible tab must not activate its pane or create another visit.
+function loadTab(pane: Pane, file: ReadingPage, from: 'resume' | 'tab', retrying = false) {
+  if (from === 'tab') {
+    cancelArrival()
+    if (pane !== current.value) solo.value = false
+    activate(pane)
+  }
+  const { root, path } = file
+  const action = from === 'resume' ? { from } as const : {
+    from, retrying, retry: () => loadTab(pane, file, from, true),
+    opened(foreground: boolean) { if (foreground) showFile() },
+  } as const
+  if (file.scope) {
+    if (file.content) return
+    const { repositoryPath, scope, filter, bookmark } = file
+    pane.open({ ...action, root: file.root, path, scope, repositoryPath, filter, bookmark, failed: git.readFailed })
+  } else if (file.version && root) {
+    pane.open({ ...action, root, path, version: file.version, failed: git.readFailed })
+  } else pane.open({ ...action, root, path })
 }
 
 function selectTab(pane: Pane, tab: ReadingTab) {
   const changed = pane.group.active !== tab
   if (!tab.source.content) {
-    if (changed) openPath(pane, tab.source.path, 'tab')
+    if (changed) loadTab(pane, tab.source, 'tab')
     return
   }
   if (changed) cancelArrival()
@@ -549,7 +628,8 @@ function compareFile(pane: Pane, file: ReadingPage) {
   const next = other(pane)
   solo.value = false
   const existing = next.group.find(tabKey(file))
-  if (!(existing?.source ?? file).content) return openPath(next, file.path, 'tab')
+  const destination = existing?.source ?? file
+  if (!destination.content) return loadTab(next, destination, 'tab')
   cancelArrival()
   if (existing) select(next, existing)
   else splitTab(next, file)
@@ -563,7 +643,10 @@ function closeTab(pane: Pane, tab: ReadingTab, mode: CloseTabs) {
   cancelArrival()
   pane.cancelOpening()
   if (source.value) showFile()
-  else if (wide.value) recordDirectory()
+  else if (wide.value) {
+    if (sidebar.value === 'changes') changes()
+    else recordDirectory()
+  }
   else {
     // The last reader will unmount before the browser returns to the list.
     remember()
@@ -573,6 +656,10 @@ function closeTab(pane: Pane, tab: ReadingTab, mode: CloseTabs) {
 
 function restore(visit: Visit, retrying = false) {
   leavePage()
+  if (visit.kind === 'changes') {
+    showChanges()
+    return navigation.restored(visit)
+  }
   if (visit.kind !== 'directory') {
     const { root, path } = visit
     const pane = panes[visit.pane]!
@@ -581,7 +668,7 @@ function restore(visit: Visit, retrying = false) {
     if (visit.kind === 'diff') {
       pane.open({
         ...action, root: visit.root, path, repositoryPath: visit.repositoryPath, scope: visit.scope,
-        bookmark: navigation.destination?.diff,
+        bookmark: navigation.destination?.diff, filter: visit.filter,
         opened() {
           page.value = 'source'
           navigation.restored(visit)
@@ -618,13 +705,50 @@ function traverse(visit: Visit, delta: number) {
   return true
 }
 
+function openLinkedDiff(repo?: Repository) {
+  const target = linkedDiff.value
+  if (!target) return
+  if (!repo) return changes()
+  linkedDiff.value = undefined
+  const pane = current.value
+  const { scope, path } = target
+  const { root, path: repositoryPath } = repo
+  const tab = pane.group.find(tabKey({ root, scope, path }))?.source
+  function open(retrying = false) {
+    pane.open({
+      root, repositoryPath, scope, path, from: 'navigation',
+      bookmark: tab?.scope && !tab.content ? tab.bookmark : undefined,
+      filter: tab?.scope && !tab.content ? tab.filter : undefined,
+      failed: git.readFailed, retrying, retry: () => open(true),
+      opened(foreground) { if (foreground) showFile({ from: 'changes' }) },
+    })
+  }
+  open()
+}
+
+// Discovery can be interrupted by authentication or a retry. Only a
+// successful result can tell us that the linked repository is missing.
+if (linkedDiff.value) watch(git.repositories, () => {
+  if (!linkedDiff.value) return
+  const repo = git.selected.value
+  if (repo?.path !== root || repo.access === 'unavailable') {
+    notices.show('position', { path: displayPath(root), message: 'git.error.metadata' })
+    linkedDiff.value = undefined
+  } else if (repo.access === 'untrusted') changesPanel.value!.requestTrust(repo, openLinkedDiff)
+  else openLinkedDiff(repo)
+}, { once: true })
+onLoginDismissed(() => { linkedDiff.value = undefined })
+
 onMounted(() => {
-  if (navigation.displayed && saved) {
+  if (saved && (navigation.displayed || file || link)) {
     resume(saved.browser, offset => {
       const scrolled = view.value === 'tree' && list.value?.scrollTop()
       list.value?.restoreScroll(scrolled || offset)
     })
-  } else if (visit) restore(visit)
+  }
+  if (visit && !navigation.displayed) restore(visit)
+  else if (link?.view === 'git') changes()
+  else if (link?.view === 'invalid') notices.show('position', { message: 'git.diff.invalidLink' })
   else if (file) {
     const pane = current.value
     pane.open({
@@ -635,14 +759,17 @@ onMounted(() => {
         locate(file.path)
       },
     })
-  } else recordDirectory()
+  } else if (!visit && !linkedDiff.value) recordDirectory()
 
   // Give links and history priority. Only a change of visible tab triggers another automatic read.
   for (const pane of panes) {
-    watch(() => readingVisible.value && (split.value || current.value === pane) ? pane.group.active : undefined,
-      tab => {
-        if (tab && !tab.source.content && !pane.pending) pane.open({ path: tab.source.path, from: 'resume' })
-      }, { immediate: true })
+    watch(() => {
+      if (!readingVisible.value || (!split.value && current.value !== pane)) return
+      if (linkedDiff.value && current.value === pane) return
+      return pane.group.active
+    }, tab => {
+      if (tab && !tab.source.content && !pane.pending) loadTab(pane, tab.source, 'resume')
+    }, { immediate: true })
   }
 })
 
@@ -659,7 +786,7 @@ function followButton(event: MouseEvent, selector: string) {
                      :min-size="300" :default-size="saved?.collapsed ? 0 : sidebarWidth ?? defaultSidebarWidth"
                      :style="{ flex: `0 0 ${panelWidth}` }">
         <nav v-if="wide" class="pages side-pages">
-          <button :aria-current="sidebar === 'files' ? 'page' : undefined" @click="sidebar = 'files'">
+          <button :aria-current="sidebar === 'files' ? 'page' : undefined" @click="linkedDiff = undefined; sidebar = 'files'">
             <Files :size="17" />{{ t('files.title') }}
           </button>
           <button :aria-current="sidebar === 'changes' ? 'page' : undefined" @click="sidebar = 'changes'">
@@ -679,7 +806,8 @@ function followButton(event: MouseEvent, selector: string) {
                            :reading="reading" :branches="view === 'tree' ? branches : undefined"
                            @navigate="browse" @collapse="fold" @retry-refresh="retryRefresh" @open="openFile" />
           </div>
-          <ChangesPanel :class="{ concealed: sidebar !== 'changes' }" :git="git" :visible="changesVisible" @open="openChange" />
+          <ChangesPanel ref="changesPanel" :class="{ concealed: sidebar !== 'changes' }" :git="git"
+                        :initial="saved?.repository" :visible="changesVisible" @open="openChange" />
         </div>
       </SplitterPanel>
       <SplitterResizeHandle class="grip" :disabled="!wide" :aria-label="t('workspace.resizeSidebar')"
@@ -712,7 +840,7 @@ function followButton(event: MouseEvent, selector: string) {
                              :refreshed="pane.refreshed"
                              :access="gitRoot(pane.group.active?.source) ? git.accessFor(pane.group.active!.source.root!) : undefined"
                              :target="destinations[pane.index]?.file === pane.group.active?.source ? destinations[pane.index] : undefined"
-                             @resume="path => pane.open({ path, from: 'resume' })"
+                             @resume="loadTab(pane, $event, 'resume')"
                              @open="(page, choice) => openSource(pane, page, choice)"
                              @review="(page, entry) => reviewChange(pane, page, entry)"
                              @refresh="file => readPage(pane, file)" @expand="(file, range) => readPage(pane, file, range)"

@@ -1,7 +1,7 @@
 import { computed, proxyRefs, shallowReactive, shallowRef, type Ref } from 'vue'
 
 import type { ViewPosition } from '../reader/editor'
-import type { ReadingPage, Source } from '../reader/reader'
+import type { ReadingPage, Source, UnloadedDiff } from '../reader/reader'
 
 type TabTarget = Pick<ReadingPage, 'path' | 'root' | 'scope'> & Pick<Source, 'version'>
 
@@ -12,6 +12,7 @@ export function tabKey({ path, root, scope, version }: TabTarget) {
 
 export interface ReadingTab {
   source: ReadingPage
+  loadError?: string
   pinned: boolean
   lastUsed: number
 }
@@ -19,15 +20,18 @@ export interface ReadingTab {
 export type CloseTabs = 'one' | 'others' | 'all'
 export type TabGroup = ReturnType<typeof useTabGroups>['groups'][number]
 
-export type SavedTab = { path: string; pinned: boolean; lastUsed: number; position?: ViewPosition }
+export type SavedTab = Pick<ReadingTab, 'pinned' | 'lastUsed'> & (
+  | Pick<Source, 'root' | 'path' | 'version' | 'scope'> & { position?: ViewPosition }
+  | UnloadedDiff
+)
 
 export function useTabGroups(tabLimit: Ref<number>, saved?: SavedTab[][]) {
   let sequence = 0
 
   function createGroup(items: SavedTab[] = []) {
-    const tabs = shallowRef<ReadingTab[]>(items.map(({ path, position, pinned, lastUsed }) => {
+    const tabs = shallowRef<ReadingTab[]>(items.map(({ pinned, lastUsed, ...source }) => {
       sequence = Math.max(sequence, lastUsed)
-      return shallowReactive({ source: shallowReactive<Source>({ path, position }), pinned, lastUsed })
+      return shallowReactive({ source: shallowReactive<ReadingPage>(source), pinned, lastUsed })
     }))
     const active = computed(() => tabs.value.reduce<ReadingTab | undefined>((latest, tab) =>
       !latest || tab.lastUsed > latest.lastUsed ? tab : latest, undefined))
@@ -38,6 +42,19 @@ export function useTabGroups(tabLimit: Ref<number>, saved?: SavedTab[][]) {
 
     function activate(tab: ReadingTab) {
       tab.lastUsed = ++sequence
+    }
+
+    // A restore fills an existing tab without changing its recency or pane focus.
+    function restore(file: ReadingPage) {
+      const tab = find(tabKey(file))
+      if (!tab) return
+      if (file.scope) tab.source = shallowReactive(file)
+      else if (!tab.source.scope) {
+        // A pending visit already references this source for positioning.
+        tab.source.content = file.content
+        tab.source.refreshError = undefined
+      }
+      tab.loadError = undefined
     }
 
     function show(file: ReadingPage) {
@@ -69,7 +86,7 @@ export function useTabGroups(tabLimit: Ref<number>, saved?: SavedTab[][]) {
       tabs.value = next
     }
 
-    return proxyRefs({ tabs, active, find, activate, show, togglePin, close, move })
+    return proxyRefs({ tabs, active, find, activate, show, restore, togglePin, close, move })
   }
 
   const groups = [createGroup(saved?.[0]), createGroup(saved?.[1])] as const
