@@ -11,7 +11,7 @@ import { DialogContent, PopoverContent } from '../overlays'
 import { displayPath } from './directory'
 import { fileIcon } from './display'
 
-const props = defineProps<{ anchor?: DOMRect; name: string; item?: DirectoryEntry }>()
+const props = defineProps<{ anchor?: DOMRect; name: string; label?: string; item?: DirectoryEntry }>()
 const emit = defineEmits<{ close: [] }>()
 const { t } = useI18n()
 const rect = props.anchor
@@ -31,7 +31,7 @@ function restoreFocus(event: Event) {
 <template>
   <PopoverRoot v-if="reference" open @update:open="emit('close')">
     <PopoverPortal>
-      <PopoverContent as-child :aria-label="displayPath(name)" :reference="reference"
+      <PopoverContent as-child :aria-label="[displayPath(name), label].filter(Boolean).join(' ')" :reference="reference"
                       align="start" :side-offset="2" :collision-padding="8" sticky="always" prioritize-position
                       @close-auto-focus="restoreFocus">
         <div class="actions action-popover density-aware"><slot /></div>
@@ -44,7 +44,10 @@ function restoreFocus(event: Event) {
       <DialogContent class="dialog actions" :aria-describedby="undefined">
         <header>
           <component :is="fileIcon(item ?? name)" :size="20" class="shrink-0 text-(--accent)" />
-          <DialogTitle class="min-w-0 flex-1"><bdi>{{ displayPath(name) }}</bdi></DialogTitle>
+          <DialogTitle class="flex min-w-0 flex-1 items-center gap-2">
+            <bdi class="min-w-0">{{ displayPath(name) }}</bdi>
+            <span v-if="label" class="diff-scope">{{ label }}</span>
+          </DialogTitle>
           <DialogClose class="toolbar-button" :aria-label="t('common.close')"><X :size="19" /></DialogClose>
         </header>
         <div class="action-list"><slot /></div>

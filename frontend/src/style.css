@@ -102,6 +102,8 @@
   box-shadow: 0 8px 28px rgb(0 13 40 / 14%), 0 1px 4px rgb(0 13 40 / 10%);
 }
 
+.site-header .home-button:disabled { opacity: 1; }
+
 .brand {
   font-size: 22px;
   font-weight: 720;
@@ -325,8 +327,13 @@ main.panel-wait {
   }
 }
 
-#app:has(.browser) {
+#app:has(.browser, .home-scroll) {
   height: 100dvh;
+}
+
+.home-scroll {
+  overflow-y: auto;
+  scrollbar-gutter: stable both-edges;
 }
 
 .browser ~ #page-notices {
@@ -341,7 +348,7 @@ main.panel-wait {
   --tools-height: calc(var(--control-size) + 1px);
 }
 
-.home:has(~ * .notices .notice) {
+.home-scroll:has(~ * .notices .notice) .home {
   margin-bottom: max(150px, env(safe-area-inset-bottom));
 }
 
@@ -353,6 +360,18 @@ main.panel-wait {
   padding: 8px 18px;
   color: var(--error);
   font-size: 14px;
+}
+
+.diff-scope {
+  flex: none;
+  padding-inline: 5px;
+  border-radius: 4px;
+  background: color-mix(in srgb, var(--muted) 10%, transparent);
+  color: var(--muted);
+  font-size: 12px;
+  font-weight: 400;
+  line-height: 17px;
+  white-space: nowrap;
 }
 
 .notice-card {

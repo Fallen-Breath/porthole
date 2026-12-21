@@ -16,7 +16,6 @@ import HomeView from './home/HomeView.vue'
 import { useHistory } from './history'
 import { useFavorites } from './home/locations'
 import { pageTitle } from './instance'
-import { appearance } from './preferences'
 import { useAddress, type Arrival } from './router/navigation'
 import { clearWorkspace, readWorkspace } from './workspaceStorage'
 
@@ -33,7 +32,7 @@ const rootName = computed(() => directory.value && displayPath(directory.value.r
 const workspace = useTemplateRef('workspace')
 
 watchPostEffect(() => {
-  document.title = pageTitle(workspace.value?.visibleFileName ?? rootName.value)
+  document.title = pageTitle(workspace.value?.readingTitle ?? rootName.value)
 })
 onScopeDispose(() => { document.title = pageTitle() })
 
@@ -87,19 +86,15 @@ function home() {
 
 <template>
   <DialogRoot v-model:open="choosing">
-    <SiteHeader>
-      <div v-if="directory" class="flex min-w-0 items-center">
-        <button class="home-button shrink-0 min-h-(--control-size) pr-2"
-                :title="t('home.title')" :aria-label="t('home.title')" @click="home">
-          <img :src="`/logo.svg#${appearance}`" width="32" height="32" alt="">
-        </button>
+    <SiteHeader :can-go-home="!!(directory || arrival)" @home="home">
+      <template v-if="directory">
         <DirectorySwitcher :root="directory.root" :favorites="favorites" :recent="recent"
                            :opening="opening?.target.root" :failure="openFailure" @cancel="cancelOpen"
                            @open="openRoot(rootLocation($event), 'open')" @choose="choosing = true">
           {{ favorites.byPath.get(directory.root)?.name || rootName }}
         </DirectorySwitcher>
         <FavoriteStar :favorites="favorites" :path="directory.root" standalone />
-      </div>
+      </template>
     </SiteHeader>
 
     <FileWorkspace v-if="directory" ref="workspace" :key="directory.root"
@@ -122,8 +117,10 @@ function home() {
         </div>
       </div>
     </main>
-    <HomeView v-else :favorites="favorites" :recent="recent" :opening="opening?.target.root" :failure="openFailure"
-              @open="openRoot(rootLocation($event), 'open')" @cancel="cancelOpen" />
+    <div v-else class="home-scroll">
+      <HomeView :favorites="favorites" :recent="recent" :opening="opening?.target.root" :failure="openFailure"
+                @open="openRoot(rootLocation($event), 'open')" @cancel="cancelOpen" />
+    </div>
     <ToastProvider v-if="choosing" disable-swipe :label="t('notices.title')">
       <DirectoryPicker :root="directory?.root" @open="switchDirectory" />
     </ToastProvider>

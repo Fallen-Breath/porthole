@@ -79,7 +79,7 @@ export function diffTarget(page: DiffTab) {
   return { root, repositoryPath, scope, path, filter }
 }
 
-export function tabLabel(page: ReadingPage, t: (key: string) => string) {
+export function tabLabel(page: Pick<Source, 'scope' | 'version'> | Pick<DiffTarget, 'scope'>, t: (key: string) => string) {
   if (page.scope) return t('git.' + page.scope)
   return page.version ? versionLabel(page.version, t) : ''
 }
@@ -102,7 +102,7 @@ export function localFile(page?: ReadingPage): page is Source & { root?: never }
   return !!page && !page.root
 }
 
-export function tabPath(page: ReadingPage, folder: string) {
+export function tabPath(page: Pick<Source, 'root' | 'path'>, folder: string) {
   if (!page.root) return page.path
   const full = absolutePath({ root: page.root, path: page.path })
   return relativePath(folder, full) ?? full

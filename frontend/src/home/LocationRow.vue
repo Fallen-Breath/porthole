@@ -146,13 +146,13 @@ bdi {
 }
 
 .shortcut .open {
-  padding: calc(var(--row-padding) - 2px) 10px;
+  padding: var(--row-padding) 10px;
   column-gap: 12px;
 }
 
 .shortcut .symbol, .shortcut .symbol svg { width: 18px; height: 18px; }
 .shortcut .title { font-size: 14px; font-weight: 500; }
-.shortcut .path { margin-top: 0; font-family: inherit; font-size: 12px; }
+.shortcut .path { margin-top: 2px; font-family: inherit; font-size: 12px; }
 .open[aria-current] {
   color: var(--accent);
   background: var(--selected);

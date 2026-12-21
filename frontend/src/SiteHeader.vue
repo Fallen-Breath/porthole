@@ -8,17 +8,22 @@ import ConnectionNotice from './notices/ConnectionNotice.vue'
 import { appearance } from './preferences'
 import PreferenceControls from './preferences/PreferenceControls.vue'
 
+defineProps<{ canGoHome?: boolean }>()
+const emit = defineEmits<{ home: [] }>()
 const { t } = useI18n()
 </script>
 
 <template>
   <header class="site-header">
-    <slot>
-      <div class="brand flex min-w-0 items-center gap-2 pr-2">
-        <img class="shrink-0" :src="`/logo.svg#${appearance}`" width="32" height="32" alt="">
-        <bdi class="truncate ms-(--title-spacing)" :title="instanceName">{{ siteName }}</bdi>
-      </div>
-    </slot>
+    <div class="flex min-w-0 items-center">
+      <button class="home-button shrink-0 min-h-(--control-size) pr-2" :disabled="!canGoHome"
+              :title="canGoHome ? t('home.title') : undefined" :aria-label="t('home.title')" @click="emit('home')">
+        <img :src="`/logo.svg#${appearance}`" width="32" height="32" alt="">
+      </button>
+      <slot>
+        <bdi class="brand truncate ms-(--title-spacing) pr-2" :title="instanceName">{{ siteName }}</bdi>
+      </slot>
+    </div>
     <div class="flex shrink-0 items-center gap-1 sm:gap-3">
       <button v-if="session.state === 'authenticated'" class="toolbar-button" :disabled="!!session.pending" :aria-busy="!!session.pending"
               :title="t('auth.signOut')" :aria-label="t('auth.signOut')" @click="session.logout()">

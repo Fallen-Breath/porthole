@@ -65,12 +65,12 @@ async function request<T>(
   }
 }
 
-export function discover(root: string, folders: string[], signal: AbortSignal) {
+export function discover(root: string, folders: string[], signal: AbortSignal, worktree?: string) {
   return request<Discovery | 'unavailable'>('discover', signal, async response => {
     if (!response.ok) return 'unavailable'
     const result: Discovery = await response.json()
     return Array.isArray(result?.repositories) && Array.isArray(result.directories) ? result : 'unavailable'
-  }, { root, folders })
+  }, { root, folders, worktree })
 }
 
 export function checkTrust(path: string | undefined, signal: AbortSignal) {

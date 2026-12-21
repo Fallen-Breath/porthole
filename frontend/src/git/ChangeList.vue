@@ -1,5 +1,11 @@
+<script lang="ts">
+import { preference } from '../preferences'
+
+const view = preference('porthole.changes.view', ['tree', 'list'] as const, 'tree')
+</script>
+
 <script setup lang="ts">
-import { ListFilter, X } from '@lucide/vue'
+import { FoldVertical, List, ListFilter, ListTree, X } from '@lucide/vue'
 import { defaultRangeExtractor, useVirtualizer, type Range } from '@tanstack/vue-virtual'
 import { computed, nextTick, ref, useId, useTemplateRef, watch, watchPostEffect } from 'vue'
 import { useI18n } from 'vue-i18n'
@@ -23,6 +29,7 @@ const props = defineProps<{
 }>()
 const emit = defineEmits<{ open: [repository: Repository, target: ChangeTarget] }>()
 const { t } = useI18n()
+const switchViewLabel = computed(() => t(view.value === 'tree' ? 'git.showList' : 'git.showTree'))
 const initial = props.initial
 const grouped = ref(initial?.grouped ?? true)
 const query = ref(initial?.query ?? '')
@@ -37,7 +44,7 @@ const prefix = computed(() => local.value && subfolder.value ? subfolder.value +
 const filtered = computed(() => !!(query.value || prefix.value))
 const collapsed = ref(new Set(initial?.collapsed))
 const model = computed(() => props.status
-  ? changeRows(props.status, grouped.value, query.value, prefix.value, collapsed.value)
+  ? changeRows(props.status, grouped.value, query.value, prefix.value, collapsed.value, view.value)
   : { rows: [], count: 0 })
 const rows = computed(() => model.value.rows)
 const cursor = ref(initial?.cursor ?? '')
@@ -104,12 +111,25 @@ watch(() => props.status?.updated, updated => {
     offset = 0
   }
 }, { flush: 'post' })
-watch([query, prefix, grouped], () => {
+watch([query, prefix, grouped, view], resetPosition)
+watch([query, prefix], () => collapsed.value.clear())
+
+function resetPosition() {
   offset = 0
   cursor.value = ''
   if (viewport.value) viewport.value.scrollTop = Math.min(viewport.value.scrollTop, intro.value!.offsetHeight)
-})
-watch([query, prefix], () => collapsed.value.clear())
+}
+
+function collapseAll() {
+  // Include directories hidden beneath a folded parent so they stay folded when it reopens.
+  const all = collapsed.value.size
+    ? changeRows(props.status!, grouped.value, query.value, prefix.value, new Set()).rows
+    : rows.value
+  for (const row of all) {
+    if (row.path && !row.change) collapsed.value.add(row.key)
+  }
+  resetPosition()
+}
 
 function toggleFilter() {
   filtering.value = !filtering.value
@@ -204,14 +224,24 @@ function keydown(event: KeyboardEvent) {
     <div v-if="status && (status.files.size || status.untrackedFolders.length || status.modules.length)" ref="tools" class="tools">
       <div class="summary">
         <span class="total"><slot name="count" :matches="filtered ? model.count : undefined" /></span>
-        <div class="segmented-control">
-          <label><input v-model="grouped" type="radio" :value="true">{{ t('git.grouped') }}</label>
-          <label><input v-model="grouped" type="radio" :value="false">{{ t('git.all') }}</label>
+        <div class="controls">
+          <div class="segmented-control">
+            <label><input v-model="grouped" type="radio" :value="true">{{ t('git.grouped') }}</label>
+            <label><input v-model="grouped" type="radio" :value="false">{{ t('git.summary') }}</label>
+          </div>
+          <button class="toolbar-button" :class="{ invisible: view === 'list' }"
+                  :aria-label="t('files.collapseAll')" :title="t('files.collapseAll')" @click="collapseAll">
+            <FoldVertical :size="18" />
+          </button>
+          <button class="toolbar-button" :aria-label="switchViewLabel" :title="switchViewLabel"
+                  @click="view = view === 'tree' ? 'list' : 'tree'">
+            <component :is="view === 'tree' ? List : ListTree" :size="18" />
+          </button>
+          <button class="toolbar-button" :aria-label="t('git.filter')" :title="t('git.filter')"
+                  :aria-expanded="filtering" @click="toggleFilter">
+            <ListFilter :size="18" />
+          </button>
         </div>
-        <button class="toolbar-button" :aria-label="t('git.filter')" :title="t('git.filter')"
-                :aria-expanded="filtering" @click="toggleFilter">
-          <ListFilter :size="18" />
-        </button>
       </div>
       <div v-if="filtering" class="filter">
         <input ref="input" v-model="query" type="text" :aria-label="t('git.filter')" :placeholder="t('git.filter')"
@@ -234,7 +264,7 @@ function keydown(event: KeyboardEvent) {
          :style="{ height: list.getTotalSize() + 'px' }"
          @focus="active < 0 && (cursor = rows[0]!.key)" @keydown.self="keydown">
       <ChangeEntry v-for="{ slot, row } in visible" :id="id + '-' + slot.index" :key="row.key"
-                   :row="row" :active="active === slot.index" :trusted="repository.access === 'trusted'"
+                   :row="row" :flat="view === 'list'" :active="active === slot.index" :trusted="repository.access === 'trusted'"
                    :style="{ height: slot.size + 'px', transform: 'translateY(' + (slot.start - margin) + 'px)' }"
                    @click="choose(row)" />
     </div>
@@ -242,7 +272,7 @@ function keydown(event: KeyboardEvent) {
 </template>
 
 <style scoped>
-.change-list { container-type: size; overflow-anchor: none; }
+.change-list { container-type: size; overflow-anchor: none; scrollbar-gutter: stable; }
 .tools { padding: 4px 16px; background: var(--surface); border-bottom: 1px solid var(--border); }
 @container (height >= 300px) {
   .tools { position: sticky; top: 0; z-index: 1; }
@@ -253,10 +283,46 @@ function keydown(event: KeyboardEvent) {
   gap: 8px;
   color: var(--muted);
 }
-.summary { margin-right: -8px; }
-.total { flex: 1; font-size: 13px; line-height: 1.25; font-variant-numeric: tabular-nums; }
-.segmented-control { flex: none; min-width: 120px; }
-.segmented-control label { padding-inline: 6px; font-size: 13px; }
+.summary { margin-inline: -8px; flex-wrap: wrap-reverse; row-gap: 4px; }
+.total {
+  /* A fixed basis keeps incoming batches from moving the controls to a different row. */
+  flex: 1 0 6em;
+  min-width: 0;
+  margin-left: 8px;
+  font-size: 13px;
+  line-height: 1.25;
+  font-variant-numeric: tabular-nums;
+  text-wrap: balance;
+}
+.controls { display: flex; align-items: center; margin-left: auto; }
+.segmented-control {
+  min-height: max(36px, var(--control-size));
+  min-width: 94px;
+  margin-right: 8px;
+  padding: 0;
+  gap: 2px;
+  background: none;
+}
+.segmented-control label {
+  flex: auto;
+  min-width: 44px;
+  padding-inline: 4px;
+  font-size: 13px;
+  font-weight: 500;
+}
+.segmented-control label:has(:checked) {
+  background: none;
+  box-shadow: none;
+  font-weight: 600;
+}
+.segmented-control label:has(:checked)::after {
+  content: '';
+  position: absolute;
+  inset: calc(50% + 11px) 9px auto;
+  height: 2px;
+  border-radius: 2px;
+  background: currentColor;
+}
 .summary button[aria-expanded="true"] { color: var(--accent); background: var(--soft); }
 .filter {
   border: 1px solid var(--input-border);

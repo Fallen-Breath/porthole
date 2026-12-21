@@ -7,9 +7,10 @@ import type { Repository } from '../api/git'
 import FileActions from '../files/FileActions.vue'
 import { absolutePath, displayPath, relativePath } from '../files/directory'
 import { actionAnchor, formatSize, modifiedDate } from '../files/display'
+import { diffLink } from '../router/links'
 import DiffSources from './DiffSources.vue'
 import ReaderInfo from './ReaderInfo.vue'
-import { fileError, sideMode, sideSource, versionLabel, type ReadingPage, type SourceChoice } from './reader'
+import { fileError, sideMode, sideSource, tabLabel, versionLabel, type ReadingPage, type SourceChoice } from './reader'
 
 const props = defineProps<{
   root: string
@@ -36,6 +37,11 @@ const name = displayPath(path.slice(separator + 1))
 const directory = displayPath(path.slice(0, separator) || '/')
 const file = computed(() => props.source.scope ? undefined : props.source)
 const diff = computed(() => props.source.scope ? props.source.content : undefined)
+const version = computed(() => {
+  const page = props.source
+  if (page.scope) return { label: tabLabel(page, t), diffLink: diffLink(props.root, page) }
+  if (page.version) return { label: tabLabel(page, t) }
+})
 const treePath = computed(() => props.source.root ? relativePath(props.actualFolder, path) : props.source.path)
 const canLocate = computed(() => {
   const side = diff.value?.new
@@ -98,8 +104,7 @@ const staleMessage = computed(() => file.value?.content && file.value.refreshErr
     </button>
   </footer>
 
-  <FileActions v-if="actions" :location="actionLocation" :versioned="!!source.scope || !!file?.version" :item="file?.item"
-               :diff="source.scope ? source : undefined"
+  <FileActions v-if="actions" :location="actionLocation" :version="version" :item="file?.item"
                :size="file?.content?.size" can-split :position="position"
                :anchor="actions.anchor" @close="actions = undefined" @split="emit('split')">
     <DiffSources v-if="diff && access === 'trusted'" :diff="diff" @open="actions = undefined; emit('open', $event)" />

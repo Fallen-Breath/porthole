@@ -7,9 +7,8 @@ import { computed, nextTick, ref, useTemplateRef } from 'vue'
 import { useI18n } from 'vue-i18n'
 
 import type { DirectoryEntry } from '../api/directory'
-import type { DiffScope } from '../api/git'
 import { copyText } from '../clipboard'
-import { diffLink, fileLink } from '../router/links'
+import { fileLink } from '../router/links'
 import { absolutePath, displayPath, isFolder, missingLinkTarget, type Location } from './directory'
 import { formatSize } from './display'
 import { useDownload } from './download'
@@ -18,8 +17,7 @@ import FileActionPanel from './FileActionPanel.vue'
 const props = defineProps<{
   anchor?: DOMRect
   canSplit?: boolean
-  versioned?: boolean
-  diff?: Location & { scope: DiffScope }
+  version?: { label: string; diffLink?: string }
   item?: DirectoryEntry
   mark?: { kind: string; label: string }
   location: Location
@@ -30,7 +28,7 @@ const emit = defineEmits<{ close: []; split: [] }>()
 const { t } = useI18n()
 const name = props.item?.name ?? props.location.path.split('/').pop()!
 const folder = props.item && isFolder(props.item)
-const diskFile = computed(() => !props.versioned && (!props.item || (props.item.info?.kind === 'file' && !props.item.error)))
+const diskFile = computed(() => !props.version && (!props.item || (props.item.info?.kind === 'file' && !props.item.error)))
 const size = computed(() => {
   const bytes = props.size ?? props.item?.info?.size
   return bytes === undefined ? '' : formatSize(bytes)
@@ -41,11 +39,11 @@ const paths = [
   { kind: 'relative', icon: FolderTree, value: props.location.path },
 ]
 if (props.item?.link?.target) paths.push({ kind: 'target', icon: FileSymlink, value: props.item.link.target })
-const url = computed(() => props.diff ? diffLink(props.diff) : diskFile.value ? fileLink(props.location) : '')
+const url = computed(() => props.version?.diffLink ?? (diskFile.value ? fileLink(props.location) : ''))
 const copies = computed(() => {
   const items = paths.map(item => ({ ...item, preview: displayPath(item.value) }))
-  if (props.diff) {
-    items.push({ kind: 'diffLink', icon: Link, value: url.value, preview: t('git.' + props.diff.scope) })
+  if (props.version?.diffLink) {
+    items.push({ kind: 'diffLink', icon: Link, value: url.value, preview: props.version.label })
   } else if (url.value) {
     const preview = decodeURI(url.value.replace(/\/\/.*&file=/, '//…&file='))
     items.push({ kind: 'fileLink', icon: Link, value: url.value, preview: displayPath(preview) })
@@ -82,7 +80,7 @@ async function copy(kind: string, value: string) {
 </script>
 
 <template>
-  <FileActionPanel :anchor="anchor" :name="name" :item="item" @close="emit('close')">
+  <FileActionPanel :anchor="anchor" :name="name" :label="version?.label" :item="item" @close="emit('close')">
     <div v-if="item && (mark || item.link || item.error)" class="details">
       <p v-if="mark" class="flex items-center gap-2">
         <span class="git-mark" :data-kind="mark.kind" aria-hidden="true">{{ mark.kind === 'folder' ? '' : mark.kind }}</span>
@@ -96,7 +94,7 @@ async function copy(kind: string, value: string) {
       <p v-else-if="item.error" class="text-(--error)">{{ t('files.error.' + item.error) }}</p>
     </div>
     <slot />
-    <button v-if="canSplit && (versioned || diskFile)" class="action" @click="emit('split'); emit('close')">
+    <button v-if="canSplit && (version || diskFile)" class="action" @click="emit('split'); emit('close')">
       <Columns2 :size="17" />{{ t('workspace.openInOtherPane') }}
     </button>
     <a v-if="url" class="action" :href="url" target="_blank" rel="noopener" @click="emit('close')">

@@ -46,13 +46,14 @@ func readRequest(w http.ResponseWriter, r *http.Request, req any) bool {
 
 func (s *service) discover(w http.ResponseWriter, r *http.Request) {
 	var req struct {
-		Root    string   `json:"root"`
-		Folders []string `json:"folders"`
+		Root     string   `json:"root"`
+		Folders  []string `json:"folders"`
+		Worktree string   `json:"worktree"`
 	}
 	if !readRequest(w, r, &req) {
 		return
 	}
-	if !absolute(req.Root) || len(req.Folders) == 0 {
+	if !absolute(req.Root) || len(req.Folders) == 0 || (req.Worktree != "" && !absolute(req.Worktree)) {
 		w.WriteHeader(http.StatusBadRequest)
 		return
 	}
@@ -62,7 +63,7 @@ func (s *service) discover(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 	}
-	result, err := discover(r.Context(), req.Root, req.Folders, s.directories())
+	result, err := discover(r.Context(), req.Root, req.Folders, req.Worktree, s.directories())
 	if err != nil {
 		w.WriteHeader(http.StatusServiceUnavailable)
 		return

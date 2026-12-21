@@ -9,16 +9,16 @@ import { compactDensity } from '../preferences'
 import { scrollPath } from '../scroll'
 import { changeMarks, diffScope, type ChangeRow } from './changeRows'
 
-const props = defineProps<{ row: ChangeRow; active: boolean; trusted: boolean }>()
+const props = defineProps<{ row: ChangeRow; flat: boolean; active: boolean; trusted: boolean }>()
 const { t } = useI18n()
 const file = computed(() => props.row.change)
 const module = computed(() => file.value?.submodule)
 const disabled = computed(() => !!file.value && (!props.trusted || !(file.value.conflict || diffScope(props.row))))
+const directory = computed(() => props.row.path.slice(0, -props.row.name.length))
 const original = computed(() => {
   const c = file.value
-  if (!c?.original) return
-  const folder = c.path.slice(0, c.path.lastIndexOf('/') + 1)
-  return c.original.startsWith(folder) ? c.original.slice(folder.length) : c.original
+  if (!c?.original || props.flat) return c?.original
+  return c.original.startsWith(directory.value) ? c.original.slice(directory.value.length) : c.original
 })
 const title = computed(() => {
   const path = displayPath(props.row.path)
@@ -27,7 +27,7 @@ const title = computed(() => {
 </script>
 
 <template>
-  <div class="row" :class="{ dense: compactDensity, group: !row.path }" role="treeitem"
+  <div class="row" :class="{ dense: compactDensity, group: !row.path, flat }" role="treeitem"
        :aria-selected="active" :aria-disabled="disabled || undefined" :aria-expanded="row.expanded"
        :aria-level="row.depth + (row.group === 'all' || !row.path ? 1 : 2)"
        :style="{ '--depth': row.depth }" :title="title || undefined">
@@ -41,7 +41,9 @@ const title = computed(() => {
       <component :is="module || row.group === 'untrackedFolders' ? FolderGit2 : fileIcon(row.name)" class="file" :size="18" />
       <span v-if="original" class="old" @scroll="scrollPath"><bdi>{{ displayPath(original) }}</bdi></span>
       <span v-if="original" aria-hidden="true">→</span>
-      <span class="label" @scroll="scrollPath"><bdi>{{ displayPath(row.name) }}</bdi></span>
+      <span class="label" @scroll="scrollPath">
+        <bdi><span v-if="flat" class="directory">{{ displayPath(directory) }}</span>{{ displayPath(row.name) }}</bdi>
+      </span>
       <span class="grow" />
       <span v-if="module" class="module">
         <code>{{ module.head?.slice(0, 8) || '–' }}<template v-if="file.staged"> → {{ module.index?.slice(0, 8) || '–' }}</template></code>
@@ -70,6 +72,8 @@ svg { flex: none; }
 .expanded { transform: rotate(90deg); }
 .folder { color: #4489d8; fill: #71aff4; }
 .file { color: var(--subtle); margin-left: 22px; }
+.flat .file { margin-left: 4px; }
+.directory { color: var(--muted); }
 .label, .old, .module {
   overflow-x: auto;
   scrollbar-width: none;

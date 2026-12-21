@@ -5,7 +5,7 @@ import type { Location } from '../files/directory'
 
 export type Coordinates = { line: number; column: number }
 export type FileLink = { path: string; position?: Coordinates }
-export type GitLink = { view: 'git' | 'invalid' } | { view: 'diff'; path: string; scope: DiffScope }
+export type GitLink = 'invalid' | (Location & { scope: DiffScope })
 
 export function fileLink({ root, path }: Location, position?: Coordinates) {
   const url = new URL(import.meta.env.BASE_URL, window.location.origin)
@@ -13,21 +13,22 @@ export function fileLink({ root, path }: Location, position?: Coordinates) {
   return url.href
 }
 
-export function diffLink({ root, path, scope }: Location & { scope: DiffScope }) {
+export function diffLink(folder: string, { root, path, scope }: Location & { scope: DiffScope }) {
   const url = new URL(import.meta.env.BASE_URL, window.location.origin)
-  url.search = stringifyQuery({ folder: root, view: 'diff', kind: scope, file: path })
+  url.search = stringifyQuery({ folder, repo: root === folder ? undefined : root, file: path, diff: scope })
   return url.href
 }
 
-export function linkedGit({ view, kind, file }: LocationQuery): GitLink | undefined {
-  if (view === undefined && kind === undefined) return
-  if (view === 'git' && kind === undefined && file === undefined) return { view }
-  if (view === 'diff' && typeof file === 'string' && file &&
-      (kind === 'staged' || kind === 'unstaged' || kind === 'all' || kind === 'untracked')) {
-    return { view, path: file, scope: kind }
-  }
+export function linkedGit({ folder, repo, file, diff, view, kind, line, column }: LocationQuery): GitLink | undefined {
   // Never reinterpret a malformed comparison as an ordinary disk file.
-  return { view: 'invalid' }
+  if (view !== undefined || kind !== undefined) return 'invalid'
+  if (diff === undefined && repo === undefined) return
+  if (diff !== 'staged' && diff !== 'unstaged' && diff !== 'all' && diff !== 'untracked') return 'invalid'
+  const root = repo === undefined ? folder : repo
+  if (typeof root !== 'string' || !root.startsWith('/') || root.includes('\0') ||
+      typeof file !== 'string' || file.includes('\0') || file.split('/').some(part => !part || part === '.' || part === '..') ||
+      line !== undefined || column !== undefined) return 'invalid'
+  return { root, path: file, scope: diff }
 }
 
 function coordinate(value: LocationQuery[string] | undefined) {

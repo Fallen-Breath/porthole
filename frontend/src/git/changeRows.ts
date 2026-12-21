@@ -79,6 +79,7 @@ const order = new Intl.Collator(undefined, { numeric: true, sensitivity: 'base' 
 
 export function changeRows(
   status: WorkspaceStatus, grouped: boolean, filter: string, prefix: string, collapsed: ReadonlySet<string>,
+  view: 'tree' | 'list' = 'tree',
 ) {
   const rows: ChangeRow[] = []
   const query = filter.toLowerCase()
@@ -105,7 +106,8 @@ export function changeRows(
     if (!root.count) return
 
     function visit(node: Folder, path: string, name: string, depth: number, parent: number) {
-      if (path || group !== 'all') {
+      // Both views visit files in the same review order. Only the tree emits directory rows.
+      if (path ? view === 'tree' : group !== 'all') {
         const key = group + '/' + path
         const expanded = !collapsed.has(key)
         parent = rows.push({ key, group, path, name, depth, parent, count: node.count, expanded }) - 1
@@ -132,8 +134,8 @@ export function changeRows(
 
   if (grouped) {
     section('conflicts', status.conflicts)
-    section('unstaged', status.unstaged)
     section('staged', status.staged)
+    section('unstaged', status.unstaged)
     section('untracked', status.untracked)
   } else {
     section('all', status.files.values())

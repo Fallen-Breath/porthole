@@ -5,6 +5,7 @@ export interface Notice {
   message: string
   name?: string
   path?: string
+  label?: () => string
   retry?: () => void | Promise<void>
   resolved?: () => boolean
 }

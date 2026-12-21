@@ -48,7 +48,10 @@ function toggle(event: MouseEvent) {
             <template #name><bdi>{{ toast.data.name }}</bdi></template>
           </i18n-t>
           <template v-else>{{ t(toast.data.message) }}</template>
-          <bdi v-if="toast.data.path" class="path">{{ toast.data.path }}</bdi>
+          <div v-if="toast.data.path" class="target">
+            <bdi class="path">{{ toast.data.path }}</bdi>
+            <span v-if="toast.data.label" class="diff-scope">{{ toast.data.label() }}</span>
+          </div>
         </div>
         <BusyButton v-if="toast.data.retry" class="retry" :busy="toast.status === 'loading'"
                     @click="retry(toast.id, toast.data.retry)">
@@ -161,6 +164,13 @@ html[data-theme="dark"] .notices {
   scrollbar-width: none;
   white-space: pre;
   font-weight: 650;
+}
+
+.notice .target {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 2px 6px;
 }
 
 .notice .path {

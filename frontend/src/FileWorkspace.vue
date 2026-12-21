@@ -31,8 +31,8 @@ import { PopoverContent } from './overlays'
 import { bookmark } from './reader/context'
 import type { ViewPosition } from './reader/editor'
 import {
-  diffTarget, localFile, type DiffBookmark, type DiffPage, type DiffTab, type Expansion, type ReadingPage, type ReadingTarget,
-  type Source, type SourceChoice,
+  diffTarget, localFile, tabLabel, tabPath, type DiffBookmark, type DiffPage, type DiffTab, type Expansion,
+  type ReadingPage, type ReadingTarget, type Source, type SourceChoice,
 } from './reader/reader'
 import type { FileLink } from './router/links'
 import { useNavigation, type Arrival, type Visit } from './router/navigation'
@@ -50,7 +50,7 @@ const { t } = useI18n()
 const root = props.initial.root
 const { visit, file, git: link } = props.arrival ?? {}
 const saved = props.saved
-const linkedDiff = shallowRef(link?.view === 'diff' ? link : undefined)
+const linkedDiff = shallowRef(link === 'invalid' ? undefined : link)
 const navigation = useNavigation(visit, saved?.navigation, target => emit('visit', root, target))
 const notices = useNotices()
 const {
@@ -63,7 +63,7 @@ const panel = useTemplateRef('panel')
 const list = useTemplateRef('list')
 const page = ref<'browser' | 'source' | 'recent'>(navigation.displayed && saved?.reading ? 'source' : 'browser')
 const changesPanel = useTemplateRef('changesPanel')
-const sidebar = ref<'files' | 'changes'>(link?.view === 'diff' || link?.view === 'git' ? 'changes' : saved?.sidebar ??
+const sidebar = ref<'files' | 'changes'>(linkedDiff.value ? 'changes' : saved?.sidebar ??
   (visit?.kind === 'changes' || visit?.kind === 'diff' || (visit?.kind === 'file' && visit.version) ? 'changes' : 'files'))
 const recentPopover = ref(false)
 const managing = ref(false)
@@ -87,7 +87,7 @@ const recentVisible = computed(() => wide.value ? recentPopover.value : page.val
 const {
   panes, current, source, both, other, activate, select, close, splitTab, setLimit,
   visibleOpenings, recentReads, cancelRecent, cancelOpenings,
-} = useReadingPanes(root, recentVisible, saved)
+} = useReadingPanes(root, recentVisible, saved, readingPath)
 type Pane = typeof panes[number]
 const area = useTemplateRef('area')
 const tools = useTemplateRef('tools')
@@ -106,7 +106,7 @@ const recentList = computed(() => ({
 const readingVisible = computed(() => wide.value || page.value === 'source')
 const changesVisible = computed(() => sidebar.value === 'changes' &&
   (wide.value ? !panel.value?.isCollapsed : page.value === 'browser'))
-const initialRepo = link?.view === 'diff' ? root : saved?.repository?.path ??
+const initialRepo = saved?.repository?.path ??
   (visit?.kind === 'diff' ? visit.repositoryPath : visit?.kind === 'file' ? visit.version?.repositoryPath : undefined)
 const discoveryFolders = computed(() => {
   // Include known nested repositories even when their original file tab is closed.
@@ -129,7 +129,12 @@ function gitRoot(file?: ReadingPage) {
 
 const gitVisible = computed(() => changesVisible.value || (readingVisible.value &&
   panes.some(pane => (split.value || current.value === pane) && gitRoot(pane.group.active?.source))))
-const git = useRepositories(root, discoveryFolders, gitVisible, initialRepo)
+const linkedRoot = computed(() => linkedDiff.value?.root)
+const git = useRepositories(root, discoveryFolders, gitVisible, linkedRoot, initialRepo)
+
+function readingPath(file: Pick<Source, 'root' | 'path'>): string {
+  return displayPath(tabPath(file, git.actualFolder.value))
+}
 
 // Only the active pane needs previous/next controls. Keep the original
 // filter even when the sidebar now shows a different list or repository.
@@ -184,9 +189,13 @@ for (const pane of panes) {
     return !readingVisible.value || (!split.value && current.value !== pane)
   }, hidden => { if (hidden) pane.cancel() })
 }
-const visibleFileName = computed(() => readingVisible.value && source.value
-  ? displayPath(source.value.path.split('/').pop()!) : undefined)
-defineExpose({ visibleFileName, traverse })
+const readingTitle = computed(() => {
+  if (!readingVisible.value || !source.value) return
+  const name = displayPath(source.value.path.split('/').pop()!)
+  const label = tabLabel(source.value, t)
+  return label ? `${name} (${label})` : name
+})
+defineExpose({ readingTitle, traverse })
 
 // A smaller window can temporarily constrain the sidebar. Only user resizing changes the preferred width.
 function rememberSidebarWidth() {
@@ -708,8 +717,12 @@ function traverse(visit: Visit, delta: number) {
 function openLinkedDiff(repo?: Repository) {
   const target = linkedDiff.value
   if (!target) return
-  if (!repo) return changes()
   linkedDiff.value = undefined
+  if (!repo) return changes()
+  if (repo.root !== target.root) {
+    notices.show('position', { path: displayPath(target.root), message: 'git.error.metadata' })
+    return
+  }
   const pane = current.value
   const { scope, path } = target
   const { root, path: repositoryPath } = repo
@@ -719,7 +732,7 @@ function openLinkedDiff(repo?: Repository) {
       root, repositoryPath, scope, path, from: 'navigation',
       bookmark: tab?.scope && !tab.content ? tab.bookmark : undefined,
       filter: tab?.scope && !tab.content ? tab.filter : undefined,
-      failed: git.readFailed, retrying, retry: () => open(true),
+      failed: git.readFailed, retrying, retry: () => open(true), dismiss: changes,
       opened(foreground) { if (foreground) showFile({ from: 'changes' }) },
     })
   }
@@ -730,9 +743,9 @@ function openLinkedDiff(repo?: Repository) {
 // successful result can tell us that the linked repository is missing.
 if (linkedDiff.value) watch(git.repositories, () => {
   if (!linkedDiff.value) return
-  const repo = git.selected.value
-  if (repo?.path !== root || repo.access === 'unavailable') {
-    notices.show('position', { path: displayPath(root), message: 'git.error.metadata' })
+  const repo = git.repositoryFor(linkedDiff.value.root)
+  if (!repo || repo.access === 'unavailable') {
+    notices.show('position', { path: displayPath(linkedDiff.value.root), message: 'git.error.metadata' })
     linkedDiff.value = undefined
   } else if (repo.access === 'untrusted') changesPanel.value!.requestTrust(repo, openLinkedDiff)
   else openLinkedDiff(repo)
@@ -747,8 +760,7 @@ onMounted(() => {
     })
   }
   if (visit && !navigation.displayed) restore(visit)
-  else if (link?.view === 'git') changes()
-  else if (link?.view === 'invalid') notices.show('position', { message: 'git.diff.invalidLink' })
+  else if (link === 'invalid') notices.show('position', { message: 'git.diff.invalidLink' })
   else if (file) {
     const pane = current.value
     pane.open({
@@ -893,11 +905,12 @@ function followButton(event: MouseEvent, selector: string) {
     </SplitterGroup>
 
     <Teleport defer to="#page-notices">
-      <div v-for="{ pane, request } in visibleOpenings" :key="pane.index" class="notice-card opening" role="status"
+      <div v-for="{ pane, request, dismiss } in visibleOpenings" :key="pane.index" class="notice-card opening" role="status"
            :class="{ delayed: !request.retrying }">
         <LoaderCircle class="shrink-0 animate-spin" :size="18" />
-        <bdi>{{ displayPath(request.path) }}</bdi>
-        <button class="notice-close" :aria-label="t('files.stopLoading')" @click="pane.cancel"><X :size="18" /></button>
+        <bdi>{{ readingPath(request) }}</bdi>
+        <span v-if="request.scope || request.version" class="diff-scope">{{ tabLabel(request, t) }}</span>
+        <button class="notice-close" :aria-label="t('files.stopLoading')" @click="dismiss"><X :size="18" /></button>
       </div>
     </Teleport>
     <nav v-if="!wide" class="pages">

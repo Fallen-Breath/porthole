@@ -1,15 +1,17 @@
 import { computed, onScopeDispose, proxyRefs, shallowRef, useId, watch, type Ref } from 'vue'
+import { useI18n } from 'vue-i18n'
 
 import { readFile } from '../api/file'
 import { readBlob, readDiff, type Comparison } from '../api/git'
 import { onLoginDismissed, session } from '../auth/session'
-import { displayPath, type Location } from '../files/directory'
+import type { Location } from '../files/directory'
 import { newReview, type ReviewFilter } from '../git/changeRows'
 import { useNotices } from '../notices'
 import { preference } from '../preferences'
 import { expanded, expand, hasContext, originalLines, refreshContext, restoreContext } from '../reader/context'
 import {
-  fileError, type DiffBookmark, type DiffPage, type DiffTarget, type Expansion, type ReadingPage, type Source, type SourceVersion,
+  fileError, tabLabel, type DiffBookmark, type DiffPage, type DiffTarget, type Expansion,
+  type ReadingPage, type Source, type SourceVersion,
 } from '../reader/reader'
 import { tabKey, useTabGroups, type CloseTabs, type ReadingTab, type SavedTab, type TabGroup } from './tabs'
 
@@ -41,7 +43,7 @@ type OpenDiff = DiffTarget & {
   | { from: 'changes' | 'review'; retrying?: boolean; order: DiffPage['order'] } & OpenAction
   | { from: 'context'; range: Expansion; retrying?: never }
   | { from: 'restoreContext'; bookmark: DiffBookmark; retrying?: never }
-  | { filter?: ReviewFilter; bookmark?: DiffBookmark } & Restore
+  | { filter?: ReviewFilter; bookmark?: DiffBookmark; dismiss?: () => void } & Restore
   | { from: 'refresh' }
 )
 
@@ -57,8 +59,10 @@ export function useReadingPanes(
   root: string,
   recentVisible: Ref<boolean>,
   saved: { tabs: SavedTab[][]; active: number } | undefined,
+  readingPath: (file: Pick<Source, 'root' | 'path'>) => string,
 ) {
   const notices = useNotices()
+  const { t } = useI18n()
   const { groups, setLimit } = useTabGroups(tabLimit, saved?.tabs)
   const panes = groups.map(createPane)
   type Pane = typeof panes[number]
@@ -175,7 +179,8 @@ export function useReadingPanes(
 
     function gitFailure(request: OpenDiff | OpenOriginal, reason: string, message = 'git.error.' + reason) {
       const key = tabKey(request)
-      const path = displayPath(request.path)
+      const path = readingPath(request)
+      const label = () => tabLabel(request, t)
       const tab = group.find(key)
       if (request.from === 'resume') {
         if (tab) tab.loadError = message
@@ -184,7 +189,7 @@ export function useReadingPanes(
       const page = tab?.source
       if (request.from === 'context' || request.from === 'restoreContext') {
         if (reason === 'readFailed' && page?.scope && page.content && !page.refreshError) page.refreshError = message
-        else notices.show(noticeKey, { message, path })
+        else notices.show(noticeKey, { message, path, label })
         return
       }
       if (request.from === 'refresh') {
@@ -192,7 +197,7 @@ export function useReadingPanes(
         return
       }
       notices.show(request.from === 'navigation' ? navigationKey : noticeKey, {
-        path, message, resolved: request.resolved,
+        path, label, message, resolved: request.resolved,
         retry: reason === 'gone' || reason === 'untrusted' ? undefined : request.retry,
       })
     }
@@ -343,17 +348,17 @@ export function useReadingPanes(
         }
         if (from === 'refresh') {
           notices.show(noticeKey, {
-            path: displayPath(path), message, retry: () => open(request),
+            path: readingPath(request), message, retry: () => open(request),
             resolved: () => group.find(key)?.source !== previous,
           })
         } else if (from === 'recent' && recentVisible.value) {
           recentFailure.value = { path, message }
         } else if (from === 'navigation') {
           notices.show(navigationKey, {
-            path: displayPath(path), message, retry: () => open({ ...request, retrying: true }),
+            path: readingPath(request), message, retry: () => open({ ...request, retrying: true }),
           })
         } else notices.show(noticeKey, {
-          path: displayPath(path), message, retry: request.retry, resolved: request.resolved,
+          path: readingPath(request), message, retry: request.retry, resolved: request.resolved,
         })
       } catch (error) {
         if (!signal.aborted) throw error
@@ -369,7 +374,7 @@ export function useReadingPanes(
   const visibleOpenings = computed(() => panes.flatMap(pane => {
     const request = pane.opening
     if (!request || (request.from === 'recent' && recentVisible.value)) return []
-    return [{ pane, request }]
+    return [{ pane, request, dismiss: 'dismiss' in request ? request.dismiss : pane.cancel }]
   }))
   const recentReads = computed(() => ({
     pending: panes.flatMap(pane => pane.opening?.from === 'recent' ? [pane.opening.path] : []),

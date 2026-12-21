@@ -28,7 +28,7 @@ import TextTools from '../reader/TextTools.vue'
 import UnsupportedView from '../reader/UnsupportedView.vue'
 import type { ViewPosition } from '../reader/editor'
 import {
-  versionLabel, type DiffPage, type Expansion, type ReadingPage, type ReadingTarget, type SourceChoice,
+  tabLabel, tabPath, versionLabel, type DiffPage, type Expansion, type ReadingPage, type ReadingTarget, type SourceChoice,
 } from '../reader/reader'
 import OpenFiles from './OpenFiles.vue'
 import TabActions from './TabActions.vue'
@@ -186,7 +186,8 @@ watch(() => props.group.tabs, tabs => {
         </ReaderBar>
       </Teleport>
     </section>
-    <FileActionPanel v-if="menu" :name="menu.tab.source.path" :anchor="menu.anchor" @close="menu = undefined">
+    <FileActionPanel v-if="menu" :name="tabPath(menu.tab.source, actualFolder)" :label="tabLabel(menu.tab.source, t)"
+                     :anchor="menu.anchor" @close="menu = undefined">
       <TabActions :tabs="group.tabs" :tab="menu.tab" @dismiss="menu = undefined" @split="openInOtherPane"
                   @pin="group.togglePin" @move="group.move" @close="closeTab" />
     </FileActionPanel>
@@ -200,18 +201,6 @@ watch(() => props.group.tabs, tabs => {
   height: 100%;
   min-height: 0;
   container: pane / inline-size;
-}
-
-.reading-pane :deep(.diff-scope) {
-  flex: none;
-  padding-inline: 5px;
-  border-radius: 4px;
-  background: color-mix(in srgb, var(--muted) 10%, transparent);
-  color: var(--muted);
-  font-size: 12px;
-  font-weight: 400;
-  line-height: 17px;
-  white-space: nowrap;
 }
 
 /* Once only the active tab fits, keep the full title width for the file name. */

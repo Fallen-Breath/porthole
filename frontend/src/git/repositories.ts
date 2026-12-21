@@ -2,11 +2,13 @@ import { computed, onScopeDispose, ref, shallowRef, watch, type Ref } from 'vue'
 
 import { checkTrust, discover, type Repository, type TrustedDirectory, type TrustStatus } from '../api/git'
 import { session } from '../auth/session'
-import { absolutePath } from '../files/directory'
+import { absolutePath, relativePath } from '../files/directory'
 import { markFor } from './status'
 import { useWorkspaceStatus } from './workspaceStatus'
 
-export function useRepositories(folder: string, paths: Ref<string[]>, visible: Ref<boolean>, initial?: string) {
+export function useRepositories(
+  folder: string, paths: Ref<string[]>, visible: Ref<boolean>, linkedRoot: Ref<string | undefined>, initialPath?: string,
+) {
   const actualFolder = ref(folder)
   const ready = computed(() => session.state === 'authenticated' || session.state === 'disabled')
   const repositories = shallowRef<Repository[]>([])
@@ -63,7 +65,9 @@ export function useRepositories(folder: string, paths: Ref<string[]>, visible: R
     if (!folders.length) return
     const controller = new AbortController()
     scanning.value = { controller, refreshPath }
-    const result = await discover(folder, folders, controller.signal)
+    const full = folders.includes('')
+    const worktree = full ? linkedRoot.value : undefined
+    const result = await discover(folder, folders, controller.signal, worktree)
     if (controller.signal.aborted) return
     scanning.value = undefined
     if (result === 'unauthenticated') return readFailed(result)
@@ -73,7 +77,6 @@ export function useRepositories(folder: string, paths: Ref<string[]>, visible: R
     }
 
     discoveryError.value = ''
-    const full = folders.includes('')
     // A newly opened file may be the first indication that the root link moved.
     if (!full && result.root !== actualFolder.value) return rescan()
     const found = new Map((full ? [] : repositories.value).map(repo => [repo.path, repo]))
@@ -86,11 +89,20 @@ export function useRepositories(folder: string, paths: Ref<string[]>, visible: R
       trustError.value = ''
     }
     incomplete.value = result.incomplete || (!full && incomplete.value)
-    if (initial) {
-      selection.value = initial
-      initial = undefined
+    if (initialPath) selection.value = initialPath
+    initialPath = undefined
+    // Keep discovered paths for refresh, even if the link was cancelled meanwhile.
+    if (worktree) {
+      const linked = repositoryFor(worktree)
+      const path = linked && relativePath(folder, linked.path)
+      if (path?.includes('/')) {
+        visited.add(path)
+        scanned.add(path)
+      }
     }
-    if (!selected.value) {
+    if (linkedRoot.value) {
+      selection.value = repositoryFor(linkedRoot.value)?.path ?? ''
+    } else if (!selected.value) {
       selection.value = found.has(folder) ? folder : found.size === 1 ? repositories.value[0]!.path : ''
     }
     for (const folder of folders) scanned.add(folder)

@@ -36,7 +36,11 @@ const back = useTemplateRef('back')
 const expanded = ref(false)
 const editing = ref(false)
 const menu = shallowRef<{ tab: ReadingTab; anchor?: DOMRect }>()
-const inline = computed(() => menu.value && !menu.value.anchor ? menu.value.tab : undefined)
+const activeName = computed(() => rows.value.find(row => row.tab === props.active)?.path)
+const inline = computed(() => {
+  const target = menu.value
+  if (target && !target.anchor) return rows.value.find(row => row.tab === target.tab)
+})
 
 function toggle(open: boolean) {
   expanded.value = open
@@ -114,7 +118,7 @@ function escape(event: KeyboardEvent) {
 <template>
   <PopoverRoot :open="expanded" @update:open="toggle">
     <PopoverTrigger class="toolbar-button" :title="t('tabs.openFiles')"
-                    :aria-label="t('tabs.openFiles') + ' ' + displayPath(active.source.path)">
+                    :aria-label="t('tabs.openFiles') + ' ' + activeName">
       <ChevronDown :size="18" />
     </PopoverTrigger>
     <PopoverPortal>
@@ -126,13 +130,16 @@ function escape(event: KeyboardEvent) {
             <button ref="back" class="toolbar-button" :aria-label="t('common.back')" @click="dismiss">
               <ArrowLeft :size="18" />
             </button>
-            <h2><bdi>{{ displayPath(inline.source.path) }}</bdi></h2>
+            <h2>
+              <bdi>{{ inline.directory }}{{ inline.name }}</bdi>
+              <span v-if="inline.scope" class="diff-scope">{{ inline.scope }}</span>
+            </h2>
           </header>
-          <slot :tab="inline" :dismiss="dismiss" :close="close" />
+          <slot :tab="inline.tab" :dismiss="dismiss" :close="close" />
         </template>
         <TabSettings v-else-if="editing" @limit="emit('limit', $event)" @back="dismiss" />
         <header v-else>
-          <h2>{{ t('tabs.openFiles') }} <span>{{ tabs.length }}</span></h2>
+          <h2>{{ t('tabs.openFiles') }} <span class="count">{{ tabs.length }}</span></h2>
           <button class="toolbar-button" :title="t('tabs.settings.title')" :aria-label="t('tabs.settings.title')"
                   @click="editing = true">
             <Settings2 :size="18" />
@@ -160,7 +167,8 @@ function escape(event: KeyboardEvent) {
             </button>
           </li>
         </ul>
-        <FileActionPanel v-if="menu?.anchor" :name="menu.tab.source.path" :anchor="menu.anchor" @close="menu = undefined">
+        <FileActionPanel v-if="menu?.anchor" :name="tabPath(menu.tab.source, root)" :label="tabLabel(menu.tab.source, t)"
+                         :anchor="menu.anchor" @close="menu = undefined">
           <slot :tab="menu.tab" :dismiss="dismiss" :close="close" />
         </FileActionPanel>
       </PopoverContent>
@@ -197,7 +205,7 @@ h2 {
   font-weight: 650;
 }
 
-h2 span {
+.count {
   margin-left: 4px;
   font-size: 14px;
   font-weight: 500;
@@ -205,7 +213,15 @@ h2 span {
 }
 
 .action-title { padding-left: 0; }
+.action-title h2 {
+  display: flex;
+  min-width: 0;
+  align-items: center;
+  gap: 8px;
+  padding-right: 8px;
+}
 .action-title bdi {
+  min-width: 0;
   display: block;
   padding-block: 6px;
   overflow-wrap: anywhere;

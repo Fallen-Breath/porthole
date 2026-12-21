@@ -182,13 +182,19 @@ func inspect(path string, trusted directories) repository {
 	return repo
 }
 
-func discover(ctx context.Context, root string, folders []string, trusted directories) (discovery, error) {
+func discover(ctx context.Context, root string, folders []string, worktree string, trusted directories) (discovery, error) {
 	result := discovery{Directories: trusted}
 	actual, err := actualDirectory(root)
 	if err != nil {
 		return result, err
 	}
 	result.Root = actual
+	// A link names the physical worktree, even when the opened folder is
+	// an alias. Follow only the path below that folder, like an opened file.
+	if relative, ok := strings.CutPrefix(worktree, strings.TrimSuffix(actual, "/")+"/"); ok &&
+		strings.Contains(relative, "/") && fs.ValidPath(relative) {
+		folders = append(folders, relative)
+	}
 	seen := make(map[string]bool)
 	probe := func(path string) bool {
 		if known, ok := seen[path]; ok {
