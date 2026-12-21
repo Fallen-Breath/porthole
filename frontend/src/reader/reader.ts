@@ -2,7 +2,7 @@ import type { DirectoryEntry } from '../api/directory'
 import type { FileContent, FileReadError, UnsupportedFile } from '../api/file'
 import type { Comparison, DiffScope, DiffSide } from '../api/git'
 import { absolutePath, relativePath } from '../files/directory'
-import type { ReviewFilter, ReviewOrder } from '../git/changeRows'
+import type { ReviewFilter, ReviewOrder } from '../git/reviewOrder'
 import { preference } from '../preferences'
 import type { EditorSnapshot, ReadingPosition, ViewPosition } from './editor'
 

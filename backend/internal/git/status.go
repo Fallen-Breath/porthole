@@ -34,9 +34,10 @@ type object struct {
 
 type statusQuery struct {
 	*query
-	index      *os.File
-	excluded   []string
-	incomplete bool
+	index       *os.File
+	excluded    []string
+	linkChanges []change
+	incomplete  bool
 }
 
 func (q *query) openIndex() (*statusQuery, error) {
@@ -99,6 +100,11 @@ func (q *query) readStatus(commit string, send func([]change) error) (bool, erro
 }
 
 func (s *statusQuery) unstaged(add func(change) error) error {
+	for _, c := range s.linkChanges {
+		if err := add(c); err != nil {
+			return err
+		}
+	}
 	args := []string{"status", "--porcelain=v2", "-z", "-uno", "--renames", "--ignore-submodules=all", "--"}
 	for _, path := range s.excluded {
 		args = append(args, ":(top,literal,exclude)"+path)

@@ -46,7 +46,8 @@ const title = computed(() => {
       </span>
       <span class="grow" />
       <span v-if="module" class="module">
-        <code>{{ module.head?.slice(0, 8) || '–' }}<template v-if="file.staged"> → {{ module.index?.slice(0, 8) || '–' }}</template></code>
+        <code v-if="row.group === 'unstaged'">{{ module.index?.slice(0, 8) }}</code>
+        <code v-else>{{ module.head?.slice(0, 8) || '–' }}<template v-if="file.staged"> → {{ module.index?.slice(0, 8) || '–' }}</template></code>
         {{ t('git.module.' + module.checkout) }}
       </span>
       <span v-for="mark in changeMarks(file)" :key="mark" class="git-mark" :data-kind="mark" role="img"

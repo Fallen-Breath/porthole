@@ -5,7 +5,7 @@ import { useI18n } from 'vue-i18n'
 
 import type { Repository } from '../api/git'
 import { displayPath } from '../files/directory'
-import type { DiffEntry } from '../git/changeRows'
+import { reviewPosition, type DiffEntry } from '../git/reviewOrder'
 import { scrollHorizontally } from '../scroll'
 import type DiffView from './DiffView.vue'
 import { expanded } from './context'
@@ -21,19 +21,8 @@ const emit = defineEmits<{ review: [entry: DiffEntry] }>()
 const { t } = useI18n()
 const diff = computed(() => props.page.content)
 const hasExpanded = computed(() => expanded(props.page.context))
-const entries = computed(() => props.page.order?.entries ?? [])
-const index = computed(() => entries.value.findIndex(entry =>
-  entry.scope === props.page.scope && entry.path === props.page.path))
-const previous = computed(() => adjacent(-1))
-const next = computed(() => adjacent(1))
+const position = computed(() => reviewPosition(props.page, props.page.order))
 const folder = computed(() => displayPath(props.page.repositoryPath.split('/').pop() || '/'))
-
-function adjacent(step: number) {
-  if (index.value < 0) return
-  let i = index.value + step
-  while (entries.value[i] && props.page.order!.gone.has(entries.value[i]!)) i += step
-  return entries.value[i]
-}
 </script>
 
 <template>
@@ -41,12 +30,12 @@ function adjacent(step: number) {
     <FolderGit2 :size="16" /><bdi>{{ folder }}</bdi>
     <bdi class="path">{{ diffPath(diff) }}</bdi>
   </div>
-  <div v-if="page.order && index >= 0" class="sequence">
-    <button class="toolbar-button" :disabled="!previous || access !== 'trusted'" :aria-label="t('git.diff.previous')"
-            :title="t('git.diff.previous')" @click="emit('review', previous!)"><ChevronLeft :size="19" /></button>
-    <span>{{ index + 1 }}/<wbr>{{ entries.length }}{{ page.order.incomplete ? '+' : '' }}</span>
-    <button class="toolbar-button" :disabled="!next || access !== 'trusted'" :aria-label="t('git.diff.next')"
-            :title="t('git.diff.next')" @click="emit('review', next!)"><ChevronRight :size="19" /></button>
+  <div v-if="position" class="sequence">
+    <button class="toolbar-button" :disabled="!position.previous || access !== 'trusted'" :aria-label="t('git.diff.previous')"
+            :title="t('git.diff.previous')" @click="emit('review', position.previous!)"><ChevronLeft :size="19" /></button>
+    <span>{{ position.number }}/<wbr>{{ position.total }}{{ position.incomplete ? '+' : '' }}</span>
+    <button class="toolbar-button" :disabled="!position.next || access !== 'trusted'" :aria-label="t('git.diff.next')"
+            :title="t('git.diff.next')" @click="emit('review', position.next!)"><ChevronRight :size="19" /></button>
   </div>
   <button class="toolbar-button" :disabled="!reader?.expandable || reader.full || access !== 'trusted'"
           :title="t('git.diff.full')" :aria-label="t('git.diff.full')" @click="reader?.show('all')">

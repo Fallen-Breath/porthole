@@ -22,14 +22,16 @@ type submodule struct {
 var escapeIgnore = strings.NewReplacer("\\", "\\\\", "*", "\\*", "?", "\\?", "[", "\\[", "]", "\\]", " ", "\\ ")
 
 // The staged diff doesn't list unchanged gitlinks or the individual stages of
-// a conflict. Read those from the parent index without inspecting the worktree.
+// a conflict. Read those from the parent index without entering submodules.
 func (s *statusQuery) readIndex() (map[string]change, error) {
 	entries := make(map[string]change)
-	err := s.records([]string{"ls-files", "--stage", "-z"}, func(record *bufio.Scanner) error {
+	err := s.records([]string{"ls-files", "--stage", "-v", "-z"}, func(record *bufio.Scanner) error {
 		entry, name, ok := bytes.Cut(record.Bytes(), []byte{'\t'})
-		if !ok || len(entry) < 9 {
+		if !ok || len(entry) < 11 || entry[1] != ' ' {
 			return errMetadata
 		}
+		tag := entry[0]
+		entry = entry[2:]
 		stage := entry[len(entry)-1] - '0'
 		link := string(entry[:6]) == "160000"
 		if !link && stage == 0 {
@@ -53,6 +55,10 @@ func (s *statusQuery) readIndex() (map[string]change, error) {
 			if stage == 0 {
 				c.Submodule.Index = id
 				c.Submodule.Head = id
+				// -v marks ordinary tracked paths H, skip-worktree S and assume-unchanged in lowercase.
+				if tag == 'H' {
+					c.Unstaged = s.gitlinkChange(path)
+				}
 			}
 		}
 		entries[path] = c
@@ -70,12 +76,25 @@ func (s *statusQuery) staged(commit string, visit func(change) error) error {
 		// Even --ignore-submodules=all can resolve a submodule's HEAD
 		// during index refresh. Exclude it before either disk pass.
 		if m := c.Submodule; m != nil {
-			m.Checkout = s.checkout(c.Path)
+			if c.Unstaged != "" {
+				m.Checkout = "absent"
+			} else {
+				m.Checkout = s.checkout(c.Path)
+			}
 			if m.Index != "" || c.Conflict != nil || m.Checkout != "absent" {
 				s.excluded = append(s.excluded, c.Path)
 			}
 			if c.Original != "" && s.checkout(c.Original) != "absent" {
 				s.excluded = append(s.excluded, c.Original)
+			}
+			if c.Unstaged != "" {
+				s.linkChanges = append(s.linkChanges, change{
+					Path: c.Path, Submodule: m, Unstaged: c.Unstaged, before: object{"160000", m.Index},
+				})
+				if c.Staged == "" {
+					return nil
+				}
+				c.Unstaged = ""
 			}
 		}
 		return visit(c)
@@ -138,6 +157,19 @@ func (s *statusQuery) staged(commit string, visit func(change) error) error {
 		}
 	}
 	return nil
+}
+
+// Git's submodule exclusion also hides changes to the parent entry itself.
+// An empty directory is an uninitialized checkout, not a deletion.
+func (s *statusQuery) gitlinkChange(path string) string {
+	info, err := os.Lstat(filepath.Join(s.tree.root, path))
+	switch {
+	case errors.Is(err, fs.ErrNotExist), errors.Is(err, syscall.ENOTDIR):
+		return "D"
+	case err == nil && !info.IsDir():
+		return "T"
+	}
+	return ""
 }
 
 func (s *statusQuery) checkout(path string) string {

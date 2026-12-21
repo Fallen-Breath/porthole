@@ -202,7 +202,7 @@ func (q *query) beforeUnstaged(commit string, c change, staged map[string]change
 	if commit == "" {
 		return object{}, nil
 	}
-	if c.Unstaged != "D" {
+	if c.Unstaged != "D" || c.before.mode == "160000" {
 		return c.before, nil
 	}
 	for _, entry := range staged {
@@ -302,7 +302,7 @@ func (s *statusQuery) resolveComparison(commit, scope, path string) (comparison,
 			result.Old = objectSide("head", indexPath, before)
 		}
 		result.New = side{Source: "worktree", Path: path}
-		if staged.after.mode == "160000" {
+		if staged.after.mode == "160000" && unstaged.Unstaged == "" {
 			// Only the parent index can supply the new gitlink. A former
 			// gitlink may already have a regular file at its old path.
 			result.New = objectSide("index", path, staged.after)

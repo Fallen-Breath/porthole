@@ -3,7 +3,7 @@ import { diffArrays } from 'diff'
 import type { Comparison } from '../api/git'
 import type { DiffBookmark, DiffContext, DiffPage, Expansion } from './reader'
 
-export function originalLines(text: string) {
+function originalLines(text: string) {
   // Preserve CRLF and a missing final newline when inserting context.
   return text.split(/(?<=\n)/)
 }
@@ -39,11 +39,41 @@ export function bookmark(page: DiffPage, position = page.position): DiffBookmark
   return result
 }
 
-export function restoreContext(lines: string[], ranges: DiffBookmark['shown']): DiffContext {
+function sameSides(a: Pick<Comparison, 'old' | 'new'>, b: Comparison) {
+  return (['old', 'new'] as const).every(side => {
+    const x = a[side], y = b[side]
+    return x.source === y.source && x.path === y.path && x.mode === y.mode && x.id === y.id &&
+      (x.source !== 'head' || x.commit === y.commit)
+  })
+}
+
+function restoreContext(lines: string[], ranges: DiffBookmark['shown']): DiffContext {
   if (!ranges || ranges === 'all') return { lines, shown: ranges }
   const shown = new Uint8Array(lines.length)
   for (const [first, end] of ranges) shown.fill(1, first, end)
   return { lines, shown }
+}
+
+// Revisiting a bookmark opens a new view. Missing lines can arrive after
+// the user has started reading, so fill them into that same page below.
+export function restoreBookmark(page: DiffPage, saved?: DiffBookmark) {
+  if (!saved) return { page, changed: false }
+  const changed = !sameSides(saved, page.content)
+  const position = changed && saved.position ? { ...saved.position, side: undefined } : saved.position
+  const shown = hasContext(page.content) && (saved.shown === 'all' || saved.old.id === page.content.old.id)
+    ? saved.shown : undefined
+  const context = page.context && restoreContext(page.context.lines, shown)
+  const missing = shown && !context ? { ...saved, position } : undefined
+  return { page: { ...page, context, position }, changed, missing }
+}
+
+export function fillContext(page: DiffPage, text: string, request: { range: Expansion } | { bookmark: DiffBookmark }) {
+  const lines = originalLines(text)
+  if ('range' in request) page.context = expand(lines, request.range)
+  else {
+    page.position = request.bookmark.position
+    page.context = restoreContext(lines, request.bookmark.shown)
+  }
 }
 
 export function expand(lines: string[], range: Expansion, previous?: DiffContext): DiffContext {
@@ -56,7 +86,27 @@ export function expand(lines: string[], range: Expansion, previous?: DiffContext
   return { lines, shown }
 }
 
-export function refreshContext(page: DiffPage, result: Comparison, text?: string): DiffContext | undefined {
+export function samePatch(a: Comparison, b: Comparison) {
+  return a === b || (a.kind === b.kind && sameSides(a, b))
+}
+
+// A commit can change where an index entry opens without changing the patch.
+export function reusePatch(page: DiffPage, result: Comparison) {
+  if (!samePatch(page.content, result)) return false
+  if (page.content.old.commit !== result.old.commit) page.content = { ...page.content, old: result.old }
+  return true
+}
+
+export function refreshDiff(page: DiffPage, result: Comparison, text?: string) {
+  if (!reusePatch(page, result)) {
+    page.context = refreshContext(page, result, text)
+    page.content = result
+    page.position = undefined
+  }
+  page.refreshError = undefined
+}
+
+function refreshContext(page: DiffPage, result: Comparison, text?: string): DiffContext | undefined {
   if (!page.context || !hasContext(result)) return
   if (page.content.old.id === result.old.id) return page.context
   const previous = page.context

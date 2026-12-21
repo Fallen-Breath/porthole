@@ -1,7 +1,7 @@
 import { inject, onScopeDispose, provide, type InjectionKey } from 'vue'
 import { useRouter } from 'vue-router'
 
-import type { ReviewFilter } from '../git/changeRows'
+import type { ReviewFilter } from '../git/reviewOrder'
 import type { ViewPosition } from '../reader/editor'
 import type { DiffBookmark, DiffTarget, Source } from '../reader/reader'
 import { linkedFile, linkedGit, type FileLink, type GitLink } from './links'

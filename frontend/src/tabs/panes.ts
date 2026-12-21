@@ -2,13 +2,13 @@ import { computed, onScopeDispose, proxyRefs, shallowRef, useId, watch, type Ref
 import { useI18n } from 'vue-i18n'
 
 import { readFile } from '../api/file'
-import { readBlob, readDiff, type Comparison } from '../api/git'
+import { readBlob, readDiff } from '../api/git'
 import { onLoginDismissed, session } from '../auth/session'
 import type { Location } from '../files/directory'
-import { newReview, type ReviewFilter } from '../git/changeRows'
+import { newReview, type ReviewFilter } from '../git/reviewOrder'
 import { useNotices } from '../notices'
 import { preference } from '../preferences'
-import { expanded, expand, hasContext, originalLines, refreshContext, restoreContext } from '../reader/context'
+import { expanded, fillContext, refreshDiff, restoreBookmark, reusePatch } from '../reader/context'
 import {
   fileError, tabLabel, type DiffBookmark, type DiffPage, type DiffTarget, type Expansion,
   type ReadingPage, type Source, type SourceVersion,
@@ -46,14 +46,6 @@ type OpenDiff = DiffTarget & {
   | { filter?: ReviewFilter; bookmark?: DiffBookmark; dismiss?: () => void } & Restore
   | { from: 'refresh' }
 )
-
-function sameSides(a: Pick<Comparison, 'old' | 'new'>, b: Comparison) {
-  return (['old', 'new'] as const).every(side => {
-    const x = a[side], y = b[side]
-    return x.source === y.source && x.path === y.path && x.mode === y.mode && x.id === y.id &&
-      (x.source !== 'head' || x.commit === y.commit)
-  })
-}
 
 export function useReadingPanes(
   root: string,
@@ -131,50 +123,41 @@ export function useReadingPanes(
       if (request.from === 'navigation' || (request.version && request.from === 'diff')) {
         const tab = group.find(key)
         if (tab?.source.content) {
-          if (request.scope && tab.source.scope) return restoreDiff(request, tab.source)
+          if (request.scope && tab.source.scope) return restoreDiff(request, tab.source, request.bookmark)
           group.activate(tab)
           return request.opened(target.value.group === group)
         }
-      }
-      if (request.version && request.from === 'diff' && request.lines) {
-        const { root, path, version } = request
-        const text = request.lines.join('')
-        const content = { text, size: new TextEncoder().encode(text).length }
-        group.show({ root, path, version, content })
-        return request.opened(target.value.group === group)
+        if (request.version && request.from === 'diff' && request.lines) {
+          const { root, path, version } = request
+          const text = request.lines.join('')
+          const content = { text, size: new TextEncoder().encode(text).length }
+          const position = tab && !tab.source.scope ? tab.source.position : undefined
+          group.show({ root, path, version, content, position })
+          return request.opened(target.value.group === group)
+        }
       }
       pending.value = request
     }
 
-    function restoreDiff(request: Extract<OpenDiff, Restore>, page: DiffPage) {
-      const { bookmark, filter } = request
+    function restoreDiff(request: Extract<OpenDiff, Restore | OpenAction>, page: DiffPage, bookmark?: DiffBookmark) {
+      const filter = 'filter' in request ? request.filter : undefined
       const previous = page.order?.filter
       if (filter && (filter.query !== previous?.query || filter.prefix !== previous.prefix)) {
         page = { ...page, order: newReview(filter) }
       }
-      const changed = bookmark && !sameSides(bookmark, page.content)
-      let shown = bookmark?.shown
-      if (bookmark) {
-        if (!hasContext(page.content) || (shown !== 'all' && bookmark.old.id !== page.content.old.id)) shown = undefined
-        const context = page.context && restoreContext(page.context.lines, shown)
-        const position = changed && bookmark.position ? { ...bookmark.position, side: undefined } : bookmark.position
-        page = { ...page, context, position }
-      }
-      if (request.from === 'resume') group.restore(page)
+      const restored = restoreBookmark(page, bookmark)
+      if (request.from === 'resume') group.restore(restored.page)
       else {
-        group.show(page)
+        group.show(restored.page)
         request.opened(target.value.group === group)
       }
       // A reopened tab may have only the patch. It stays readable if the
       // optional context read fails, is cancelled or requires another login.
-      if (bookmark && shown && !page.context) {
+      if (restored.missing) {
         const { root, repositoryPath, path, scope, failed } = request
-        open({
-          from: 'restoreContext', root, repositoryPath, path, scope, failed,
-          bookmark: { ...bookmark, position: page.position },
-        })
+        open({ from: 'restoreContext', root, repositoryPath, path, scope, failed, bookmark: restored.missing })
       }
-      if (changed) notices.show(noticeKey, { message: 'git.diff.updated' })
+      if (restored.changed) notices.show(noticeKey, { message: 'git.diff.updated' })
     }
 
     function gitFailure(request: OpenDiff | OpenOriginal, reason: string, message = 'git.error.' + reason) {
@@ -242,18 +225,14 @@ export function useReadingPanes(
         if (!active()) return
         if (typeof result === 'string') return fail(result, 'git.diff.originalUnavailable')
         pending.value = undefined
-        const lines = originalLines(result.text)
         if (page.refreshError === 'git.diff.originalUnavailable') page.refreshError = undefined
-        if (request.from === 'context') page.context = expand(lines, request.range)
-        else {
-          const { shown, position } = request.bookmark
-          group.restore({ ...page, context: restoreContext(lines, shown), position })
-        }
+        fillContext(page, result.text, request)
         return
       }
 
       const tab = group.find(key)
-      const page = tab?.source.scope && tab.source.content ? tab.source : undefined
+      const diff = tab?.source.scope ? tab.source : undefined
+      const page = diff?.content ? diff : undefined
       const base = request.from === 'refresh' && page && expanded(page.context) ? page.content.old.id : undefined
       const response = await readDiff(repo, scope, path, signal, base)
       if (!active()) return
@@ -261,30 +240,24 @@ export function useReadingPanes(
       const { content: result, context } = response
       if (request.from !== 'refresh' && !('order' in request)) {
         pending.value = undefined
-        return restoreDiff(request, { root, repositoryPath, scope, path, content: result })
+        return restoreDiff(request, { root, repositoryPath, scope, path, content: result }, request.bookmark)
       }
 
-      const unchanged = page && page.content.kind === result.kind && sameSides(page.content, result)
-      // A commit can change where an index entry opens without changing the patch.
-      if (unchanged && page.content.old.commit !== result.old.commit) {
-        page.content = { ...page.content, old: result.old }
-      }
       if (request.from === 'refresh') {
         if (!page) return cancel()
-        if (!unchanged) {
-          page.context = refreshContext(page, result, context)
-          page.content = result
-          page.position = undefined
-        }
+        refreshDiff(page, result, context)
         pending.value = undefined
-        page.refreshError = undefined
         confirmRefresh(page)
         return
       }
 
       pending.value = undefined
       const { order } = request
-      if (tab && page && unchanged) {
+      // Reopening an unloaded tab from the list keeps its bookmark but uses the new review order.
+      if (diff && !diff.content) {
+        return restoreDiff(request, { root, repositoryPath, path, scope, order, content: result }, diff.bookmark)
+      }
+      if (tab && page && reusePatch(page, result)) {
         page.order = order
         page.repositoryPath = repositoryPath
         page.refreshError = undefined

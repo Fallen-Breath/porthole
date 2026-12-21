@@ -28,7 +28,11 @@ export function useRepositories(
 
   function readFailed(error: string) {
     if (error === 'unauthenticated') return visible.value ? session.requestLogin() : session.expire()
-    if (error === 'changed' || error === 'untrusted') recheck.value++
+    if (error === 'changed' || error === 'untrusted') {
+      recheck.value++
+      // The denied read may belong to a different repository than the one being polled.
+      if (discoveryError.value) void scan()
+    }
   }
 
   const workspace = useWorkspaceStatus(selected, ready, readFailed, update)
@@ -42,7 +46,7 @@ export function useRepositories(
   }
 
   function accessFor(root: string) {
-    return repositoryFor(root)?.access ?? (scanning.value ? undefined : 'unavailable')
+    return repositoryFor(root)?.access ?? (scanning.value || discoveryError.value ? undefined : 'unavailable')
   }
 
   function repositoryFor(root: string) {
@@ -73,6 +77,8 @@ export function useRepositories(
     if (result === 'unauthenticated') return readFailed(result)
     if (typeof result === 'string') {
       discoveryError.value = result
+      // Discovering another folder later cannot make this workspace's old result current.
+      if (refreshPath && refreshPath === selection.value && workspace.status.value) workspace.error.value ||= result
       return
     }
 

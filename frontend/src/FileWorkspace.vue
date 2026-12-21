@@ -22,8 +22,8 @@ import {
 } from './files/directory'
 import { view } from './files/listing'
 import ChangesPanel from './git/ChangesPanel.vue'
-import { changeRows, comparisons, type ChangeTarget, type DiffEntry } from './git/changeRows'
 import { useRepositories } from './git/repositories'
+import { restoreOrder, type ChangeTarget, type DiffEntry } from './git/reviewOrder'
 import { useWorkspaceStatus } from './git/workspaceStatus'
 import type { RecentFiles as FileHistory } from './history'
 import { useNotices } from './notices'
@@ -149,9 +149,7 @@ const otherRepo = computed(() => {
 const otherStatus = useWorkspaceStatus(otherRepo, git.ready, git.readFailed)
 watch([pendingReview, () => (otherRepo.value ? otherStatus : git.workspace).status.value], ([diff, status]) => {
   if (!diff?.order || !status?.updated || (otherRepo.value ?? git.selected.value)?.root !== diff.root) return
-  const { query, prefix } = diff.order.filter
-  const { rows } = changeRows(status, diff.scope !== 'all', query, prefix, new Set())
-  diff.order = { ...diff.order, entries: comparisons(rows), incomplete: status.incomplete }
+  diff.order = restoreOrder(diff.order, diff.scope, status)
 })
 watch(() => {
   if (!git.ready.value || otherStatus.reading.value || !otherStatus.error.value) return
@@ -166,9 +164,12 @@ watch(() => {
   cleanup(() => notices.close('review'))
 })
 
-watch(() => git.selected.value?.access === 'trusted' ? git.selected.value.root : undefined, () => {
+watch(() => git.selected.value?.access === 'trusted' ? git.selected.value.root : undefined, root => {
   for (const pane of panes) {
-    if (pane.pending?.from === 'changes' || pane.pending?.from === 'conflict') pane.cancel()
+    const request = pane.pending
+    if (request?.from === 'changes' || request?.from === 'conflict') pane.cancel()
+    // An incoming link selects its own repository. History visits are independent of the sidebar.
+    else if (request?.from === 'navigation' && request.scope && request.root !== root) request.dismiss?.()
   }
 })
 for (const pane of panes) {

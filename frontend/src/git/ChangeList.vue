@@ -14,9 +14,8 @@ import type { Repository } from '../api/git'
 import { displayPath } from '../files/directory'
 import { compactDensity } from '../preferences'
 import ChangeEntry from './ChangeEntry.vue'
-import {
-  changeRows, comparisons, diffScope, newReview, type ChangeRow, type ChangeTarget, type ListSnapshot, type ReviewOrder,
-} from './changeRows'
+import { changeRows, diffScope, type ChangeRow, type ListSnapshot } from './changeRows'
+import { startReview, type ChangeTarget, type ReviewOrder } from './reviewOrder'
 import type { WorkspaceStatus } from './status'
 
 const props = defineProps<{
@@ -137,14 +136,12 @@ function toggleFilter() {
   else query.value = ''
 }
 
-// Folding changes the tree, not the set of comparisons. Only tabs opened
-// during the first scan need to follow subsequent batches of that scan.
+// Only tabs opened during the first scan follow later batches of that scan.
 let order: ReviewOrder | undefined
 const scans = new Set<(status: WorkspaceStatus) => void>()
 watch([grouped, query, prefix], () => { order = undefined })
 watch(() => props.status, (next, previous) => {
-  // A late batch may sort ahead of earlier rows. Only an existing review
-  // keeps its prefix; another click uses the order the list now shows.
+  // Another click uses the order the list now shows.
   order = undefined
   if (!next || next.files !== previous?.files) return scans.clear()
   for (const append of scans) append(next)
@@ -154,20 +151,17 @@ watch(() => props.status, (next, previous) => {
 function reviewOrder() {
   if (order) return order
   const status = props.status!
-  const filters = [grouped.value, query.value, prefix.value] as const
-  const review = newReview({ query: query.value, prefix: prefix.value })
-  const seen = new Set<string>()
+  const groups = grouped.value
+  const filter = { query: query.value, prefix: prefix.value }
+  const review = startReview(groups, filter)
   function append(next: WorkspaceStatus) {
-    const current = grouped.value === filters[0] && query.value === filters[1] && prefix.value === filters[2]
-    const all = current && !collapsed.value.size ? rows.value : changeRows(next, ...filters, new Set()).rows
-    const added = comparisons(all, seen)
-    if (added.length) review.entries = review.entries.concat(added)
-    review.incomplete = next.incomplete
+    const current = grouped.value === groups && query.value === filter.query && prefix.value === filter.prefix
+    review.append(next, current && !collapsed.value.size ? rows.value : undefined)
   }
   append(status)
   if (props.loading) scans.add(append)
-  order = review
-  return review
+  order = review.order
+  return order
 }
 
 function choose(row: ChangeRow) {
@@ -213,13 +207,14 @@ function keydown(event: KeyboardEvent) {
   }
   event.preventDefault()
   index = Math.max(0, Math.min(rows.value.length - 1, index))
+  offset = 0
   cursor.value = rows.value[index]!.key
   list.value.scrollToIndex(index)
 }
 </script>
 
 <template>
-  <div ref="viewport" class="change-list">
+  <div ref="viewport" class="change-list" @scroll="offset = 0">
     <div ref="intro" class="flow-root px-4 pt-1.5"><slot /></div>
     <div v-if="status && (status.files.size || status.untrackedFolders.length || status.modules.length)" ref="tools" class="tools">
       <div class="summary">
@@ -256,7 +251,7 @@ function keydown(event: KeyboardEvent) {
       </label>
     </div>
     <p v-if="clean" class="message">{{ t('git.clean') }}</p>
-    <p v-else-if="filtered && !rows.length" class="message" role="status">
+    <p v-else-if="status && filtered && !rows.length && (loading || !status.incomplete)" class="message" role="status">
       {{ t(loading ? 'git.loading' : 'git.noMatches') }}
     </p>
     <div v-if="rows.length" ref="tree" role="tree" tabindex="0" class="tree" :aria-label="t('git.changes')"

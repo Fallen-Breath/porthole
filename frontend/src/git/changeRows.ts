@@ -1,25 +1,7 @@
-import { shallowReactive } from 'vue'
-
 import type { Change, DiffScope } from '../api/git'
 import type { WorkspaceStatus } from './status'
 
 type Group = DiffScope | 'conflicts' | 'untrackedFolders' | 'modules'
-
-export type DiffEntry = { path: string; scope: DiffScope }
-export type ReviewFilter = { query: string; prefix: string }
-
-export interface ReviewOrder {
-  filter: ReviewFilter
-  entries: DiffEntry[]
-  gone: Set<DiffEntry>
-  incomplete: boolean
-}
-
-export function newReview(filter: ReviewFilter) {
-  return shallowReactive<ReviewOrder>({
-    filter, entries: [], gone: shallowReactive(new Set<DiffEntry>()), incomplete: true,
-  })
-}
 
 export type ListSnapshot = {
   grouped: boolean
@@ -29,8 +11,6 @@ export type ListSnapshot = {
   cursor: string
   offset: number
 }
-
-export type ChangeTarget = (DiffEntry & { order: ReviewOrder }) | { path: string; scope?: never }
 
 interface Folder {
   folders: Map<string, Folder>
@@ -53,17 +33,6 @@ export interface ChangeRow {
 export function diffScope({ group, change }: ChangeRow) {
   if (!change || change.conflict || group === 'conflicts' || group === 'untrackedFolders' || group === 'modules') return
   return group
-}
-
-export function comparisons(rows: ChangeRow[], seen?: Set<string>) {
-  const entries: DiffEntry[] = []
-  for (const row of rows) {
-    const scope = diffScope(row)
-    if (!scope || seen?.has(row.key)) continue
-    seen?.add(row.key)
-    entries.push({ path: row.path, scope })
-  }
-  return entries
 }
 
 export function changeMarks(change: Change) {

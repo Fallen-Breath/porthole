@@ -6,12 +6,12 @@ import { ArrowDown, ArrowRight, ArrowUp, FileDiff } from '@lucide/vue'
 import { computed, onBeforeUnmount, onMounted, ref, shallowRef, useTemplateRef, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
 
-import type { Repository } from '../api/git'
+import type { DiffSide, Repository } from '../api/git'
 import FileActionPanel from '../files/FileActionPanel.vue'
 import { isTouch } from '../files/display'
 import { useNotices } from '../notices'
 import DiffSources from './DiffSources.vue'
-import { expand, hasContext } from './context'
+import { expand, hasContext, samePatch } from './context'
 import { contextChanges, diffDocument, diffPath } from './diff'
 import { editorSnapshot, mapReadingPosition, readOnly, snapshotScroll } from './editor'
 import { diffWrap, sideMode, sideSource, type DiffPage, type DiffPoint, type Expansion, type SourceChoice } from './reader'
@@ -53,6 +53,12 @@ const full = ref(false)
 type Row = typeof patch.rows[number]
 const menu = shallowRef<{ row: Row; side: SourceChoice['side']; anchor?: DOMRect }>()
 let selectedSide: SourceChoice['side'] | undefined
+let interaction: 'jump' | 'read' | undefined
+
+function submoduleSide(side: DiffSide) {
+  if (!side.mode) return '–'
+  return side.mode === '160000' ? side.id?.slice(0, 8) : t(sideMode(side))
+}
 
 function choose(row: Row, event?: MouseEvent) {
   if (props.access !== 'trusted' || (!row.old && worktreeLink.value)) return false
@@ -86,18 +92,21 @@ function mark(from: number) {
 
 function show(range: Expansion) {
   if (props.access !== 'trusted') return
+  interaction = undefined
   const { page } = props
   if (page.context) page.context = expand(page.context.lines, range, page.context)
   else emit('expand', range)
 }
 
 function collapse() {
+  interaction = undefined
   const { page } = props
   if (page.context) page.context = { lines: page.context.lines }
 }
 
 function jump(direction: number) {
   if (!view) return
+  interaction = 'jump'
   const { hunks } = patch
   const { head } = view.state.selection.main
   const { top, bottom, left } = view.scrollDOM.getBoundingClientRect()
@@ -165,6 +174,7 @@ async function open(refresh = false) {
   }
   const { page } = props
   const initial = page.position
+  interaction = undefined
   page.position = undefined
   patch = diffDocument(page.content, page.context, choose)
   selectedSide = initial?.side
@@ -218,20 +228,29 @@ async function open(refresh = false) {
 }
 
 onMounted(() => open())
-watch([() => props.page, () => diff.value.hunks, () => props.page.context], ([page, hunks], [previous, old]) => {
-  if (page !== previous || hunks !== old) return open(page === previous)
-  if (!view) return
+watch([() => props.page, diff, () => props.page.context], ([page, result, context], [previous, old, before]) => {
+  if (page !== previous) return open()
+  if (!samePatch(result, old)) return open(true)
+  if (!view || context === before) return
+  // A bookmark may point inside a gap. New input while loading the missing
+  // lines takes priority over both the bookmark and the original viewport.
+  if (page.position && !interaction) return open()
+  const cursor = view.state.selection.main
+  const jumped = interaction === 'jump'
+  const readingAt = jumped || (interaction && !cursor.empty) ? cursor.head : undefined
+  interaction = undefined
+  page.position = undefined
   selectedSide = undefined
   menu.value = undefined
-  const next = diffDocument(page.content, page.context, choose)
+  const next = diffDocument(result, context, choose)
   const changes = contextChanges(patch, next)
   let scroll: ReturnType<typeof EditorView.scrollIntoView> | undefined
-  const shown = page.context?.shown
+  const shown = context?.shown
   if (shown) {
     // Anchor the text after an upward insertion. When revealing all gaps,
     // keep the first visible source line, even if it used to start at zero.
-    const anchor = shown === 'all' ? editorSnapshot(view).firstVisible :
-      patch.gaps.find(gap => shown[gap.last - 1] && !shown[gap.first - 1])?.from
+    const anchor = readingAt ?? (shown === 'all' ? editorSnapshot(view).firstVisible :
+      patch.gaps.find(gap => shown[gap.last - 1] && !shown[gap.first - 1])?.from)
     const at = anchor !== undefined && view.coordsAtPos(anchor)
     const box = view.scrollDOM.getBoundingClientRect()
     if (anchor !== undefined && at && at.bottom > box.top && at.top < box.bottom) {
@@ -241,10 +260,13 @@ watch([() => props.page, () => diff.value.hunks, () => props.page.context], ([pa
   scroll ??= view.scrollSnapshot().map(changes)
   patch = next
   full.value = !patch.gaps.length
+  const selection = view.state.selection.map(changes, 1)
   view.dispatch({
-    changes,
-    selection: view.state.selection.map(changes, 1),
-    effects: [content.reconfigure(patch.extensions), labels.reconfigure(translations()), destination.reconfigure([])],
+    changes, selection,
+    effects: [
+      content.reconfigure(patch.extensions), labels.reconfigure(translations()),
+      destination.reconfigure(jumped ? mark(selection.main.head) : []),
+    ],
   })
   if (scroll) view.dispatch({ effects: scroll })
 }, { flush: 'post' })
@@ -300,6 +322,7 @@ onBeforeUnmount(() => {
     <DiffSources :diff="diff" :row="menu.row" :side="menu.side" @open="openSource" />
   </FileActionPanel>
   <div v-if="hasPatch" ref="host" class="code-editor diff-editor"
+       @pointerdown="interaction = 'read'" @wheel.passive="interaction = 'read'" @keydown="interaction = 'read'"
        :class="{ trusted: access === 'trusted', 'worktree-link': worktreeLink }"
        :style="{ '--number-width': digits + 'ch' }" />
   <div v-else class="summary">
@@ -307,7 +330,7 @@ onBeforeUnmount(() => {
       <FileDiff class="mx-auto mb-2 text-(--subtle)" :size="34" :stroke-width="1.5" />
       <p>{{ summary }}</p>
       <bdi v-if="renamed">{{ diffPath(diff) }}</bdi>
-      <code v-if="diff.kind === 'submodule'">{{ diff.old.id?.slice(0, 8) || '–' }} → {{ diff.new.id?.slice(0, 8) || '–' }}</code>
+      <code v-if="diff.kind === 'submodule'">{{ submoduleSide(diff.old) }} → {{ submoduleSide(diff.new) }}</code>
     </div>
   </div>
 </template>
