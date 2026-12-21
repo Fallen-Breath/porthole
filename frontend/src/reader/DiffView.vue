@@ -3,15 +3,18 @@ import { standardKeymap } from '@codemirror/commands'
 import { Compartment } from '@codemirror/state'
 import { Decoration, EditorView, keymap } from '@codemirror/view'
 import { ArrowDown, ArrowRight, ArrowUp, FileDiff } from '@lucide/vue'
-import { computed, onBeforeUnmount, onMounted, ref, useTemplateRef, watch } from 'vue'
+import { computed, onBeforeUnmount, onMounted, ref, shallowRef, useTemplateRef, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
 
 import type { Repository } from '../api/git'
+import FileActionPanel from '../files/FileActionPanel.vue'
+import { isTouch } from '../files/display'
 import { useNotices } from '../notices'
+import DiffSources from './DiffSources.vue'
 import { expand, hasContext } from './context'
 import { contextChanges, diffDocument, diffPath } from './diff'
 import { editorSnapshot, mapReadingPosition, readOnly, snapshotScroll } from './editor'
-import { diffWrap, sideMode, sideSource, type DiffPage, type Expansion } from './reader'
+import { diffWrap, sideMode, sideSource, type DiffPage, type Expansion, type SourceChoice } from './reader'
 import { detectLanguage, highlighting } from './syntax'
 import './editor.css'
 
@@ -19,7 +22,7 @@ const props = defineProps<{
   page: DiffPage
   access?: Repository['access']
 }>()
-const emit = defineEmits<{ expand: [range: Expansion]; refresh: [] }>()
+const emit = defineEmits<{ expand: [range: Expansion]; refresh: []; open: [choice: SourceChoice] }>()
 const { t, locale } = useI18n()
 const notices = useNotices()
 const host = useTemplateRef('host')
@@ -27,6 +30,7 @@ const diff = computed(() => props.page.content)
 const renamed = computed(() => diff.value.old.path !== diff.value.new.path)
 const modeChanged = computed(() => diff.value.old.mode !== diff.value.new.mode)
 const hasPatch = computed(() => !!diff.value.hunks.length)
+const worktreeLink = computed(() => diff.value.new.source === 'worktree' && diff.value.new.mode === '120000')
 const digits = computed(() => String(Math.max(diff.value.old.lines, diff.value.new.lines, 10)).length)
 const summary = computed(() => {
   const { kind, old, new: next } = diff.value
@@ -46,6 +50,39 @@ const destination = new Compartment()
 const content = new Compartment()
 const expandable = computed(() => hasContext(diff.value))
 const full = ref(false)
+type Row = typeof patch.rows[number]
+const menu = shallowRef<{ row: Row; side: SourceChoice['side']; anchor?: DOMRect }>()
+let selectedSide: SourceChoice['side'] | undefined
+
+function choose(row: Row, event?: MouseEvent) {
+  if (props.access !== 'trusted' || (!row.old && worktreeLink.value)) return false
+  const cell = (event?.target as Element | undefined)?.closest('.diff-numbers')
+  if (event && !cell) return false
+  const old = event ? event.target === cell?.firstElementChild : selectedSide === 'old'
+  const side = !row.next || (row.old && old) ? 'old' : 'new'
+  const anchor = event && !isTouch(event) ? cell?.getBoundingClientRect() : undefined
+  menu.value = { row, side, anchor }
+  return true
+}
+
+function chooseAtCursor(editor: EditorView) {
+  const { state } = editor
+  const row = patch.rows[state.doc.lineAt(state.selection.main.head).number - 1]
+  return !!row && choose(row)
+}
+
+function openSource(choice: SourceChoice) {
+  const row = menu.value!.row
+  menu.value = undefined
+  selectedSide = choice.side
+  view?.dispatch({ selection: { anchor: row.from }, effects: destination.reconfigure(mark(row.from)) })
+  emit('open', choice)
+}
+
+function mark(from: number) {
+  const line = Decoration.line({ class: 'diff-target' }).range(from)
+  return EditorView.decorations.of(Decoration.set([line]))
+}
 
 function show(range: Expansion) {
   if (props.access !== 'trusted') return
@@ -74,11 +111,11 @@ function jump(direction: number) {
   let i = 0
   while (i < hunks.length && hunks[i]![boundary] <= anchor) i++
   const target = direction > 0 ? (hunks[i] ?? hunks[0]!).change : hunks.at(i - 1)!.change
-  const line = Decoration.line({ class: 'diff-target' }).range(target)
+  selectedSide = undefined
   view.dispatch({
     selection: { anchor: target },
     effects: [
-      destination.reconfigure(EditorView.decorations.of(Decoration.set([line]))),
+      destination.reconfigure(mark(target)),
       EditorView.scrollIntoView(target, { y: 'center' }),
     ],
   })
@@ -96,12 +133,13 @@ function translations() {
 }
 
 function snapshot() {
-  if (view) return editorSnapshot(view)
+  if (view) return { ...editorSnapshot(view), side: selectedSide }
 }
 
-defineExpose({ snapshot, expandable, full, show, collapse })
+defineExpose({ page: computed(() => props.page), snapshot, expandable, full, show, collapse })
 
 async function open(refresh = false) {
+  menu.value = undefined
   const parent = host.value
   if (!parent) {
     view?.destroy()
@@ -111,7 +149,8 @@ async function open(refresh = false) {
   const { page } = props
   const initial = page.position
   page.position = undefined
-  patch = diffDocument(page.content, page.context)
+  patch = diffDocument(page.content, page.context, choose)
+  selectedSide = initial?.side
   full.value = !patch.gaps.length
   let selection = initial?.selection
   let scrollTo = initial && snapshotScroll(initial, diffWrap.value ? parent.clientWidth : 0)
@@ -133,9 +172,12 @@ async function open(refresh = false) {
     parent, doc: patch.doc, selection, scrollTo,
     extensions: [
       readOnly(() => editor),
-      keymap.of(standardKeymap),
+      EditorView.updateListener.of(update => {
+        if (update.selectionSet && update.transactions.some(tr => tr.isUserEvent('select'))) selectedSide = undefined
+      }),
+      keymap.of([{ key: 'F4', run: chooseAtCursor }, { key: 'Enter', run: chooseAtCursor }, ...standardKeymap]),
       labels.of(translations()),
-      destination.of([]),
+      destination.of(initial?.side ? mark(patch.doc.lineAt(initial.selection.main.head).from) : []),
       wrapping.of(diffWrap.value ? EditorView.lineWrapping : []),
       content.of(patch.extensions),
       highlighting,
@@ -157,10 +199,12 @@ async function open(refresh = false) {
 }
 
 onMounted(() => open())
-watch([() => props.page, diff, () => props.page.context], ([page, result], [previous, old]) => {
-  if (page !== previous || result !== old) return open(page === previous)
+watch([() => props.page, () => diff.value.hunks, () => props.page.context], ([page, hunks], [previous, old]) => {
+  if (page !== previous || hunks !== old) return open(page === previous)
   if (!view) return
-  const next = diffDocument(result, page.context)
+  selectedSide = undefined
+  menu.value = undefined
+  const next = diffDocument(page.content, page.context, choose)
   const changes = contextChanges(patch, next)
   let scroll: ReturnType<typeof EditorView.scrollIntoView> | undefined
   const shown = page.context?.shown
@@ -189,6 +233,7 @@ watch(diffWrap, wrap => {
   view?.dispatch({ effects: wrapping.reconfigure(wrap ? EditorView.lineWrapping : []) })
 })
 watch([locale, () => props.access], () => {
+  menu.value = undefined
   if (!view) return
   const scroll = view.scrollSnapshot()
   view.dispatch({ effects: labels.reconfigure(translations()) })
@@ -232,7 +277,12 @@ onBeforeUnmount(() => {
       {{ page.refreshError === 'git.error.gone' ? t(page.refreshError) : t('reader.stale', { reason: t(page.refreshError) }) }}
     </template>
   </p>
-  <div v-if="hasPatch" ref="host" class="code-editor diff-editor" :style="{ '--number-width': digits + 'ch' }" />
+  <FileActionPanel v-if="menu" :name="page.path.split('/').at(-1)!" :anchor="menu.anchor" @close="menu = undefined">
+    <DiffSources :diff="diff" :row="menu.row" :side="menu.side" @open="openSource" />
+  </FileActionPanel>
+  <div v-if="hasPatch" ref="host" class="code-editor diff-editor"
+       :class="{ trusted: access === 'trusted', 'worktree-link': worktreeLink }"
+       :style="{ '--number-width': digits + 'ch' }" />
   <div v-else class="summary">
     <div class="m-auto">
       <FileDiff class="mx-auto mb-2 text-(--subtle)" :size="34" :stroke-width="1.5" />
@@ -324,6 +374,14 @@ onBeforeUnmount(() => {
 .diff-editor :deep(.diff-numbers span:last-child) {
   text-align: center;
   font-weight: 700;
+}
+
+.trusted :deep(.diff-numbers:not(.worktree-link .added)) { cursor: pointer; }
+@media (hover: hover) {
+  .trusted :deep(.diff-numbers:not(.worktree-link .added):hover) {
+    color: var(--accent);
+    background-color: var(--selected);
+  }
 }
 
 /* CodeMirror hides its gutter from screen readers. Keep the buttons together

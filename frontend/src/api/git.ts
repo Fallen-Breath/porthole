@@ -133,6 +133,7 @@ export type DiffScope = 'all' | 'staged' | 'unstaged' | 'untracked'
 export interface DiffSide {
   source: 'head' | 'index' | 'worktree' | 'empty'
   path: string
+  // Also present for an index entry that matches the file at HEAD.
   commit?: string
   mode?: string
   id?: string
@@ -184,8 +185,9 @@ export async function readBlob({ path, root }: Pick<Repository, 'path' | 'root'>
     })
     if (!response.ok) return await readError(response)
     if (!response.headers.get('Content-Type')?.startsWith('text/plain')) return 'unavailable'
-    const text = new TextDecoder('utf-8', { ignoreBOM: true }).decode(await response.arrayBuffer())
-    return { text }
+    const bytes = await response.arrayBuffer()
+    const text = new TextDecoder('utf-8', { ignoreBOM: true }).decode(bytes)
+    return { text, size: bytes.byteLength }
   } catch {
     return 'connection'
   }

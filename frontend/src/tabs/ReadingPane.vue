@@ -27,7 +27,9 @@ import ReaderBar from '../reader/ReaderBar.vue'
 import TextTools from '../reader/TextTools.vue'
 import UnsupportedView from '../reader/UnsupportedView.vue'
 import type { ViewPosition } from '../reader/editor'
-import { fileError, type DiffPage, type Expansion, type ReadingPage, type ReadingTarget } from '../reader/reader'
+import {
+  fileError, versionLabel, type DiffPage, type Expansion, type ReadingPage, type ReadingTarget, type SourceChoice,
+} from '../reader/reader'
 import OpenFiles from './OpenFiles.vue'
 import TabActions from './TabActions.vue'
 import TabBar from './TabBar.vue'
@@ -60,6 +62,7 @@ const emit = defineEmits<{
   refresh: [file: ReadingPage]
   expand: [file: DiffPage, range: Expansion]
   review: [page: DiffPage, entry: DiffEntry]
+  open: [page: DiffPage, choice: SourceChoice]
   jump: [before: ViewPosition, after: ViewPosition]
 }>()
 const { t } = useI18n()
@@ -72,9 +75,10 @@ const reader = useTemplateRef('reader')
 const comparison = useTemplateRef('comparison')
 defineExpose({
   index: props.index,
-  position(path: string) {
-    if (reader.value?.path === path && !file.value?.root) return reader.value.position()
+  position(key: string) {
+    if (reader.value && tabKey(reader.value.file) === key) return reader.value.position()
   },
+  comparison: () => comparison.value,
 })
 const menu = shallowRef<{ tab: ReadingTab; anchor?: DOMRect }>()
 
@@ -132,7 +136,14 @@ watch(() => props.group.tabs, tabs => {
     </header>
     <section v-if="page" :key="tabKey(page)" class="pane-content"
              @pointerdown="emit('activate')" @focusin="emit('activate')">
+      <div v-if="file?.version" class="source-version">
+        <span class="diff-scope">{{ versionLabel(file.version, t) }}</span>
+      </div>
+      <div v-if="file?.version && access !== 'trusted'" class="access" role="status">
+        {{ t(access === 'untrusted' ? 'git.error.untrusted' : 'git.error.metadata') }}
+      </div>
       <component v-if="diff && views" :is="views.DiffView" ref="comparison" :page="diff" :access="access"
+                 @open="choice => emit('open', diff!, choice)"
                  @expand="range => emit('expand', diff!, range)" @refresh="emit('refresh', diff)" />
       <UnsupportedView v-else-if="content && 'error' in content" :location="{ root: page.root ?? root, path: page.path }"
                        :file="content" :target="target" />
@@ -156,7 +167,7 @@ watch(() => props.group.tabs, tabs => {
       <Teleport v-if="current && tools" :to="tools">
         <ReaderBar :root="root" :actual-folder="actualFolder" :source="page" :wide="wide" :position="reader?.cursor"
                    :access="access" :refreshing="refreshing" :refreshed="refreshed === page"
-                   @refresh="emit('refresh', page)" @locate="emit('locate', $event)"
+                   @refresh="emit('refresh', page)" @locate="emit('locate', $event)" @open="emit('open', diff!, $event)"
                    @split="openInOtherPane(group.active!)">
           <template v-if="diff && views" #default>
             <component :is="views.DiffTools" :page="diff" :reader="comparison" :access="access"
@@ -207,7 +218,19 @@ watch(() => props.group.tabs, tabs => {
   .pane-title :deep(.diff-scope) { display: none; }
 }
 @container pane (width >= 440px) {
-  .pane-content :deep(.diff-scope) { display: none; }
+  .pane-content :deep(.diff-scope), .source-version { display: none; }
+}
+
+.source-version {
+  padding: 5px 14px;
+  background: var(--page);
+  border-bottom: 1px solid var(--border);
+}
+
+.access {
+  padding: 5px 14px;
+  font-size: 13px;
+  color: var(--warning);
 }
 
 .pane-content {

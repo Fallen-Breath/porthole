@@ -14,16 +14,25 @@ export interface ReadingTarget {
   arrived: (position?: ViewPosition) => void
 }
 
+export type SourceVersion = {
+  repositoryPath: string
+  blob: string
+  commit?: string
+}
+
 export interface Source {
-  // Only files outside the opened folder need their own path base.
+  // Originals and files outside the opened folder use their own path base.
   root?: string
   scope?: never
-  content?: FileContent | UnsupportedFile
+  version?: SourceVersion
+  content?: FileContent | UnsupportedFile | { text: string; size: number }
   path: string
   item?: DirectoryEntry
   position?: ReadingPosition | ViewPosition
   refreshError?: ReadError
 }
+
+export type SourceChoice = { side: 'old' | 'new'; line?: number; blob?: string }
 
 export interface DiffPage {
   root: string
@@ -33,7 +42,7 @@ export interface DiffPage {
   order: ReviewOrder
   content: Comparison
   context?: DiffContext
-  position?: EditorSnapshot
+  position?: EditorSnapshot & { side?: SourceChoice['side'] }
   refreshError?: string
 }
 
@@ -42,9 +51,23 @@ export interface DiffContext {
   shown?: 'all' | Uint8Array
 }
 
+export type DiffBookmark = Pick<Comparison, 'old' | 'new'> & {
+  position?: DiffPage['position']
+  shown?: DiffContext['shown']
+}
+
 export type Expansion = 'all' | { first: number; last: number }
 
 export type ReadingPage = Source | DiffPage
+
+export function tabLabel(page: ReadingPage, t: (key: string) => string) {
+  if (page.scope) return t('git.' + page.scope)
+  return page.version ? versionLabel(page.version, t) : ''
+}
+
+export function versionLabel({ commit, blob }: SourceVersion, t: (key: string) => string) {
+  return t(commit ? 'git.diff.head' : 'git.diff.index') + ' ' + (commit ?? blob).slice(0, 8)
+}
 
 export function sideSource(side: DiffSide) {
   return side.source === 'head' && !side.commit ? 'git.unborn' : 'git.diff.' + side.source

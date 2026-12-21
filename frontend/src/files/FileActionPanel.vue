@@ -100,4 +100,26 @@ bdi {
   overflow-y: auto;
   white-space: pre-wrap;
 }
+
+.actions :deep(.action) {
+  display: flex;
+  align-items: center;
+  width: 100%;
+  min-height: calc(var(--control-size) + 2px);
+  gap: 12px;
+  padding-inline: 12px;
+  border-radius: 9px;
+  font-size: 15px;
+}
+
+.actions :deep(.action:enabled:hover), .actions :deep(a.action:hover) {
+  background: var(--soft);
+}
+
+.action-popover :deep(.action) {
+  padding-inline: 10px;
+  gap: 10px;
+  border-radius: 6px;
+  font-size: 14px;
+}
 </style>

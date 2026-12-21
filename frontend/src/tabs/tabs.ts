@@ -3,7 +3,10 @@ import { computed, proxyRefs, shallowReactive, shallowRef, type Ref } from 'vue'
 import type { ViewPosition } from '../reader/editor'
 import type { ReadingPage, Source } from '../reader/reader'
 
-export function tabKey({ path, root, scope }: Pick<ReadingPage, 'path' | 'root' | 'scope'>) {
+type TabTarget = Pick<ReadingPage, 'path' | 'root' | 'scope'> & Pick<Source, 'version'>
+
+export function tabKey({ path, root, scope, version }: TabTarget) {
+  if (version) return [root, path, version.commit, version.blob].join('\0')
   return root ? [root, scope, path].join('\0') : path
 }
 

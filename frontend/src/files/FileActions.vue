@@ -17,7 +17,7 @@ import FileActionPanel from './FileActionPanel.vue'
 const props = defineProps<{
   anchor?: DOMRect
   canSplit?: boolean
-  diff?: boolean
+  versioned?: boolean
   item?: DirectoryEntry
   mark?: { kind: string; label: string }
   location: Location
@@ -28,7 +28,7 @@ const emit = defineEmits<{ close: []; split: [] }>()
 const { t } = useI18n()
 const name = props.item?.name ?? props.location.path.split('/').pop()!
 const folder = props.item && isFolder(props.item)
-const diskFile = computed(() => !props.diff && (!props.item || (props.item.info?.kind === 'file' && !props.item.error)))
+const diskFile = computed(() => !props.versioned && (!props.item || (props.item.info?.kind === 'file' && !props.item.error)))
 const size = computed(() => {
   const bytes = props.size ?? props.item?.info?.size
   return bytes === undefined ? '' : formatSize(bytes)
@@ -46,7 +46,7 @@ const copies = computed(() => {
     const preview = decodeURI(url.value.replace(/\/\/.*&file=/, '//…&file='))
     items.push({ kind: 'fileLink', icon: Link, value: url.value, preview: displayPath(preview) })
   }
-  if (props.position) {
+  if (diskFile.value && props.position) {
     items.push({
       kind: 'positionLink',
       icon: MapPin,
@@ -91,7 +91,8 @@ async function copy(kind: string, value: string) {
       <p v-if="missingLinkTarget(item)" class="text-(--warning)">{{ t('files.link.missing') }}</p>
       <p v-else-if="item.error" class="text-(--error)">{{ t('files.error.' + item.error) }}</p>
     </div>
-    <button v-if="canSplit && (diff || diskFile)" class="action" @click="emit('split'); emit('close')">
+    <slot />
+    <button v-if="canSplit && (versioned || diskFile)" class="action" @click="emit('split'); emit('close')">
       <Columns2 :size="17" />{{ t('workspace.openInOtherPane') }}
     </button>
     <a v-if="url" class="action" :href="url" target="_blank" rel="noopener" @click="emit('close')">
@@ -152,17 +153,6 @@ bdi {
   margin-top: 6px;
 }
 
-.action {
-  display: flex;
-  align-items: center;
-  width: 100%;
-  min-height: calc(var(--control-size) + 2px);
-  gap: 12px;
-  padding-inline: 12px;
-  border-radius: 9px;
-  font-size: 15px;
-}
-
 .action > :not(.preview) {
   flex: none;
 }
@@ -195,10 +185,6 @@ bdi {
 
 .preview.target {
   direction: rtl;
-}
-
-.action:hover {
-  background: var(--soft);
 }
 
 a.action:focus-visible {
@@ -241,13 +227,6 @@ a.action:focus-visible {
   inset: -3px 12px auto;
   height: 1px;
   background: var(--border);
-}
-
-.action-popover .action {
-  padding-inline: 10px;
-  gap: 10px;
-  border-radius: 6px;
-  font-size: 14px;
 }
 
 .action-popover .preview {

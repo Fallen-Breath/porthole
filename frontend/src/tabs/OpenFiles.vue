@@ -8,7 +8,7 @@ import FileActionPanel from '../files/FileActionPanel.vue'
 import { displayPath } from '../files/directory'
 import { actionAnchor, fileIcon } from '../files/display'
 import { PopoverContent } from '../overlays'
-import { tabPath } from '../reader/reader'
+import { tabLabel, tabPath } from '../reader/reader'
 import TabSettings from './TabSettings.vue'
 import { tabKey, type ReadingTab } from './tabs'
 
@@ -25,7 +25,7 @@ const rows = computed(() => props.tabs.map(tab => {
   const path = displayPath(tabPath(tab.source, props.root))
   const start = path.lastIndexOf('/') + 1
   const missing = !tab.source.scope && tab.source.refreshError === 'notFound'
-  const scope = tab.source.scope ? t('git.' + tab.source.scope) : ''
+  const scope = tabLabel(tab.source, t)
   return {
     tab, scope, missing, directory: path.slice(0, start), name: path.slice(start),
     path: [path, scope].filter(Boolean).join(' '),
@@ -146,7 +146,7 @@ function escape(event: KeyboardEvent) {
                     :aria-label="missing ? path + ' ' + t('reader.error.notFound') : path"
                     :aria-description="tab.pinned ? t('tabs.pinned') : undefined"
                     @click="toggle(false); emit('select', tab)">
-              <component :is="tab.pinned ? Pin : scope ? FileDiff : fileIcon(tab.source.path)" :class="{ pin: tab.pinned }" :size="17" />
+              <component :is="tab.pinned ? Pin : tab.source.scope ? FileDiff : fileIcon(tab.source.path)" :class="{ pin: tab.pinned }" :size="17" />
               <bdi><span class="directory">{{ directory }}</span><span :class="{ 'line-through': missing }">{{ name }}</span></bdi>
               <span v-if="scope" class="scope">{{ scope }}</span>
             </button>

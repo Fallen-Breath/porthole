@@ -7,8 +7,9 @@ import type { Repository } from '../api/git'
 import FileActions from '../files/FileActions.vue'
 import { absolutePath, displayPath, relativePath } from '../files/directory'
 import { actionAnchor, formatSize, modifiedDate } from '../files/display'
+import DiffSources from './DiffSources.vue'
 import ReaderInfo from './ReaderInfo.vue'
-import { fileError, sideMode, sideSource, type ReadingPage } from './reader'
+import { fileError, sideMode, sideSource, versionLabel, type ReadingPage, type SourceChoice } from './reader'
 
 const props = defineProps<{
   root: string
@@ -24,6 +25,7 @@ const emit = defineEmits<{
   locate: [path: string]
   split: []
   refresh: []
+  open: [choice: SourceChoice]
 }>()
 const { t } = useI18n()
 const actions = shallowRef<{ anchor?: DOMRect }>()
@@ -41,7 +43,7 @@ const canLocate = computed(() => {
   if (side?.source === 'worktree' && !side.mode) return false
   return !!treePath.value && side?.mode !== '160000'
 })
-const actionLocation = computed(() => diff.value && treePath.value
+const actionLocation = computed(() => (diff.value || file.value?.version) && treePath.value
   ? { root: props.actualFolder, path: treePath.value } : location)
 const refreshLabel = computed(() => t(diff.value ? 'git.diff.refresh' : 'reader.refresh'))
 const staleMessage = computed(() => file.value?.content && file.value.refreshError
@@ -53,7 +55,8 @@ const staleMessage = computed(() => file.value?.content && file.value.refreshErr
     <slot :filename="name" />
     <span v-if="$slots.default" class="separator" aria-hidden="true" />
     <button class="toolbar-button refresh" :title="staleMessage ?? refreshLabel" :aria-label="refreshLabel"
-            :aria-description="staleMessage" :aria-busy="refreshing" :disabled="diff ? access !== 'trusted' : !source.content"
+            :aria-description="staleMessage" :aria-busy="refreshing"
+            :disabled="diff ? access !== 'trusted' : !!file?.version || !source.content"
             :aria-disabled="refreshing || undefined" @click="emit('refresh')">
       <Check v-if="refreshed" class="text-(--accent)" :size="17" />
       <RefreshCw v-else :class="{ 'animate-spin': refreshing }" :size="17" />
@@ -63,7 +66,7 @@ const staleMessage = computed(() => file.value?.content && file.value.refreshErr
       <template v-if="diff">
         <dt>{{ t('git.changes') }}</dt><dd>{{ t('git.' + source.scope) }}</dd>
         <template v-for="side in [diff.old, diff.new]" :key="side.source">
-          <dt>{{ t(sideSource(side)) }} <code v-if="side.commit">{{ side.commit.slice(0, 8) }}</code></dt>
+          <dt>{{ t(sideSource(side)) }} <code v-if="side.source === 'head' && side.commit">{{ side.commit.slice(0, 8) }}</code></dt>
           <dd v-if="!side.mode">–</dd>
           <dd v-else>
             <bdi v-if="diff.old.path !== diff.new.path">{{ displayPath(side.path) }}</bdi>
@@ -74,8 +77,13 @@ const staleMessage = computed(() => file.value?.content && file.value.refreshErr
         </template>
       </template>
       <template v-else-if="file?.content">
+        <template v-if="file.version">
+          <dt>{{ t('git.diff.version') }}</dt><dd>{{ versionLabel(file.version, t) }}</dd>
+        </template>
         <dt>{{ t('files.fields.size') }}</dt><dd>{{ formatSize(file.content.size) }}</dd>
-        <dt>{{ t('files.fields.modified') }}</dt><dd>{{ modifiedDate.format(file.content.modified) }}</dd>
+        <template v-if="'modified' in file.content">
+          <dt>{{ t('files.fields.modified') }}</dt><dd>{{ modifiedDate.format(file.content.modified) }}</dd>
+        </template>
       </template>
       <template v-if="$slots.info" #info><slot name="info" /></template>
     </ReaderInfo>
@@ -90,8 +98,11 @@ const staleMessage = computed(() => file.value?.content && file.value.refreshErr
     </button>
   </footer>
 
-  <FileActions v-if="actions" :location="actionLocation" :diff="!!diff" :item="file?.item" :size="file?.content?.size" can-split
-               :position="position" :anchor="actions.anchor" @close="actions = undefined" @split="emit('split')" />
+  <FileActions v-if="actions" :location="actionLocation" :versioned="!!diff || !!file?.version" :item="file?.item"
+               :size="file?.content?.size" can-split :position="position"
+               :anchor="actions.anchor" @close="actions = undefined" @split="emit('split')">
+    <DiffSources v-if="diff && access === 'trusted'" :diff="diff" @open="actions = undefined; emit('open', $event)" />
+  </FileActions>
 </template>
 
 <style scoped>

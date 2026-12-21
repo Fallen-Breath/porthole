@@ -2,7 +2,6 @@
 import { computed, onBeforeUnmount, reactive, ref, shallowRef, useTemplateRef, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
 
-import type { FileContent } from '../api/file'
 import { useNotices } from '../notices'
 import SourceEditor from './SourceEditor.vue'
 import { restorePosition, sourceDocument, type InitialPosition, type ViewPosition } from './editor'
@@ -11,7 +10,7 @@ import { detectLanguage } from './syntax'
 
 const props = defineProps<{
   source: Source
-  file: FileContent
+  file: { text: string }
   target?: ReadingTarget
 }>()
 const emit = defineEmits<{ jump: [before: ViewPosition, after: ViewPosition] }>()
@@ -59,6 +58,7 @@ function jump(line: number, column: number) {
 
 defineExpose({
   path: props.source.path,
+  file: computed(() => props.source),
   cursor, selected, language, lineEnding,
   encoding: computed(() => content.value.encoding),
   lineCount: computed(() => content.value.doc.lines),

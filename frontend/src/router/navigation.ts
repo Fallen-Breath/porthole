@@ -2,13 +2,15 @@ import { inject, onScopeDispose, provide, type InjectionKey } from 'vue'
 import { useRouter } from 'vue-router'
 
 import type { ViewPosition } from '../reader/editor'
+import type { DiffBookmark, DiffPage, Source } from '../reader/reader'
 import { linkedFile, type FileLink } from './links'
 
 const visitSchemaVersion = 1
 
 type Destination =
   | { kind: 'directory'; path: string }
-  | { kind: 'file'; path: string; pane: number; position?: ViewPosition }
+  | { kind: 'file'; pane: number; position?: ViewPosition } & Pick<Source, 'root' | 'path' | 'version'>
+  | { kind: 'diff'; pane: number } & Pick<DiffPage, 'root' | 'repositoryPath' | 'scope' | 'path'>
 
 export type Visit = Destination & { step: number }
 export type Arrival = { root: string; file?: FileLink; visit?: Visit }
@@ -48,19 +50,24 @@ export function useAddress(open: (address: Arrival | undefined, delta: number) =
   }))
   read(history.location, 0)
 
-  // The first successful destination consumes the incoming link, even after a failed read.
+  // Jumping from the other pane can record its visible Diff and then the
+  // source in one turn. Concurrent router pushes would cancel the first visit.
+  let written: Promise<unknown> = Promise.resolve()
   return function write(root?: string, visit?: Visit) {
-    void router.push({
-      path: '/', query: { folder: root }, force: true, replace: incomingLink,
+    const replace = incomingLink
+    incomingLink = false
+    const push = () => router.push({
+      path: '/', query: { folder: root }, force: true, replace,
       state: { visit: visit ? { ...visit, schemaVersion: visitSchemaVersion } : null },
     })
-    incomingLink = false
+    written = written.then(push, push)
   }
 }
 
 type Bookmark = {
-  origin?: number | 'recent'
+  origin?: number | 'recent' | 'changes'
   position?: ViewPosition
+  diff?: DiffBookmark
   list?: { path: string; cursor: string; offset: number }
 }
 
@@ -90,7 +97,8 @@ export function useNavigation(
     return {
       position: router.options.history.state.position as number,
       step, last, arrived: !!displayed,
-      bookmarks: [...bookmarks],
+      // Editor snapshots belong to the live workspace, not browser storage.
+      bookmarks: Array.from(bookmarks, ([id, { diff, ...rest }]) => [id, rest]),
     }
   }
 
@@ -103,13 +111,14 @@ export function useNavigation(
     return true
   }
 
-  function record(target: Destination, recent = false) {
+  function record(target: Destination, from?: 'files' | 'recent' | 'changes') {
     const origin = displayed?.kind === 'directory' ? displayed.step : displayed && bookmarks.get(displayed.step)?.origin
     step++
     for (let i = step; i <= last; i++) bookmarks.delete(i)
     last = step
     displayed = { ...target, step }
-    bookmarks.set(step, target.kind === 'file' ? { origin: recent ? 'recent' : origin } : {})
+    const source = from === 'files' ? (typeof origin === 'number' ? origin : undefined) : from ?? origin
+    bookmarks.set(step, target.kind === 'directory' ? {} : { origin: source })
     write(displayed)
   }
 

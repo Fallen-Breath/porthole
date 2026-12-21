@@ -5,7 +5,7 @@ import { useI18n } from 'vue-i18n'
 
 import { displayPath } from '../files/directory'
 import { fileIcon } from '../files/display'
-import { tabPath } from '../reader/reader'
+import { tabLabel, tabPath } from '../reader/reader'
 import { scrollHorizontally } from '../scroll'
 import { tabKey, type ReadingTab } from './tabs'
 
@@ -38,7 +38,7 @@ const labels = computed(() => {
       depth = Math.max(depth, shared)
     }
     const directory = depth ? parts.slice(-1 - depth, -1).join('/') || '.' : ''
-    const scope = tab.source.scope ? t('git.' + tab.source.scope) : ''
+    const scope = tabLabel(tab.source, t)
     const missing = !tab.source.scope && tab.source.refreshError === 'notFound'
     return {
       tab, missing, name: displayPath(parts.at(-1)!), scope, directory: displayPath(directory),

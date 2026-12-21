@@ -21,6 +21,7 @@ var errGone = errors.New("change no longer in requested scope")
 type side struct {
 	Source string `json:"source"`
 	Path   string `json:"path"`
+	// A matching index entry can also be opened at this commit.
 	Commit string `json:"commit,omitzero"`
 	Mode   string `json:"mode,omitzero"`
 	ID     string `json:"id,omitzero"`
@@ -229,6 +230,7 @@ func (q *query) beforeUnstaged(commit string, c change, staged map[string]change
 func (s *statusQuery) resolveComparison(commit, scope, path string) (comparison, error) {
 	var staged, unstaged change
 	// For a second rename the index path is known only after the second pass.
+	checkWorktree := scope == "all" || scope == "unstaged"
 	origins := make(map[string]change)
 	err := s.staged(commit, func(c change) error {
 		if c.Path == path {
@@ -237,7 +239,7 @@ func (s *statusQuery) resolveComparison(commit, scope, path string) (comparison,
 			}
 			staged = c
 		}
-		if scope == "all" && c.Staged != "" {
+		if checkWorktree && c.Staged != "" {
 			origins[c.Path] = c
 		}
 		return nil
@@ -245,14 +247,17 @@ func (s *statusQuery) resolveComparison(commit, scope, path string) (comparison,
 	if err != nil {
 		return comparison{}, err
 	}
-	if scope == "all" || scope == "unstaged" {
+	if checkWorktree {
 		err = s.unstaged(func(c change) error {
 			if c.Path == path {
 				unstaged = c
-				if c.Unstaged == "R" && staged.Staged != "D" {
-					staged = origins[c.Original]
-				}
-			} else if c.Unstaged == "R" && c.Original == path {
+			}
+			if scope != "all" || c.Unstaged != "R" {
+				return nil
+			}
+			if c.Path == path && staged.Staged != "D" {
+				staged = origins[c.Original]
+			} else if c.Original == path {
 				// Moving onto a staged deletion replaces the destination.
 				// Keep the source deletion too if it was present in HEAD.
 				if origins[c.Path].Staged == "D" && staged.Staged != "A" {
@@ -277,6 +282,15 @@ func (s *statusQuery) resolveComparison(commit, scope, path string) (comparison,
 	case scope == "unstaged" && unstaged.Unstaged != "":
 		result.Old = objectSide("index", indexPath, unstaged.before)
 		result.New = side{Source: "worktree", Path: path}
+		if result.Old.ID != "" && origins[indexPath].Staged == "" {
+			before, err := s.beforeUnstaged(commit, unstaged, origins)
+			if err != nil {
+				return comparison{}, err
+			}
+			if before == unstaged.before {
+				result.Old.Commit = commit
+			}
+		}
 	case scope == "all" && (staged.Staged != "" || unstaged.Unstaged != ""):
 		if staged.Staged != "" {
 			result.Old = objectSide("head", cmp.Or(staged.Original, staged.Path), staged.before)

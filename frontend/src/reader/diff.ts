@@ -198,7 +198,7 @@ function visibleMarks(view: EditorView, rows: Row[]) {
   return Decoration.set(marks, true)
 }
 
-export function diffDocument(diff: Comparison, context?: DiffContext) {
+export function diffDocument(diff: Comparison, context: DiffContext | undefined, choose: (row: Row, event: MouseEvent) => void) {
   const rows: Row[] = []
   const hunks: { from: number; change: number; to: number }[] = []
   const gaps: Gap[] = []
@@ -290,6 +290,14 @@ export function diffDocument(diff: Comparison, context?: DiffContext) {
     EditorView.clipboardOutputFilter.of(copy),
     gutter({
       class: 'diff-gutter',
+      domEventHandlers: {
+        click(_view, line, event) {
+          const row = rows[doc.lineAt(line.from).number - 1]
+          if (!row || !(event instanceof MouseEvent) || event.target === event.currentTarget) return false
+          choose(row, event)
+          return true
+        },
+      },
       lineMarker(_view, line) {
         const row = rows[doc.lineAt(line.from).number - 1]
         return row ? new Numbers(row) : null
