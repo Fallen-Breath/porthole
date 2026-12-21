@@ -25,6 +25,25 @@ test('reopening a path reuses the tab in that pane only', () => {
   assert.equal(right.active?.pinned, false)
 })
 
+test('a file and its comparisons in different worktrees and scopes keep separate tabs', () => {
+  const [group] = useTabGroups(ref(0)).groups
+  const path = 'src/main.go'
+  const staged = { root: '/work/a', repositoryPath: '/work/a', path, scope: 'staged' } as const
+  group.show({ path })
+  group.show(staged)
+  group.togglePin(group.active!)
+  group.show({ ...staged, scope: 'unstaged' })
+  group.show({ ...staged, root: '/work/b', repositoryPath: '/work/b' })
+  assert.equal(group.tabs.length, 4)
+  assert.equal(group.active?.pinned, false)
+
+  group.show({ ...staged })
+  assert.equal(group.tabs.length, 4)
+  assert.equal(group.active?.source.root, '/work/a')
+  assert.equal(group.active?.source.scope, 'staged')
+  assert.equal(group.active?.pinned, true)
+})
+
 test('closing the active tab returns to the last used tab after reordering', () => {
   const [group] = useTabGroups(ref(0)).groups
   for (const path of ['a', 'b', 'c', 'd']) group.show({ path })

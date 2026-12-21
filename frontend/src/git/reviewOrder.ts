@@ -1,7 +1,7 @@
 import { shallowReactive } from 'vue'
 
 import type { DiffScope } from '../api/git'
-import { changeRows, diffScope, type ChangeRow } from './changeRows'
+import { changeRows, diffScope, type ChangeRow } from './changeRows.ts'
 import type { WorkspaceStatus } from './status'
 
 export type DiffEntry = { path: string; scope: DiffScope }

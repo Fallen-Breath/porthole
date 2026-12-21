@@ -41,6 +41,44 @@ jobs:
           cache-dependency-path: backend/go.sum
       - run: go test ${{ matrix.flags }} ./...
 
+  test-git-integration:
+    name: Test Git Integration (${{ matrix.git }})
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        git: ['2.30.2', system]
+    defaults:
+      run:
+        working-directory: backend
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-go@v7
+        with:
+          go-version-file: backend/go.mod
+          cache-dependency-path: backend/go.sum
+
+      - name: Extract Git 2.30.2 from Debian 11
+        if: matrix.git == '2.30.2'
+        working-directory: ${{ runner.temp }}
+        run: |
+          curl -fsSL --retry 3 -o git.deb https://snapshot.debian.org/archive/debian/20250811T000000Z/pool/main/g/git/git_2.30.2-1+deb11u2_amd64.deb
+          echo 'ddc8eb5da311dbf0ecfe4bd4da5f539aeecec22865828538b5c86039af2eca8c  git.deb' | sha256sum -c -
+          mkdir old-git
+          ar p git.deb data.tar.xz | tar -xJ -C old-git ./usr/bin/git
+
+      - name: Test Git comparisons
+        run: |
+          if [[ '${{ matrix.git }}' != system ]]; then
+            export PATH="$RUNNER_TEMP/old-git/usr/bin:$PATH"
+            test "$(git --version)" = "git version ${{ matrix.git }}"
+          fi
+          git --version
+          go test -count=1 -tags=integration ./internal/git/integration
+      - name: Test Git comparisons with the race detector
+        if: matrix.git == 'system'
+        run: go test -count=1 -race -tags=integration ./internal/git/integration
+
   test-frontend:
     name: Test Frontend
     runs-on: ubuntu-latest
@@ -60,7 +98,7 @@ jobs:
 
   image:
     name: Build Docker Image
-    needs: [test-backend, test-frontend]
+    needs: [test-backend, test-git-integration, test-frontend]
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v7
