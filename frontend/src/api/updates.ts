@@ -1,10 +1,26 @@
 import type { DirectoryRequest } from './directory'
 
-export type UpdateTarget = { kind: 'trust' } | (Required<DirectoryRequest> & { kind: 'file' | 'directory' })
+interface PathTarget extends Required<DirectoryRequest> {
+  kind: 'file' | 'directory'
+}
 
-type Request = { type: 'subscribe'; targets: UpdateTarget[] } | { type: 'ping' }
-type Reply = { type: 'ready'; errors?: { index: number; error: string }[] } | { type: 'changed'; indices: number[] }
-type Message = Reply | { type: 'pong' }
+type TrustTarget = { kind: 'trust' }
+export type UpdateTarget = TrustTarget | PathTarget
+
+type Subscribe = { type: 'subscribe'; targets: UpdateTarget[] }
+type Ping = { type: 'ping' }
+type Request = Subscribe | Ping
+
+interface Rejection {
+  index: number
+  error: string
+}
+
+type Ready = { type: 'ready'; errors?: Rejection[] }
+type Changed = { type: 'changed'; indices: number[] }
+type Pong = { type: 'pong' }
+type Reply = Ready | Changed
+type Message = Reply | Pong
 
 export function connectUpdates(opened: () => void, receive: (message: Reply) => void, disconnected: () => void) {
   const socket = new WebSocket('/api/updates')

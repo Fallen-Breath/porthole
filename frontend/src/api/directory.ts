@@ -15,16 +15,22 @@ export const fileErrors = [
 
 export type FileError = (typeof fileErrors)[number]
 
+interface FileInfo {
+  kind: 'file' | 'directory' | 'symlink' | 'other'
+  size: number
+  modified: number // Unix milliseconds
+}
+
+interface Symlink {
+  target?: string
+}
+
 export interface DirectoryEntry {
   name: string
   // Resolved links use the target's attributes. A failed stat can leave only the name.
-  info: {
-    kind: 'file' | 'directory' | 'symlink' | 'other'
-    size: number
-    modified: number // Unix milliseconds
-  } | null
+  info: FileInfo | null
   // The link itself can be usable even when its target path can't be displayed.
-  link?: { target?: string }
+  link?: Symlink
   error?: FileError
 }
 

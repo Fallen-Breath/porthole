@@ -17,6 +17,11 @@ export interface UnsupportedFile extends FileMetadata {
 const readErrors = [...fileErrors, 'changed'] as const
 export type FileReadError = (typeof readErrors)[number]
 
+interface FileFailure {
+  error: FileReadError | UnsupportedFile['error']
+  size?: number
+}
+
 export async function readFile(
   { root, path }: Required<DirectoryRequest>,
   signal: AbortSignal,
@@ -36,7 +41,7 @@ export async function readFile(
     const modified = Number(response.headers.get('X-File-Modified') ?? NaN)
     if (!response.ok) {
       if (!type?.startsWith('application/json')) return 'unavailable'
-      const failure: { error: FileReadError | UnsupportedFile['error']; size?: number } = await response.json()
+      const failure: FileFailure = await response.json()
       const error = failure?.error
       if (error === 'binary' || error === 'encoding' || error === 'tooLarge') {
         if (failure.size === undefined || !Number.isInteger(modified)) return 'unavailable'

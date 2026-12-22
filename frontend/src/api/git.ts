@@ -17,12 +17,27 @@ export interface TrustedDirectory {
   scope: TrustScope
 }
 
+interface DiscoverRequest {
+  root: string
+  folders: string[]
+  worktree?: string
+}
+
 export interface Discovery {
   root: string
   directories: TrustedDirectory[]
   repositories: Repository[]
   parent?: Repository
   incomplete: boolean
+}
+
+interface AccessRequest {
+  paths: string[]
+}
+
+interface AccessResponse {
+  directories: TrustedDirectory[]
+  repositories: Repository[]
 }
 
 export interface TrustStatus {
@@ -35,11 +50,28 @@ export interface TrustPath {
   role: 'directory' | 'worktree' | 'git' | 'sharedGit' | 'worktreeGit'
 }
 
-type TrustChange =
-  | { action: 'preview' | 'remove'; path: string }
-  | { action: 'addDirectory' | 'addRepository'; path: string; scope: TrustScope; parent: boolean; confirmed: TrustPath[] }
+interface TrustPathRequest {
+  action: 'preview' | 'remove'
+  path: string
+}
 
-type TrustResult = { preview: TrustPath[]; changed: boolean } | TrustStatus
+interface TrustGrantRequest {
+  action: 'addDirectory' | 'addRepository'
+  path: string
+  scope: TrustScope
+  parent: boolean
+  confirmed: TrustPath[]
+}
+
+export type TrustRequest = TrustPathRequest | TrustGrantRequest
+
+type TrustPreview = { preview: TrustPath[]; changed: boolean }
+type TrustResult = TrustPreview | TrustStatus
+
+interface SafeDirectoryRequest {
+  path: string
+  root: string
+}
 
 type Failure = 'unauthenticated' | 'connection' | 'unavailable'
 
@@ -70,31 +102,37 @@ export function discover(root: string, folders: string[], signal: AbortSignal, w
     if (!response.ok) return 'unavailable'
     const result: Discovery = await response.json()
     return Array.isArray(result?.repositories) && Array.isArray(result.directories) ? result : 'unavailable'
-  }, { root, folders, worktree })
+  }, { root, folders, worktree } satisfies DiscoverRequest)
 }
 
 export function checkTrust(paths: string[], signal: AbortSignal) {
-  type Access = Pick<Discovery, 'directories' | 'repositories'>
-  return request<Access | 'unavailable'>('access', signal, async response => {
+  return request<AccessResponse | 'unavailable'>('access', signal, async response => {
     if (!response.ok) return 'unavailable'
-    const status: Access = await response.json()
+    const status: AccessResponse = await response.json()
     return Array.isArray(status?.repositories) && Array.isArray(status.directories) ? status : 'unavailable'
-  }, { paths })
+  }, { paths } satisfies AccessRequest)
 }
 
-export function changeTrust(change: TrustChange, signal: AbortSignal) {
+export function changeTrust(change: TrustRequest, signal: AbortSignal) {
   return request<TrustResult | 'invalid' | 'unavailable'>('trust', signal, async response => {
     if (response.status === 422) return 'invalid'
     if (!response.ok && response.status !== 409) return 'unavailable'
-    const result = await response.json()
     if (change.action === 'preview' || response.status === 409) {
+      const result: TrustPath[] = await response.json()
       return Array.isArray(result) && result.length ? { preview: result, changed: response.status === 409 } : 'unavailable'
     }
+    const result: TrustStatus = await response.json()
     return Array.isArray(result?.directories) ? result : 'unavailable'
   }, change)
 }
 
 export type ChangeKind = 'A' | 'M' | 'D' | 'R' | 'C' | 'T'
+
+interface Submodule {
+  head?: string
+  index?: string
+  checkout: 'unchecked' | 'absent' | 'unavailable'
+}
 
 export interface Change {
   path: string
@@ -103,14 +141,16 @@ export interface Change {
   unstaged?: ChangeKind
   untracked?: boolean
   conflict?: [string, string, string]
-  submodule?: { head?: string; index?: string; checkout: 'unchecked' | 'absent' | 'unavailable' }
+  submodule?: Submodule
 }
 
+type StatusHead = { head: Head }
+type StatusChanges = { changes: Change[] }
 type StatusEnd = {
   end: 'complete' | 'incomplete' | 'readFailed' | 'changed' | 'untrusted' | 'timeout'
   elapsedMs?: number
 }
-type StatusBatch = { head: Head } | { changes: Change[] } | StatusEnd
+type StatusBatch = StatusHead | StatusChanges | StatusEnd
 
 async function readError(response: Response) {
   if (response.status === 401) return 'unauthenticated'
@@ -143,25 +183,31 @@ export interface DiffSide {
   lines: number
 }
 
-export interface Comparison {
+interface Hunk {
+  oldStart: number
+  oldLines: number
+  newStart: number
+  newLines: number
+  // A space, minus or plus followed by one original line, including its line ending.
+  lines: string[]
+}
+
+interface Patch {
+  added: number
+  deleted: number
+  hunks: Hunk[]
+}
+
+export interface Comparison extends Patch {
   version?: string
   old: DiffSide
   new: DiffSide
   kind: 'text' | 'unchanged' | 'binary' | 'encoding' | 'submodule' | 'tooLarge'
-  added: number
-  deleted: number
-  hunks: {
-    oldStart: number
-    oldLines: number
-    newStart: number
-    newLines: number
-    // A space, minus or plus followed by one original line, including its line ending.
-    lines: string[]
-  }[]
 }
 
-type DiffOptions = { contextBase?: string; knownVersion?: string; checkOnly?: false } |
-  { knownVersion: string; checkOnly: true; contextBase?: never }
+type DiffReadOptions = { contextBase?: string; knownVersion?: string; checkOnly?: false }
+type DiffCheckOptions = { knownVersion: string; checkOnly: true; contextBase?: never }
+type DiffOptions = DiffReadOptions | DiffCheckOptions
 
 interface DiffResponse extends Comparison {
   context?: string
@@ -220,7 +266,7 @@ export async function readBlob({ path, root }: Pick<Repository, 'path' | 'root'>
 export async function readStatus(
   { path, root }: Repository,
   signal: AbortSignal,
-  receive: (batch: { head: Head } | { changes: Change[] }) => void,
+  receive: (batch: StatusHead | StatusChanges) => void,
   priority: RequestPriority,
 ): Promise<StatusEnd | Awaited<ReturnType<typeof readError>> | 'connection'> {
   const idle = new AbortController()
@@ -275,5 +321,5 @@ export function addSafeDirectory({ path, root }: Repository, signal: AbortSignal
     if (response.status === 422) return 'wildcard'
     if (response.status === 504) return 'configUnknown'
     return 'configFailed'
-  }, { path, root })
+  }, { path, root } satisfies SafeDirectoryRequest)
 }

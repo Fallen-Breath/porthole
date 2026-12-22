@@ -45,12 +45,14 @@ func readRequest(w http.ResponseWriter, r *http.Request, req any) bool {
 	return true
 }
 
+type discoverRequest struct {
+	Root     string   `json:"root"`
+	Folders  []string `json:"folders"`
+	Worktree string   `json:"worktree"`
+}
+
 func (s *service) discover(w http.ResponseWriter, r *http.Request) {
-	var req struct {
-		Root     string   `json:"root"`
-		Folders  []string `json:"folders"`
-		Worktree string   `json:"worktree"`
-	}
+	var req discoverRequest
 	if !readRequest(w, r, &req) {
 		return
 	}
@@ -72,22 +74,21 @@ func (s *service) discover(w http.ResponseWriter, r *http.Request) {
 	response.WriteJSON(w, r, http.StatusOK, result)
 }
 
-type trustStatus struct {
-	Directories directories `json:"directories"`
-	Repository  *repository `json:"repository,omitzero"`
+type accessRequest struct {
+	Paths []string `json:"paths"`
+}
+
+type accessResponse struct {
+	Directories  directories  `json:"directories"`
+	Repositories []repository `json:"repositories"`
 }
 
 func (s *service) checkTrust(w http.ResponseWriter, r *http.Request) {
-	var req struct {
-		Paths []string `json:"paths"`
-	}
+	var req accessRequest
 	if !readRequest(w, r, &req) {
 		return
 	}
-	status := struct {
-		Directories  directories  `json:"directories"`
-		Repositories []repository `json:"repositories"`
-	}{Directories: s.directories()}
+	status := accessResponse{Directories: s.directories()}
 	for _, path := range req.Paths {
 		if r.Context().Err() != nil {
 			return
@@ -99,6 +100,11 @@ func (s *service) checkTrust(w http.ResponseWriter, r *http.Request) {
 		status.Repositories = append(status.Repositories, inspect(path, status.Directories))
 	}
 	response.WriteJSON(w, r, http.StatusOK, status)
+}
+
+type trustStatus struct {
+	Directories directories `json:"directories"`
+	Repository  *repository `json:"repository,omitzero"`
 }
 
 func (s *service) writeTrustStatus(w http.ResponseWriter, r *http.Request, path string) {
@@ -317,11 +323,13 @@ func writeReadError(w http.ResponseWriter, r *http.Request, err error) {
 	}
 }
 
+type safeDirectoryRequest struct {
+	Path string `json:"path"`
+	Root string `json:"root"`
+}
+
 func (s *service) addSafeDirectory(w http.ResponseWriter, r *http.Request) {
-	var req struct {
-		Path string `json:"path"`
-		Root string `json:"root"`
-	}
+	var req safeDirectoryRequest
 	if !readRequest(w, r, &req) {
 		return
 	}

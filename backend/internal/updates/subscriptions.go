@@ -17,13 +17,13 @@ const (
 	directoryInterval = 10 * time.Second
 )
 
-type target struct {
+type updateTarget struct {
 	Kind string `json:"kind"`
 	Root string `json:"root"`
 	Path string `json:"path"`
 }
 
-func (t target) valid() bool {
+func (t updateTarget) valid() bool {
 	if t.Kind == "trust" {
 		return t.Root == "" && t.Path == ""
 	}
@@ -31,7 +31,7 @@ func (t target) valid() bool {
 }
 
 type subscription struct {
-	target
+	updateTarget
 	index    int
 	seen     files.Observation
 	next     time.Time
@@ -80,14 +80,14 @@ type subscriptions struct {
 	refill time.Time
 }
 
-func (s *subscriptions) replace(ctx context.Context, targets []target) []rejection {
-	previous := make(map[target]*subscription, len(s.items))
+func (s *subscriptions) replace(ctx context.Context, targets []updateTarget) []rejection {
+	previous := make(map[updateTarget]*subscription, len(s.items))
 	for _, item := range s.items {
-		previous[item.target] = item
+		previous[item.updateTarget] = item
 	}
 
 	var rejected []rejection
-	seen := make(map[target]bool, len(targets))
+	seen := make(map[updateTarget]bool, len(targets))
 	s.items = nil
 	for i, t := range targets {
 		if ctx.Err() != nil {
@@ -100,7 +100,7 @@ func (s *subscriptions) replace(ctx context.Context, targets []target) []rejecti
 		seen[t] = true
 		item := previous[t]
 		if item == nil {
-			item = &subscription{target: t}
+			item = &subscription{updateTarget: t}
 			if t.Kind != "trust" {
 				item.sample(ctx)
 			}

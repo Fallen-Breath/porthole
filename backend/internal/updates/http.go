@@ -12,8 +12,8 @@ import (
 )
 
 type request struct {
-	Type    string   `json:"type"`
-	Targets []target `json:"targets"`
+	Type    string         `json:"type"`
+	Targets []updateTarget `json:"targets"`
 }
 
 type rejection struct {
@@ -55,7 +55,7 @@ func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	defer cancel()
 	// The page keeps at most one unconfirmed list. Leave the reader free
 	// to handle heartbeat and disconnect while a previous scan finishes.
-	requests := make(chan []target, 1)
+	requests := make(chan []updateTarget, 1)
 	go func() {
 		defer cancel()
 		readRequests(ctx, conn, requests)
@@ -106,7 +106,7 @@ func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	}
 }
 
-func readRequests(ctx context.Context, conn *websocket.Conn, requests chan<- []target) {
+func readRequests(ctx context.Context, conn *websocket.Conn, requests chan<- []updateTarget) {
 	for {
 		read, stop := context.WithTimeout(ctx, 45*time.Second)
 		kind, data, err := conn.Read(read)

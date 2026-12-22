@@ -25,13 +25,13 @@ type fileRequest struct {
 }
 
 type directoryListing struct {
-	Root       string  `json:"root,omitzero"`
-	Entries    []entry `json:"entries"`
-	Incomplete bool    `json:"incomplete"`
+	Root       string           `json:"root,omitzero"`
+	Entries    []directoryEntry `json:"entries"`
+	Incomplete bool             `json:"incomplete"`
 	metadata   fileMetadata
 }
 
-type entry struct {
+type directoryEntry struct {
 	Name  string    `json:"name"`
 	Info  *fileInfo `json:"info"`
 	Link  *symlink  `json:"link,omitzero"`
@@ -182,8 +182,8 @@ func resolvePath(ctx context.Context, req fileRequest, ancestors map[fileID]bool
 	return path, nil
 }
 
-func inspectEntry(fd int, name string, ancestors map[fileID]bool) entry {
-	item := entry{Name: name}
+func inspectEntry(fd int, name string, ancestors map[fileID]bool) directoryEntry {
+	item := directoryEntry{Name: name}
 	var stat unix.Stat_t
 	if err := unix.Fstatat(fd, name, &stat, unix.AT_SYMLINK_NOFOLLOW); err != nil {
 		item.Error = fileError(err)

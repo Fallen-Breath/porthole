@@ -20,7 +20,7 @@ import (
 var errGone = errors.New("change no longer in requested scope")
 
 // A present, fully read entry has a mode and version even if zero bytes long.
-type side struct {
+type diffSide struct {
 	Source string `json:"source"`
 	Path   string `json:"path"`
 	// A matching index entry can also be opened at this commit.
@@ -31,16 +31,16 @@ type side struct {
 }
 
 type comparison struct {
-	Old     side   `json:"old"`
-	New     side   `json:"new"`
-	Kind    string `json:"kind"`
-	Version string `json:"version,omitzero"`
-	Context string `json:"context,omitzero"`
+	Old     diffSide `json:"old"`
+	New     diffSide `json:"new"`
+	Kind    string   `json:"kind"`
+	Version string   `json:"version,omitzero"`
+	Context string   `json:"context,omitzero"`
 	patch
 }
 
-func objectSide(source, path string, o object) side {
-	v := side{Source: source, Path: path}
+func objectSide(source, path string, o object) diffSide {
+	v := diffSide{Source: source, Path: path}
 	if o.mode != "000000" {
 		v.Mode, v.ID = o.mode, o.id
 	}
@@ -102,7 +102,7 @@ func (q *query) compare(req comparisonRequest, dir string) (comparison, error) {
 // changes which original the reader can open, even with the same patch.
 func (c *comparison) version(root, scope string) string {
 	fields := []string{root, scope}
-	for _, v := range []side{c.Old, c.New} {
+	for _, v := range []diffSide{c.Old, c.New} {
 		fields = append(fields, v.Source, v.Path, v.Commit, v.Mode, v.ID)
 	}
 	return fmt.Sprintf("%x", sha256.Sum256([]byte(strings.Join(fields, "\x00"))))
@@ -176,7 +176,7 @@ func lineCount(data []byte) int {
 	return lines
 }
 
-func (q *query) readObject(v side) ([]byte, error) {
+func (q *query) readObject(v diffSide) ([]byte, error) {
 	if v.Mode == "" || v.Mode == "160000" {
 		return nil, nil
 	}
@@ -417,7 +417,7 @@ func (s *statusQuery) resolveComparison(commit, scope, path string) (comparison,
 		result.New = objectSide("index", path, staged.after)
 	case scope == "unstaged" && unstaged.Unstaged != "":
 		result.Old = objectSide("index", indexPath, unstaged.before)
-		result.New = side{Source: "worktree", Path: path}
+		result.New = diffSide{Source: "worktree", Path: path}
 		if result.Old.ID != "" && origins[indexPath].Staged == "" {
 			before, err := s.beforeUnstaged(commit, unstaged, origins)
 			if err != nil {
@@ -437,7 +437,7 @@ func (s *statusQuery) resolveComparison(commit, scope, path string) (comparison,
 			}
 			result.Old = objectSide("head", indexPath, before)
 		}
-		result.New = side{Source: "worktree", Path: path}
+		result.New = diffSide{Source: "worktree", Path: path}
 		if staged.after.mode == "160000" && unstaged.Unstaged == "" {
 			// Only the parent index can supply the new gitlink. A former
 			// gitlink may already have a regular file at its old path.
@@ -481,7 +481,7 @@ func (s *statusQuery) untrackedComparison(path string, file bool) (comparison, e
 	}
 	// A staged rename may already have consumed HEAD's entry here.
 	return comparison{
-		Old: side{Source: "empty", Path: path},
-		New: side{Source: "worktree", Path: path},
+		Old: diffSide{Source: "empty", Path: path},
+		New: diffSide{Source: "worktree", Path: path},
 	}, nil
 }

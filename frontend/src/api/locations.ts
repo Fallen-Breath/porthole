@@ -6,10 +6,17 @@ export interface Favorite {
   color: (typeof colors)[number]
 }
 
-export type FavoriteChange =
-  | { action: 'add' | 'remove'; path: string }
-  | ({ action: 'edit' } & Favorite)
-  | { action: 'order'; paths: string[] }
+interface FavoriteList {
+  favorites: Favorite[]
+}
+
+interface FavoriteEdit extends Favorite {
+  action: 'edit'
+}
+
+type FavoritePathChange = { action: 'add' | 'remove'; path: string }
+type FavoriteOrder = { action: 'order'; paths: string[] }
+export type FavoriteChange = FavoritePathChange | FavoriteEdit | FavoriteOrder
 
 export interface RecentItem {
   path: string
@@ -25,8 +32,11 @@ interface RecentFiles {
   files: RecentItem[]
 }
 
-export type HistoryEdit = { action: 'remove'; path: string } | { action: 'clear' }
-type RecentChange = { action: 'open'; path: string } | HistoryEdit
+type OpenRecent = { action: 'open'; path: string }
+type RemoveRecent = { action: 'remove'; path: string }
+type ClearRecent = { action: 'clear' }
+export type HistoryEdit = RemoveRecent | ClearRecent
+type RecentChange = OpenRecent | HistoryEdit
 
 async function request(
   endpoint: string,
@@ -49,7 +59,7 @@ export async function requestFavorites(signal: AbortSignal, change?: FavoriteCha
     if (response.status === 401) return 'unauthenticated'
     if (response.status === 409) return 'removed'
     if (!response.ok) return 'unavailable'
-    const list: { favorites: Favorite[] } = await response.json()
+    const list: FavoriteList = await response.json()
     return Array.isArray(list?.favorites) ? list.favorites : 'unavailable'
   } catch {
     return 'connection'

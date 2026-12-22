@@ -5,7 +5,9 @@ import { computed, onScopeDispose, ref, shallowRef, useTemplateRef, watch } from
 import { useI18n } from 'vue-i18n'
 
 import BusyButton from '../BusyButton.vue'
-import { changeTrust, type Repository, type TrustedDirectory, type TrustScope, type TrustStatus } from '../api/git'
+import {
+  changeTrust, type Repository, type TrustedDirectory, type TrustRequest, type TrustScope, type TrustStatus,
+} from '../api/git'
 import { session } from '../auth/session'
 import { displayPath } from '../files/directory'
 import { DialogContent } from '../overlays'
@@ -79,7 +81,7 @@ function confirm() {
   }
 }
 
-async function submit(change: Parameters<typeof changeTrust>[0]) {
+async function submit(change: TrustRequest) {
   if (pending.value) return
   error.value = ''
   // A manual path lookup may resume after login. Never repeat a write.
