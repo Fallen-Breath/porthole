@@ -7,6 +7,7 @@ export interface AuthStatus {
 }
 
 type Failure = 'connection' | 'unavailable'
+export type StatusResult = (AuthStatus & { error?: never }) | { error: Failure }
 
 export function parseAuthState(value: unknown): AuthStatus['state'] | undefined {
   if (value === 'disabled' || value === 'authenticated' || value === 'unauthenticated') return value
@@ -28,7 +29,7 @@ async function request(operation: 'status' | 'login' | 'logout', signal: AbortSi
   }
 }
 
-export async function readStatus(signal: AbortSignal): Promise<AuthStatus['state'] | Failure> {
+export async function readStatus(signal: AbortSignal): Promise<StatusResult> {
   let error: Failure = 'connection'
   for (const delay of [0, 500, 1500]) {
     if (delay) await new Promise(resolve => setTimeout(resolve, delay))
@@ -39,19 +40,20 @@ export async function readStatus(signal: AbortSignal): Promise<AuthStatus['state
       continue
     }
     if (!response.ok) {
-      if (response.status < 500) return 'unavailable'
+      if (response.status < 500) return { error: 'unavailable' }
       error = 'unavailable'
       continue
     }
     try {
       const status: AuthStatus = await response.json()
-      return parseAuthState(status?.state) ?? 'unavailable'
+      const state = parseAuthState(status?.state)
+      return state ? { state } : { error: 'unavailable' }
     } catch (cause) {
-      if (cause instanceof SyntaxError) return 'unavailable'
+      if (cause instanceof SyntaxError) return { error: 'unavailable' }
       error = 'connection'
     }
   }
-  return error
+  return { error }
 }
 
 export async function submitAuth(operation: 'login' | 'logout', signal: AbortSignal, body?: LoginRequest) {

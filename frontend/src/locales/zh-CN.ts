@@ -50,6 +50,7 @@ export default {
     notice: {
       connection: '无法连接到 Porthole',
       unavailable: '服务暂不可用',
+      updates: '自动刷新暂不可用',
       signOutFailed: '退出失败',
       signOutUnknown: '退出未完成',
     },
@@ -275,6 +276,8 @@ export default {
   },
 
   workspace: {
+    refreshOptions: '刷新选项',
+    autoRefresh: '全局自动刷新',
     reading: '阅读',
     resumeReading: '继续阅读',
     resizeSidebar: '调整侧栏宽度',
@@ -320,6 +323,7 @@ export default {
     path: '目录路径',
     up: '上一级',
     collapseAll: '全部折叠',
+    refresh: '刷新文件列表',
     stopLoading: '取消读取',
     locate: '定位文件',
     locateFailed: '未找到此项',

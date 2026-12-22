@@ -1,15 +1,15 @@
 import { reactive, shallowRef, watch } from 'vue'
 
-import { parseAuthState, readStatus, submitAuth, type AuthStatus } from '../api/auth'
+import { parseAuthState, readStatus, submitAuth, type AuthStatus, type StatusResult } from '../api/auth'
 import { clearWorkspace } from '../workspaceStorage'
 
 type State = AuthStatus['state'] | 'checking' | 'unavailable' | 'expired'
-export type SessionNotice = 'connection' | 'unavailable' | 'cookies' | 'incorrect' | 'signOutFailed' | 'signOutUnknown'
+type SessionNotice = 'connection' | 'unavailable' | 'cookies' | 'incorrect' | 'verifyLogin' | 'signOutFailed' | 'signOutUnknown'
 type Action = 'initial' | 'status' | 'sync' | 'login' | 'logout'
 
 const channel = new BroadcastChannel('porthole.session')
 const current = shallowRef<AbortController>()
-let nextCheck: number | undefined
+export const lastStatus = shallowRef<StatusResult>()
 
 // Passwords must not appear in the Pinia action timeline.
 export const session = reactive({
@@ -25,7 +25,7 @@ export const session = reactive({
   },
   closePrompt() {
     session.prompt = false
-    session.notice = undefined
+    if (session.notice !== 'verifyLogin') session.notice = undefined
   },
   requestLogin() {
     if (session.state !== 'expired') session.expire()
@@ -38,7 +38,6 @@ export const session = reactive({
     session.state = 'expired'
     channel.postMessage('expired')
   },
-  check: () => update('status'),
   login: (password: string) => update('login', password),
   logout: () => update('logout'),
 })
@@ -49,16 +48,11 @@ export function onLoginDismissed(cancel: () => void) {
   })
 }
 
-function resume() {
-  if (!document.hidden) void session.check()
-}
-
-function onPageShow(event: PageTransitionEvent) {
-  if (event.persisted) resume()
+export function checkStatus() {
+  void update('status')
 }
 
 function stopChecking() {
-  window.clearTimeout(nextCheck)
   current.value?.abort()
   current.value = undefined
 }
@@ -66,6 +60,7 @@ function stopChecking() {
 function clearSession() {
   clearWorkspace()
   stopChecking()
+  lastStatus.value = undefined
   session.prompt = false
   session.pending = undefined
   session.notice = undefined
@@ -107,15 +102,20 @@ async function update(action: Action, password?: string) {
     // Only the first render can use the document's snapshot. Always check the
     // current cookie after a login or an uncertain write.
     const initial = action === 'initial' ? parseAuthState(document.documentElement.dataset.portholeAuth) : undefined
-    const state = initial ?? await readStatus(signal)
+    const result: StatusResult = initial ? { state: initial } : await readStatus(signal)
     if (signal.aborted) return
+    lastStatus.value = result
+
     // A lost logout response needs a status check, never an automatic second write.
     const checkingLogout = action === 'logout' || session.notice === 'signOutUnknown'
-    if (state === 'connection' || state === 'unavailable') {
-      session.notice = checkingLogout ? 'signOutUnknown' : state
-      if (session.state === 'checking') session.state = 'unavailable'
+    if (result.error) {
+      if (checkingLogout) session.notice = 'signOutUnknown'
+      else if (session.state === 'checking') session.state = 'unavailable'
+      else if (action === 'login' && !writeFailure) session.notice = 'verifyLogin'
+      else if (action === 'login' || session.state === 'unauthenticated') session.notice = result.error
       return
     }
+    const { state } = result
     if (checkingLogout && state === 'unauthenticated') return completeLogout()
     const expired = state === 'unauthenticated' &&
       (previous === 'authenticated' || previous === 'disabled' || previous === 'expired')
@@ -124,7 +124,8 @@ async function update(action: Action, password?: string) {
     if (state === 'unauthenticated') {
       if (action === 'login') session.notice = writeFailure ?? 'cookies'
       else if (session.notice !== 'incorrect' && session.notice !== 'cookies') session.notice = undefined
-    } else if (checkingLogout && state === 'authenticated') {
+    } else if (state === 'authenticated' && (checkingLogout || session.notice === 'signOutFailed')) {
+      // A successful background check doesn't resolve a failed sign-out.
       session.notice = 'signOutFailed'
     } else {
       session.notice = undefined
@@ -139,9 +140,6 @@ async function update(action: Action, password?: string) {
     if (!signal.aborted) {
       session.pending = undefined
       current.value = undefined
-      // TODO: With auto-refresh, coordinate HTTP failures and WebSocket reconnects to report
-      // each outage once, back off retries and recheck subscribed content per refresh settings.
-      if (session.state === 'authenticated') nextCheck = window.setTimeout(resume, 30_000)
     }
   }
 }
@@ -154,15 +152,9 @@ export function monitorSession() {
       void update('sync')
     }
   }
-  window.addEventListener('online', resume)
-  document.addEventListener('visibilitychange', resume)
-  window.addEventListener('pageshow', onPageShow)
   void update('initial')
   return () => {
     stopChecking()
     channel.close()
-    window.removeEventListener('online', resume)
-    document.removeEventListener('visibilitychange', resume)
-    window.removeEventListener('pageshow', onPageShow)
   }
 }

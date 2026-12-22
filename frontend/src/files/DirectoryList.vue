@@ -56,8 +56,8 @@ const emptyMessage = computed(() => {
 })
 const rowHeight = computed(() => compactDensity.value ? 36 : 54)
 
-watch(() => root.value.listing, (listing, _, onCleanup) => {
-  if (listing.incomplete && listing.entries.length) {
+watch(() => root.value.listing.incomplete && !!root.value.listing.entries.length, (incomplete, _, onCleanup) => {
+  if (incomplete) {
     notices.show('incomplete', { message: 'files.status.incomplete' })
     onCleanup(() => notices.close('incomplete'))
   }
@@ -92,9 +92,9 @@ function restoreScroll(offset: number) {
   scrollRequest.value = { offset }
 }
 
-// Wait for the virtualizer to attach when leaving an empty folder.
+// Follow navigation, not index changes caused by a refreshed listing.
 watch([
-  scrollRequest, active, selected, () => props.folderPrefix, tree, () => absolutePath(root.value),
+  () => scrollRequest.value, selected, () => props.folderPrefix, tree, () => absolutePath(root.value),
 ], async ([request], [previous]) => {
   await nextTick()
   if (request && request !== previous) list.value.scrollToOffset(request.offset)

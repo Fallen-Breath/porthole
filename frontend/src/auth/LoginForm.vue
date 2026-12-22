@@ -1,9 +1,10 @@
 <script setup lang="ts">
-import { Eye, EyeOff, LoaderCircle, LockKeyhole, LogIn } from '@lucide/vue'
+import { Eye, EyeOff, LoaderCircle, LockKeyhole, LogIn, RefreshCw } from '@lucide/vue'
 import { nextTick, ref } from 'vue'
 import { useI18n } from 'vue-i18n'
 
-import { session } from './session'
+import BusyButton from '../BusyButton.vue'
+import { checkStatus, lastStatus, session } from './session'
 
 const { t } = useI18n()
 const input = ref<HTMLInputElement>()
@@ -21,7 +22,15 @@ async function signIn() {
 </script>
 
 <template>
-  <form method="post" @submit.prevent="signIn">
+  <section v-if="session.state === 'unavailable' || session.notice === 'verifyLogin'">
+    <p class="panel-content text-(--error)" role="alert">
+      {{ t('auth.notice.' + lastStatus?.error) }}
+    </p>
+    <BusyButton class="primary-button" :busy="session.busy" @click="checkStatus">
+      <span class="flex items-center gap-2"><RefreshCw :size="18" />{{ t('common.retry') }}</span>
+    </BusyButton>
+  </section>
+  <form v-else method="post" @submit.prevent="signIn">
     <div class="panel-content">
       <div class="mb-2 flex h-5 items-baseline justify-between gap-x-2 text-sm font-medium">
         <label for="password" class="shrink-0">{{ t('auth.password') }}</label>

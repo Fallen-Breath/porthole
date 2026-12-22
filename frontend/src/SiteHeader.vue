@@ -1,16 +1,22 @@
 <script setup lang="ts">
 import { LoaderCircle, LogIn, LogOut } from '@lucide/vue'
+import { computed } from 'vue'
 import { useI18n } from 'vue-i18n'
 
-import { session } from './auth/session'
+import { checkStatus, session } from './auth/session'
+import { connectionError, retryConnection } from './connection'
 import { instanceName, siteName } from './instance'
 import ConnectionNotice from './notices/ConnectionNotice.vue'
 import { appearance } from './preferences'
 import PreferenceControls from './preferences/PreferenceControls.vue'
+import { updateState } from './updates'
 
 defineProps<{ canGoHome?: boolean }>()
 const emit = defineEmits<{ home: [] }>()
 const { t } = useI18n()
+const signOutNotice = computed(() => {
+  if (session.notice === 'signOutFailed' || session.notice === 'signOutUnknown') return session.notice
+})
 </script>
 
 <template>
@@ -39,7 +45,11 @@ const { t } = useI18n()
       <PreferenceControls />
     </div>
   </header>
-  <ConnectionNotice v-if="session.state === 'authenticated' && session.notice"
-                    :reason="session.notice" :busy="session.busy"
-                    @retry="session.notice === 'signOutFailed' ? session.logout() : session.check()" />
+  <ConnectionNotice v-if="signOutNotice" :key="signOutNotice" :reason="signOutNotice"
+                    :busy="signOutNotice === 'signOutUnknown' && session.busy"
+                    @dismiss="signOutNotice === 'signOutFailed' && session.clearNotice()"
+                    @retry="signOutNotice === 'signOutFailed' ? session.logout() : checkStatus()" />
+  <ConnectionNotice v-if="connectionError" v-show="!signOutNotice" :reason="connectionError"
+                    :busy="session.busy || (connectionError === 'updates' && updateState === 'connecting')"
+                    @retry="retryConnection" />
 </template>

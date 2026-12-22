@@ -1,6 +1,11 @@
-import { computed, onScopeDispose, ref, shallowReactive, watch } from 'vue'
+import { computed, onScopeDispose, ref, shallowReactive, watch, type Ref } from 'vue'
 
+import { readDirectory } from '../api/directory'
+import { session } from '../auth/session'
+import { reportConnectionFailure } from '../connection'
 import { useNotices } from '../notices'
+import { autoRefresh } from '../preferences'
+import { watchTarget } from '../updates'
 import {
   childOf, childOnReturn, directoryNotice, displayPath, isFolder,
   type Directory, type DirectoryAction, type DirectoryFailure, type Location,
@@ -32,7 +37,7 @@ export interface BrowserSnapshot {
   expanded: string[]
 }
 
-export function useFileBrowser(initial: Directory, onNavigate: (path: string) => void) {
+export function useFileBrowser(initial: Directory, visible: Readonly<Ref<boolean>>, onNavigate: (path: string) => void) {
   const notices = useNotices()
   const branches = shallowReactive(new Map<string, Directory>([['', initial]]))
   const current = ref('')
@@ -69,17 +74,13 @@ export function useFileBrowser(initial: Directory, onNavigate: (path: string) =>
       return
     }
 
-    branches.set(path, next)
     if (action === 'refresh' || action === 'locate') {
-      const children = new Set(next.listing.entries.filter(item => isFolder(item) && !item.error)
-        .map(item => childOf(next, item.name).path))
-      for (const key of [...branches.keys(), ...requests.tasks.keys()]) {
-        if (key && parent(key) === path && !children.has(key)) discard(key)
-      }
+      replaceBranch(next)
       if (action === 'locate') followPath(next)
       return
     }
 
+    branches.set(path, next)
     const follow = destination === path
     if (follow) {
       current.value = path
@@ -92,6 +93,101 @@ export function useFileBrowser(initial: Directory, onNavigate: (path: string) =>
       requests.start(child, 'navigate')
     }
   }, failed)
+
+  function replaceBranch(next: Directory) {
+    branches.set(next.path, next)
+    const children = new Set(next.listing.entries.filter(item => isFolder(item) && !item.error)
+      .map(item => childOf(next, item.name).path))
+    for (const key of [...branches.keys(), ...requests.tasks.keys()]) {
+      if (key && parent(key) === next.path && !children.has(key)) discard(key)
+    }
+  }
+
+  const subscriptions = new Map<string, () => void>()
+  function watchedPaths() {
+    if (!visible.value || !autoRefresh.value) return []
+    if (view.value === 'list') return [current.value]
+    const paths = [...branches.keys()]
+    if (showHidden.value) return paths
+    const reveal = revealedPath.value || current.value
+    return paths.filter(path => {
+      for (let part = path; part && !within(reveal, part); part = parent(part)) {
+        if (part.slice(part.lastIndexOf('/') + 1).startsWith('.')) return false
+      }
+      return true
+    })
+  }
+
+  watch(watchedPaths, paths => {
+    const wanted = new Set(paths)
+    for (const [path, stop] of subscriptions) {
+      if (wanted.has(path)) continue
+      stop()
+      subscriptions.delete(path)
+    }
+    for (const path of wanted) {
+      if (subscriptions.has(path)) continue
+      const target = { kind: 'directory' as const, root: initial.root, path }
+      subscriptions.set(path, watchTarget(target, async (event, signal) => {
+        if (event.type === 'error') {
+          markStale(path, 'invalidPath')
+          return
+        }
+        await checkDirectory(target, signal)
+      }))
+    }
+  }, { immediate: true })
+
+  // Replacing a listing can prune a whole branch, including a pending path lookup.
+  // Keep user reads in charge until they finish. The observer coalesces changes meanwhile.
+  async function checkDirectory(target: Location, signal: AbortSignal) {
+    const { path } = target
+    function busy() {
+      for (const key of requests.tasks.keys()) {
+        if (within(key, path)) return true
+      }
+      return false
+    }
+
+    let retried = false
+    while (!signal.aborted) {
+      if (busy()) {
+        await new Promise<void>(resolve => {
+          const stop = watch(busy, finish)
+          function finish() {
+            stop()
+            signal.removeEventListener('abort', finish)
+            resolve()
+          }
+          signal.addEventListener('abort', finish)
+        })
+        continue
+      }
+      // A child may have been opened and finished loading before its old parent listing arrives.
+      let interrupted = false
+      const stop = watch(busy, () => { interrupted = true }, { once: true })
+      const result = await readDirectory(target, signal, 'low').finally(stop)
+      if (signal.aborted) return
+      if (result === 'unauthenticated') return session.expire()
+      if (interrupted) continue
+      if (typeof result === 'string') {
+        markStale(path, result)
+        if (retried) return
+        // A short interruption may end without another change or a service-wide outage.
+        retried = true
+        reportConnectionFailure()
+        await new Promise(resolve => setTimeout(resolve, 2000))
+        continue
+      }
+      if ('error' in result) return markStale(path, result.error)
+      return replaceBranch({ root: target.root, path, listing: result })
+    }
+  }
+
+  function markStale(path: string, error: DirectoryFailure['error']) {
+    const folder = branches.get(path)
+    if (folder && folder.refreshError !== error) branches.set(path, { ...folder, refreshError: error })
+  }
 
   function listPosition(offset: number) {
     const saved = locating?.saved
@@ -145,17 +241,17 @@ export function useFileBrowser(initial: Directory, onNavigate: (path: string) =>
     const { target, action } = problem
     const notice = directoryNotice(problem)
     if (action === 'locate') return locateFailed(target.path, notice.message)
+    if (action === 'refresh') markStale(target.path, problem.error)
     if (view.value === 'list') {
-      notices.show(action === 'refresh' ? 'refreshList' : 'list', { ...notice, retry: () => navigate(target, action) })
+      notices.show(action === 'refresh' ? 'refreshList' : 'list', {
+        ...notice, retry: () => navigate(target, action),
+        resolved: action === 'refresh' ? () => !directory.value.refreshError : undefined,
+      })
       return
     }
 
     const { path } = target
     if (action === 'refresh') {
-      const folder = branches.get(path)
-      if (!folder) return
-      // Keep the error with the old listing even after the notice is dismissed.
-      branches.set(path, { ...folder, refreshError: problem.error })
       if (!notices.has('refreshTree')) {
         notices.show('refreshTree', {
           message: 'common.refreshFailed',
@@ -182,7 +278,9 @@ export function useFileBrowser(initial: Directory, onNavigate: (path: string) =>
 
   function retryRefresh(path: string) {
     const folder = branches.get(path)
-    if (folder?.refreshError) requests.start(folder, 'refresh')
+    if (!folder?.refreshError) return
+    if (view.value === 'list') navigate(folder, 'refresh')
+    else requests.start(folder, 'refresh')
   }
 
   function cancel() {
@@ -205,6 +303,7 @@ export function useFileBrowser(initial: Directory, onNavigate: (path: string) =>
   }
 
   onScopeDispose(() => {
+    for (const stop of subscriptions.values()) stop()
     cancel()
     branches.clear()
   })

@@ -4,13 +4,11 @@ import { ref } from 'vue'
 import { useI18n } from 'vue-i18n'
 
 import BusyButton from '../BusyButton.vue'
-import type { SessionNotice } from '../auth/session'
 
-defineProps<{ reason: SessionNotice; busy: boolean }>()
-const emit = defineEmits<{ retry: [] }>()
+defineProps<{ reason: 'connection' | 'unavailable' | 'updates' | 'signOutFailed' | 'signOutUnknown'; busy: boolean }>()
+const emit = defineEmits<{ retry: []; dismiss: [] }>()
 const { t } = useI18n()
 
-// Recovery unmounts this component, so dismissal lasts for one outage.
 const dismissed = ref(false)
 </script>
 
@@ -20,7 +18,7 @@ const dismissed = ref(false)
                class="shrink-0 text-(--warning)" :size="18" aria-hidden="true" />
     <span role="status">{{ t('auth.notice.' + reason) }}</span>
     <BusyButton class="retry" :busy="busy" @click="emit('retry')">{{ t('common.retry') }}</BusyButton>
-    <button class="notice-close" :aria-label="t('common.close')" @click="dismissed = true">
+    <button class="notice-close" :aria-label="t('common.close')" @click="dismissed = true; emit('dismiss')">
       <X :size="18" />
     </button>
   </div>

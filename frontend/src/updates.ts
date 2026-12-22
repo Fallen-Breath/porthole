@@ -1,7 +1,6 @@
-import { ref, shallowReactive, watch } from 'vue'
+import { ref, shallowReactive, watch, type Ref } from 'vue'
 
 import { connectUpdates, type UpdateTarget } from './api/updates'
-import { session } from './auth/session'
 
 type Confirmation = { type: 'ready' } | { type: 'error'; error: string }
 type Update = Confirmation | { type: 'changed' }
@@ -19,6 +18,19 @@ interface Entry {
 
 const entries = shallowReactive(new Map<string, Entry>())
 export const updateState = ref<'idle' | 'connecting' | 'ready' | 'disconnected'>('idle')
+export const updatesUnavailable = ref(false)
+let reconnect: (() => void) | undefined
+
+export function retryUpdates() {
+  reconnect?.()
+}
+
+export function recheckTargets() {
+  for (const entry of entries.values()) {
+    if (entry.confirmation?.type !== 'ready') continue
+    for (const observer of entry.observers) observer.notify({ type: 'changed' })
+  }
+}
 
 // Two views may share a subscription, but each decides what to read and
 // whether it can still accept the result. Keep at most one follow-up per view.
@@ -71,15 +83,24 @@ export function watchTarget(target: UpdateTarget, check: (event: Update, signal:
   }
 }
 
-export function monitorUpdates() {
-  const visible = ref(!document.hidden)
+export function monitorUpdates(enabled: Readonly<Ref<boolean>>) {
   let connection: ReturnType<typeof connectUpdates> | undefined
   let active: Entry[] = []
   let sent: Entry[] | undefined
   let retry: number | undefined
+  let warning: number | undefined
   let delay = 1000
 
+  function clearOutage() {
+    window.clearTimeout(warning)
+    warning = undefined
+    updatesUnavailable.value = false
+    delay = 1000
+  }
+
   function reset() {
+    window.clearTimeout(retry)
+    reconnect = undefined
     connection?.close()
     connection = undefined
     sent = undefined
@@ -101,6 +122,8 @@ export function monitorUpdates() {
   }
 
   function connect() {
+    window.clearTimeout(retry)
+    reconnect = undefined
     updateState.value = 'connecting'
     connection = connectUpdates(sync, message => {
       if (message.type === 'changed') {
@@ -112,7 +135,7 @@ export function monitorUpdates() {
       if (!sent) return
       active = sent
       sent = undefined
-      delay = 1000
+      clearOutage()
       updateState.value = 'ready'
       const errors = new Map(message.errors?.map(({ index, error }) => [index, error]))
       active.forEach((entry, index) => {
@@ -125,39 +148,27 @@ export function monitorUpdates() {
     }, () => {
       reset()
       updateState.value = 'disconnected'
-      // A failed handshake does not tell the browser whether login expired.
-      void session.check()
+      // Keep one warning across attempts, even when only the upgrade is failing.
+      warning ??= window.setTimeout(() => { updatesUnavailable.value = true }, 3000)
+      reconnect = connect
       retry = window.setTimeout(connect, delay)
       delay = Math.min(30_000, delay * 2)
     })
   }
 
   function stop() {
-    window.clearTimeout(retry)
     reset()
-    delay = 1000
+    clearOutage()
     updateState.value = 'idle'
   }
 
   const stopSync = watch(() => [...entries.values()], sync)
-  const stopWatching = watch([visible, () => entries.size > 0, () => session.state], ([shown, needed, state]) => {
+  const stopWatching = watch([enabled, () => entries.size > 0], ([allowed, needed]) => {
     stop()
-    if (shown && needed && (state === 'authenticated' || state === 'disabled')) connect()
+    if (allowed && needed) connect()
   }, { immediate: true })
 
-  function hide() {
-    visible.value = false
-  }
-  function resume() {
-    visible.value = !document.hidden
-  }
-  window.addEventListener('pagehide', hide)
-  window.addEventListener('pageshow', resume)
-  document.addEventListener('visibilitychange', resume)
   return () => {
-    window.removeEventListener('pagehide', hide)
-    window.removeEventListener('pageshow', resume)
-    document.removeEventListener('visibilitychange', resume)
     stopSync()
     stopWatching()
     stop()

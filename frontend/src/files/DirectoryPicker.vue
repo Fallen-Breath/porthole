@@ -138,7 +138,7 @@ read(current.value, props.root ? 'navigate' : 'initial')
           <ArrowRight :size="19" />
         </button>
       </form>
-      <PathBar :location="current" absolute :busy="!!pending" @navigate="navigate" @cancel="stop" />
+      <PathBar :location="current" picker :busy="!!pending" @navigate="navigate" @cancel="stop" />
       <div v-if="directory" class="relative flex min-h-0 flex-1 flex-col">
         <DirectoryList ref="list" :directory="directory" :cursor="cursor" :reading="reading"
                        :folder-prefix="prefix" @navigate="navigate" @move-cursor="cursor = $event" />

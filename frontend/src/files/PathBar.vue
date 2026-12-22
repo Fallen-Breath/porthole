@@ -1,21 +1,34 @@
 <script setup lang="ts">
 import { ArrowUp, ChevronRight, FoldVertical, RefreshCw, X } from '@lucide/vue'
-import { computed, onMounted, onUnmounted, useTemplateRef, watch } from 'vue'
+import { PopoverRoot, PopoverTrigger } from 'reka-ui'
+import { computed, onMounted, onUnmounted, ref, useTemplateRef, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
 
+import RefreshMenu from '../RefreshMenu.vue'
 import { scrollHorizontally } from '../scroll'
 import { childOf, displayPath, rootLocation, type Location } from './directory'
 
-const props = defineProps<{ location: Location; absolute?: boolean; busy: boolean; tree?: boolean }>()
+const props = defineProps<{ location: Location; picker?: boolean; busy: boolean; tree?: boolean }>()
 const emit = defineEmits<{ navigate: [target: Location, action?: 'up' | 'refresh']; cancel: []; collapse: [] }>()
 const { t } = useI18n()
 const trail = useTemplateRef('trail')
+const refreshOpen = ref(false)
+const hasMenu = computed(() => !props.picker && !props.busy)
+const refreshLabel = computed(() => t(props.busy ? 'files.stopLoading'
+  : props.picker ? 'common.refresh' : 'workspace.refreshOptions'))
+
+// Keep the focused button in place when a manual refresh turns into a cancel action.
+function toggleRefresh(open: boolean) {
+  if (open && props.busy) emit('cancel')
+  else if (open && props.picker) emit('navigate', props.location, 'refresh')
+  else refreshOpen.value = open
+}
 
 const steps = computed(() => {
   const { root, path } = props.location
   const items = []
   if (!root) return []
-  if (props.absolute) {
+  if (props.picker) {
     items.push({ name: '/', target: rootLocation('/') })
     let prefix = ''
     for (const name of root.split('/').filter(Boolean)) {
@@ -43,7 +56,7 @@ function showCurrent() {
 const resize = new ResizeObserver(showCurrent)
 onMounted(() => resize.observe(trail.value!))
 onUnmounted(() => resize.disconnect())
-watch(steps, showCurrent, { flush: 'post' })
+watch([() => props.location.root, () => props.location.path], showCurrent, { flush: 'post' })
 </script>
 
 <template>
@@ -63,12 +76,17 @@ watch(steps, showCurrent, { flush: 'post' })
         <button v-else @click="emit('navigate', target)">{{ displayPath(name) }}</button>
       </template>
     </nav>
-    <button class="toolbar-button" :class="{ busy }" :title="t(busy ? 'files.stopLoading' : 'common.refresh')"
-            :aria-label="t(busy ? 'files.stopLoading' : 'common.refresh')"
-            @click="busy ? emit('cancel') : emit('navigate', location, 'refresh')">
-      <RefreshCw :size="17" />
-      <span v-if="busy"><X :size="17" /></span>
-    </button>
+    <PopoverRoot :open="refreshOpen" @update:open="toggleRefresh">
+      <PopoverTrigger as-child>
+        <button class="toolbar-button" :class="{ busy }" :title="refreshLabel"
+                :aria-label="refreshLabel" :aria-haspopup="hasMenu ? 'dialog' : undefined"
+                :aria-expanded="hasMenu ? refreshOpen : undefined">
+          <RefreshCw :size="17" />
+          <span v-if="busy"><X :size="17" /></span>
+        </button>
+      </PopoverTrigger>
+      <RefreshMenu v-if="!picker" :label="t('files.refresh')" @refresh="emit('navigate', location, 'refresh')" />
+    </PopoverRoot>
     <slot />
   </div>
 </template>
@@ -120,6 +138,11 @@ nav button:focus-visible {
 nav span {
   color: var(--ink);
   font-weight: 600;
+}
+
+.toolbar-button[data-state="open"] {
+  color: var(--accent);
+  background: var(--soft);
 }
 
 .busy {

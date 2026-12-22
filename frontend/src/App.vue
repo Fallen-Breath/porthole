@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { LoaderCircle, RefreshCw, X } from '@lucide/vue'
+import { LoaderCircle, X } from '@lucide/vue'
 import { DialogClose, DialogOverlay, DialogPortal, DialogRoot, DialogTitle, ToastProvider } from 'reka-ui'
 import { computed, onUnmounted } from 'vue'
 import { useI18n } from 'vue-i18n'
@@ -7,14 +7,14 @@ import { useI18n } from 'vue-i18n'
 import Coast from './Coast.vue'
 import LoginForm from './auth/LoginForm.vue'
 import { monitorSession, session } from './auth/session'
+import { monitorConnection } from './connection'
 import NoticeStack from './notices/NoticeStack.vue'
 import SiteHeader from './SiteHeader.vue'
 import { DialogContent } from './overlays'
-import { monitorUpdates } from './updates'
 
 const { t } = useI18n()
 onUnmounted(monitorSession())
-onUnmounted(monitorUpdates())
+onUnmounted(monitorConnection())
 
 const active = computed(() => ['authenticated', 'disabled', 'expired'].includes(session.state))
 const showLogin = computed(() => session.state === 'unauthenticated' || session.pending === 'login')
@@ -56,15 +56,7 @@ const checking = computed(() => session.state === 'checking' && !showLogin.value
           <div class="panel-heading">
             <h1 v-if="showLogin">{{ t('auth.signIn') }}</h1>
           </div>
-          <LoginForm v-if="showLogin" />
-          <section v-else>
-            <p class="panel-content text-(--error)" role="alert">
-              {{ t('auth.notice.' + (session.notice ?? 'connection')) }}
-            </p>
-            <button class="primary-button" @click="session.check()">
-              <RefreshCw :size="18" />{{ t('common.retry') }}
-            </button>
-          </section>
+          <LoginForm />
         </div>
       </div>
     </main>

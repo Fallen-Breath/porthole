@@ -42,12 +42,14 @@ interface DirectoryFailure {
 export async function readDirectory(
   request: DirectoryRequest | undefined,
   signal: AbortSignal,
+  priority: RequestPriority = 'auto',
 ): Promise<DirectoryListing | DirectoryFailure | 'unauthenticated' | 'unavailable' | 'connection'> {
   try {
     const query = request ? `?root=${encodeURIComponent(request.root)}&path=${encodeURIComponent(request.path ?? '')}` : ''
     const response = await fetch(`/api/directory${query}`, {
       redirect: 'manual',
       cache: 'no-store',
+      priority,
       signal,
     })
     if (response.status === 401) return 'unauthenticated'

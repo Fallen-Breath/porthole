@@ -50,6 +50,7 @@ export default {
     notice: {
       connection: 'Cannot reach Porthole',
       unavailable: 'Service unavailable',
+      updates: 'Auto-refresh unavailable',
       signOutFailed: 'Sign out failed',
       signOutUnknown: 'Sign out interrupted',
     },
@@ -275,6 +276,8 @@ export default {
   },
 
   workspace: {
+    refreshOptions: 'Refresh options',
+    autoRefresh: 'Global auto-refresh',
     reading: 'Read',
     resumeReading: 'Resume reading',
     resizeSidebar: 'Resize sidebar',
@@ -320,6 +323,7 @@ export default {
     path: 'Folder path',
     up: 'Parent folder',
     collapseAll: 'Collapse all',
+    refresh: 'Refresh file list',
     stopLoading: 'Stop loading',
     locate: 'Locate file',
     locateFailed: 'Could not find item',

@@ -53,11 +53,6 @@ const saved = props.saved
 const linkedDiff = shallowRef(link === 'invalid' ? undefined : link)
 const navigation = useNavigation(visit, saved?.navigation, target => emit('visit', root, target))
 const notices = useNotices()
-const {
-  directory, branches, cursor, navigate, collapse, moveCursor, selectFile, reading, cancel, retryRefresh,
-  cancelNavigation: cancelDirectoryNavigation, locate, restoreDirectory, revealedPath, snapshot, resume, listPosition,
-} = useFileBrowser(props.initial, recordDirectory)
-const rootRefreshError = computed(() => branches.get('')?.refreshError)
 const browser = useTemplateRef('browser')
 const panel = useTemplateRef('panel')
 const list = useTemplateRef('list')
@@ -70,6 +65,14 @@ const managing = ref(false)
 const width = ref(window.innerWidth)
 const height = ref(window.innerHeight)
 const wide = computed(() => width.value >= 840 && (width.value >= 1040 || height.value >= 420))
+const sidebarVisible = computed(() => wide.value ? !panel.value?.isCollapsed : page.value === 'browser')
+const filesVisible = computed(() => sidebarVisible.value && sidebar.value === 'files')
+const changesVisible = computed(() => sidebarVisible.value && sidebar.value === 'changes')
+const {
+  directory, branches, cursor, navigate, collapse, moveCursor, selectFile, reading, cancel, retryRefresh,
+  cancelNavigation: cancelDirectoryNavigation, locate, restoreDirectory, revealedPath, snapshot, resume, listPosition,
+} = useFileBrowser(props.initial, filesVisible, recordDirectory)
+const listing = computed(() => view.value === 'tree' ? branches.get('')! : directory.value)
 const defaultSidebarWidth = computed(() => Math.min(360, Math.max(320, width.value * 0.3)))
 const sidebarWidth = ref(saved?.sidebarWidth)
 let ratio = saved?.ratio
@@ -104,8 +107,6 @@ const recentList = computed(() => ({
   ...recentReads.value,
 }))
 const readingVisible = computed(() => wide.value || page.value === 'source')
-const changesVisible = computed(() => sidebar.value === 'changes' &&
-  (wide.value ? !panel.value?.isCollapsed : page.value === 'browser'))
 const initialRepo = saved?.repository?.path ??
   (visit?.kind === 'diff' ? visit.repositoryPath : visit?.kind === 'file' ? visit.version?.repositoryPath : undefined)
 const discoveryFolders = computed(() => {
@@ -808,10 +809,10 @@ function followButton(event: MouseEvent, selector: string) {
         </nav>
         <div class="side-content">
           <div class="file-panel" :class="{ concealed: sidebar !== 'files' }">
-            <PathBar :location="directory" :busy="reading.size > 0" :tree="view === 'tree'" @collapse="fold('')"
-                     @navigate="browse" @cancel="cancel">
-              <RefreshFailure v-if="view === 'tree' && rootRefreshError" :error="rootRefreshError" root
-                              @retry="retryRefresh('')" />
+            <PathBar :key="wide ? 'sidebar' : 'page'" :location="directory" :busy="reading.size > 0"
+                     :tree="view === 'tree'" @collapse="fold('')" @navigate="browse" @cancel="cancel">
+              <RefreshFailure v-if="listing.refreshError" :error="listing.refreshError" :root="!listing.path"
+                              @retry="retryRefresh(listing.path)" />
               <FileOptions />
             </PathBar>
             <DirectoryList ref="list" :directory="directory" :cursor="cursor" :file-mark="git.fileMark" @move-cursor="moveCursor"

@@ -63,6 +63,7 @@ export function preference<T extends string | boolean | number>(
 
 export const language = preference<Language>('porthole.language', ['auto', ...locales], 'auto')
 export const theme = preference<Theme>('porthole.theme', ['system', 'light', 'dark'], 'system')
+export const autoRefresh = preference('porthole.autoRefresh', [true, false], true)
 export const densities = ['auto', 'comfortable', 'compact'] as const
 export const density = preference('porthole.density', densities, 'auto')
 
