@@ -1,13 +1,14 @@
 import { computed, ref, watch } from 'vue'
 
 import { checkStatus, lastStatus, session } from './auth/session'
-import { monitorUpdates, recheckTargets, retryUpdates, updateState, updatesUnavailable } from './updates'
+import { contentUpdatesUnavailable, monitorUpdates, recheckTargets, retryUpdates, updateState } from './updates'
 
 const canAccess = computed(() => session.state === 'authenticated' || session.state === 'disabled')
+export const foreground = ref(!document.hidden)
 
 export const connectionError = computed(() => {
   if (!canAccess.value) return
-  return lastStatus.value?.error ?? (updatesUnavailable.value ? 'updates' : undefined)
+  return lastStatus.value?.error ?? (contentUpdatesUnavailable.value ? 'updates' : undefined)
 })
 
 export function reportConnectionFailure() {
@@ -20,8 +21,7 @@ export function retryConnection() {
 }
 
 export function monitorConnection() {
-  const visible = ref(!document.hidden)
-  const active = computed(() => visible.value && canAccess.value)
+  const active = computed(() => foreground.value && canAccess.value)
   const stopUpdates = monitorUpdates(active)
 
   // One foreground check serves both session expiry and recovery from a failed status request.
@@ -41,17 +41,17 @@ export function monitorConnection() {
   })
 
   function hide() {
-    visible.value = false
+    foreground.value = false
   }
   function resume() {
-    visible.value = !document.hidden
-    if (visible.value) checkStatus()
+    foreground.value = !document.hidden
+    if (foreground.value) checkStatus()
   }
   function onPageShow(event: PageTransitionEvent) {
     if (event.persisted) resume()
   }
   function online() {
-    if (visible.value) retryConnection()
+    if (foreground.value) retryConnection()
   }
   window.addEventListener('online', online)
   window.addEventListener('pagehide', hide)

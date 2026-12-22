@@ -138,6 +138,8 @@ export default {
 
   git: {
     changes: '变更',
+    refresh: '刷新变更列表',
+    refreshRepositories: '刷新仓库列表',
     diff: {
       previous: '上一份变更',
       next: '下一份变更',

@@ -21,6 +21,7 @@ const { t } = useI18n()
       <PopoverClose v-if="paused !== undefined" class="action" :disabled="busy" @click="emit('togglePause')">
         <component :is="paused ? Play : Pause" :size="17" />{{ t(paused ? 'reader.resume' : 'reader.pause') }}
       </PopoverClose>
+      <slot />
       <hr>
       <label>
         {{ t('workspace.autoRefresh') }}

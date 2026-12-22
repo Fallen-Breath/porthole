@@ -1,4 +1,4 @@
-import { ref, shallowReactive, watch, type Ref } from 'vue'
+import { computed, ref, shallowReactive, watch, type Ref } from 'vue'
 
 import { connectUpdates, type UpdateTarget } from './api/updates'
 
@@ -19,6 +19,9 @@ interface Entry {
 const entries = shallowReactive(new Map<string, Entry>())
 export const updateState = ref<'idle' | 'connecting' | 'ready' | 'disconnected'>('idle')
 export const updatesUnavailable = ref(false)
+export const contentUpdatesUnavailable = computed(() =>
+  updatesUnavailable.value && [...entries.values()].some(entry => entry.target.kind !== 'trust'),
+)
 let reconnect: (() => void) | undefined
 
 export function retryUpdates() {
@@ -82,7 +85,7 @@ export function watchTarget(target: UpdateTarget, check: (event: Update, signal:
     },
   }
 
-  const key = JSON.stringify([target.kind, target.root, target.path])
+  const key = target.kind === 'trust' ? 'trust' : JSON.stringify([target.kind, target.root, target.path])
   let entry = entries.get(key)
   if (!entry) {
     entry = { target, observers: new Set() }

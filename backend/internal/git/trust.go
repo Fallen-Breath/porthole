@@ -72,10 +72,11 @@ type service struct {
 	configSlot chan struct{}
 
 	// Publish an immutable list after each commit. Never hold mu during a scan or query.
-	mu         sync.Mutex
-	checkedGit gitBinary
-	trusted    directories
-	active     map[*query]struct{}
+	mu           sync.Mutex
+	checkedGit   gitBinary
+	trusted      directories
+	active       map[*query]struct{}
+	trustChanged []func()
 }
 
 func newService(db *sql.DB, dataDir string) (*service, error) {
@@ -217,10 +218,16 @@ func (s *service) revoke(path string) error {
 
 // Called with mu held. Replacing a rule can narrow its scope just like a removal.
 func (s *service) publish(next directories) {
+	if slices.Equal(next, s.trusted) {
+		return
+	}
 	s.trusted = next
 	for q := range s.active {
 		if len(next.missing(q.tree)) != 0 {
 			q.cancel(errUntrusted)
 		}
+	}
+	for _, notify := range s.trustChanged {
+		notify()
 	}
 }

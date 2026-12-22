@@ -15,14 +15,15 @@ import (
 	"github.com/Fallen-Breath/porthole/backend/internal/response"
 )
 
-func Register(mux *http.ServeMux, db *sql.DB, dataDir string) error {
+func Register(mux *http.ServeMux, db *sql.DB, dataDir string, trustChanged ...func()) error {
 	s, err := newService(db, dataDir)
 	if err != nil {
 		return err
 	}
 	cleanDiffInputs(s.diffDir)
+	s.trustChanged = trustChanged
 	mux.HandleFunc("POST /api/git/discover", s.discover)
-	mux.HandleFunc("GET /api/git/trust", s.checkTrust)
+	mux.HandleFunc("POST /api/git/access", s.checkTrust)
 	mux.HandleFunc("POST /api/git/trust", s.changeTrust)
 	mux.HandleFunc("GET /api/git/status", s.status)
 	mux.HandleFunc("GET /api/git/diff", s.diff)
@@ -77,12 +78,27 @@ type trustStatus struct {
 }
 
 func (s *service) checkTrust(w http.ResponseWriter, r *http.Request) {
-	query, err := url.ParseQuery(r.URL.RawQuery)
-	if err != nil || (query.Has("path") && (len(query["path"]) != 1 || !absolute(query.Get("path")))) {
-		w.WriteHeader(http.StatusBadRequest)
+	var req struct {
+		Paths []string `json:"paths"`
+	}
+	if !readRequest(w, r, &req) {
 		return
 	}
-	s.writeTrustStatus(w, r, query.Get("path"))
+	status := struct {
+		Directories  directories  `json:"directories"`
+		Repositories []repository `json:"repositories"`
+	}{Directories: s.directories()}
+	for _, path := range req.Paths {
+		if r.Context().Err() != nil {
+			return
+		}
+		if !absolute(path) {
+			w.WriteHeader(http.StatusBadRequest)
+			return
+		}
+		status.Repositories = append(status.Repositories, inspect(path, status.Directories))
+	}
+	response.WriteJSON(w, r, http.StatusOK, status)
 }
 
 func (s *service) writeTrustStatus(w http.ResponseWriter, r *http.Request, path string) {
@@ -127,9 +143,10 @@ func (s *service) changeTrust(w http.ResponseWriter, r *http.Request) {
 }
 
 type statusBatch struct {
-	Head    *head    `json:"head,omitzero"`
-	Changes []change `json:"changes,omitzero"`
-	End     string   `json:"end,omitzero"`
+	Head      *head    `json:"head,omitzero"`
+	Changes   []change `json:"changes,omitzero"`
+	End       string   `json:"end,omitzero"`
+	ElapsedMS int64    `json:"elapsedMs,omitzero"`
 }
 
 func (s *service) status(w http.ResponseWriter, r *http.Request) {
@@ -142,6 +159,7 @@ func (s *service) status(w http.ResponseWriter, r *http.Request) {
 
 	var stream *response.JSONStream
 	var incomplete bool
+	start := time.Now()
 	err = s.run(r.Context(), path, root, readTimeout, func(q *query) error {
 		info, err := q.readHead()
 		if err != nil {
@@ -181,7 +199,7 @@ func (s *service) status(w http.ResponseWriter, r *http.Request) {
 		}
 		// The query has already released its slot and cancellation handler.
 		http.NewResponseController(w).SetWriteDeadline(time.Now().Add(15 * time.Second))
-		if err := stream.Send(statusBatch{End: end}); err != nil {
+		if err := stream.Send(statusBatch{End: end, ElapsedMS: time.Since(start).Milliseconds()}); err != nil {
 			panic(http.ErrAbortHandler)
 		}
 		stream.Close()

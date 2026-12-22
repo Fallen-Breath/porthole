@@ -138,6 +138,8 @@ export default {
 
   git: {
     changes: 'Changes',
+    refresh: 'Refresh changes',
+    refreshRepositories: 'Refresh repositories',
     diff: {
       previous: 'Previous diff',
       next: 'Next diff',

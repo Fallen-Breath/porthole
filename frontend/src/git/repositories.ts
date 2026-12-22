@@ -3,20 +3,26 @@ import { computed, onScopeDispose, ref, shallowRef, watch, type Ref } from 'vue'
 import { checkTrust, discover, type Repository, type TrustedDirectory, type TrustStatus } from '../api/git'
 import { session } from '../auth/session'
 import { absolutePath, relativePath } from '../files/directory'
+import { updateState, updatesUnavailable, watchTarget } from '../updates'
 import { markFor } from './status'
 import { useWorkspaceStatus } from './workspaceStatus'
 
+function sameDirectories(a: TrustedDirectory[], b: TrustedDirectory[]) {
+  return a.length === b.length && a.every((dir, i) => dir.path === b[i]!.path && dir.scope === b[i]!.scope)
+}
+
 export function useRepositories(
-  folder: string, paths: Ref<string[]>, visible: Ref<boolean>, linkedRoot: Ref<string | undefined>, initialPath?: string,
+  folder: string, paths: Ref<string[]>, reading: Ref<Set<string>>, visible: Ref<boolean>,
+  linkedRoot: Ref<string | undefined>, initialPath?: string,
 ) {
   const actualFolder = ref(folder)
   const ready = computed(() => session.state === 'authenticated' || session.state === 'disabled')
   const repositories = shallowRef<Repository[]>([])
   const parent = shallowRef<Repository>()
   const directories = shallowRef<TrustedDirectory[]>()
+  const checked = shallowRef<Repository[]>([])
   const selection = ref('')
-  const selected = computed(() => repositories.value.find(repo => repo.path === selection.value)
-    ?? (parent.value?.path === selection.value ? parent.value : undefined))
+  const selected = computed(() => find(selection.value))
   const scanned = new Set<string>()
   const visited = new Set<string>()
   const scanning = shallowRef<{ controller: AbortController; refreshPath?: string }>()
@@ -28,11 +34,7 @@ export function useRepositories(
 
   function readFailed(error: string) {
     if (error === 'unauthenticated') return visible.value ? session.requestLogin() : session.expire()
-    if (error === 'changed' || error === 'untrusted') {
-      recheck.value++
-      // The denied read may belong to a different repository than the one being polled.
-      if (discoveryError.value) void scan()
-    }
+    if (error === 'changed' || error === 'untrusted') recheck.value++
   }
 
   const workspace = useWorkspaceStatus(selected, ready, readFailed, update)
@@ -45,8 +47,15 @@ export function useRepositories(
     if (repo.access === 'trusted' && session.state === 'expired') session.requestLogin()
   }
 
-  function accessFor(root: string) {
-    return repositoryFor(root)?.access ?? (scanning.value || discoveryError.value ? undefined : 'unavailable')
+  function find(path: string) {
+    return parent.value?.path === path ? parent.value : repositories.value.find(repo => repo.path === path)
+  }
+
+  function accessFor(path: string, root: string) {
+    // An open tab can outlive the discovery that found its repository.
+    const repo = find(path) ?? checked.value.find(item => item.path === path)
+    if (repo) return repo.root === root ? repo.access : 'unavailable'
+    if (!scanning.value && !discoveryError.value) return 'unavailable'
   }
 
   function repositoryFor(root: string) {
@@ -71,6 +80,7 @@ export function useRepositories(
     scanning.value = { controller, refreshPath }
     const full = folders.includes('')
     const worktree = full ? linkedRoot.value : undefined
+    const before = directories.value
     const result = await discover(folder, folders, controller.signal, worktree)
     if (controller.signal.aborted) return
     scanning.value = undefined
@@ -83,6 +93,10 @@ export function useRepositories(
     }
 
     discoveryError.value = ''
+    // An access check can learn of a rule change before even the first discovery returns.
+    if (directories.value && directories.value !== before && !sameDirectories(directories.value, result.directories)) {
+      return rescan(refreshPath)
+    }
     // A newly opened file may be the first indication that the root link moved.
     if (!full && result.root !== actualFolder.value) return rescan()
     const found = new Map((full ? [] : repositories.value).map(repo => [repo.path, repo]))
@@ -142,34 +156,27 @@ export function useRepositories(
   }, { immediate: true })
   onScopeDispose(stopScan)
 
-  const foreground = ref(!document.hidden)
-
-  function resume() {
-    foreground.value = !document.hidden
-    if (foreground.value) recheck.value++
-  }
-
-  window.addEventListener('online', resume)
-  document.addEventListener('visibilitychange', resume)
-  onScopeDispose(() => {
-    window.removeEventListener('online', resume)
-    document.removeEventListener('visibilitychange', resume)
-  })
-
   function saved(result: TrustStatus) {
     directories.value = result.directories
     if (result.repository) {
       update(result.repository)
       select(result.repository)
+      workspace.retry()
     }
     // Discard any check started before this write, even if the selection didn't change.
     recheck.value++
     rescan()
   }
 
-  // Checking access never starts a Git process.
-  watch([selection, visible, foreground, ready, recheck], ([path, shown, active, signedIn, checkId], _, cleanup) => {
-    if (!active || !signedIn || (!shown && selected.value?.access !== 'trusted')) return
+  const interested = computed(() => visible.value || selected.value?.access === 'trusted' || reading.value.size > 0)
+  watch(interested, (needed, _, cleanup) => {
+    if (needed) cleanup(watchTarget({ kind: 'trust' }, async () => { recheck.value++ }))
+  }, { immediate: true })
+
+  // Checking access never starts a Git process. Poll only while notifications or the last check failed.
+  const canCheck = computed(() => interested.value && ready.value && (updateState.value === 'ready' || updatesUnavailable.value))
+  watch([selection, canCheck, recheck], ([path, active, checkId], _, cleanup) => {
+    if (!active) return
     const controller = new AbortController()
     let timer: number | undefined
     cleanup(() => {
@@ -180,7 +187,9 @@ export function useRepositories(
 
     async function check() {
       checkingTrust.value = true
-      const status = await checkTrust(path || undefined, controller.signal)
+      const targets = new Set(reading.value)
+      if (path) targets.add(path)
+      const status = await checkTrust([...targets], controller.signal)
       if (controller.signal.aborted || checkId !== recheck.value) return
       checkingTrust.value = false
       if (status === 'unauthenticated') return session.expire()
@@ -190,14 +199,17 @@ export function useRepositories(
         trustError.value = ''
         const previous = directories.value
         directories.value = status.directories
-        const repo = status.repository
-        const moved = repo && repo.root !== selected.value?.root
-        if (repo && (moved || repo.access === 'untrusted' || repo.access !== selected.value?.access)) update(repo)
-        const changed = previous && (previous.length !== status.directories.length ||
-          previous.some((dir, i) => dir.path !== status.directories[i]!.path || dir.scope !== status.directories[i]!.scope))
-        if (moved || changed) rescan()
+        checked.value = status.repositories
+        let moved = false
+        for (const repo of status.repositories) {
+          const known = find(repo.path)
+          if (!known) continue
+          if (repo.root !== known.root) moved = true
+          if (repo.root !== known.root || repo.access !== 'trusted' || known.access !== 'trusted') update(repo)
+        }
+        if (moved || (previous && !sameDirectories(previous, status.directories))) rescan()
       }
-      timer = window.setTimeout(check, 10_000)
+      if (updatesUnavailable.value || trustError.value) timer = window.setTimeout(check, 10_000)
     }
     void check()
   }, { immediate: true })

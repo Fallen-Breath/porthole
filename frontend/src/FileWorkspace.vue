@@ -126,18 +126,38 @@ const discoveryFolders = computed(() => {
   for (const pane of panes) {
     const file = pane.group.active?.source
     if (localFile(file) && file.path.includes('/')) folders.push(file.path.slice(0, file.path.lastIndexOf('/')))
-    else include(file?.scope ? file.repositoryPath : file?.version?.repositoryPath)
+    else include(repositoryPath(file))
   }
   return folders
 })
-function gitRoot(file?: ReadingPage) {
-  if (file?.scope || file?.version) return file.root
+function repositoryPath(file?: ReadingPage) {
+  return file?.scope ? file.repositoryPath : file?.version?.repositoryPath
 }
 
-const gitVisible = computed(() => changesVisible.value || (readingVisible.value &&
-  panes.some(pane => (split.value || current.value === pane) && gitRoot(pane.group.active?.source))))
+const readingRepositories = computed(() => {
+  const paths = new Set<string>()
+  for (const pane of panes) {
+    for (const tab of pane.group.tabs) {
+      const path = repositoryPath(tab.source)
+      if (path) paths.add(path)
+    }
+    const pending = repositoryPath(pane.pending)
+    if (pending) paths.add(pending)
+  }
+  return paths
+})
+const gitVisible = computed(() => changesVisible.value ||
+  panes.some(pane => paneVisible(pane) && repositoryPath(pane.group.active?.source)))
 const linkedRoot = computed(() => linkedDiff.value?.root)
-const git = useRepositories(root, discoveryFolders, gitVisible, linkedRoot, initialRepo)
+const git = useRepositories(root, discoveryFolders, readingRepositories, gitVisible, linkedRoot, initialRepo)
+git.workspace.follow(computed(() => {
+  if (autoRefresh.value && sidebarVisible.value && !git.scanning.value?.refreshPath) return sidebar.value
+}))
+
+function gitAccess(file?: ReadingPage) {
+  const path = repositoryPath(file)
+  if (path && file?.root) return git.accessFor(path, file.root)
+}
 
 function readingPath(file: Pick<Source, 'root' | 'path'>): string {
   return displayPath(tabPath(file, git.actualFolder.value))
@@ -171,7 +191,7 @@ watch(() => {
   cleanup(() => notices.close('review'))
 })
 
-watch(() => git.selected.value?.access === 'trusted' ? git.selected.value.root : undefined, root => {
+watch(() => git.selected.value?.root, root => {
   for (const pane of panes) {
     const request = pane.pending
     if (request?.from === 'changes' || request?.from === 'conflict') pane.cancel()
@@ -195,7 +215,7 @@ for (const pane of panes) {
     const request = pane.pending
     if (!request?.scope && !request?.version) return
     // Restoring tabs can race discovery. The server verifies every request.
-    if (git.accessFor(request.root) === 'untrusted') return request
+    if (gitAccess(request) === 'untrusted') return request
   }, denied => {
     if (denied) pane.denyGit(denied)
   }, { flush: 'sync' })
@@ -877,7 +897,7 @@ function followButton(event: MouseEvent, selector: string) {
                              :root="root" :actual-folder="git.actualFolder.value" :group="pane.group" :other-tabs="other(pane).group.tabs"
                              :wide="wide" :split="split" :current="current === pane" :tools="tools"
                              :loading="!!pane.pending" :refreshing="pane.pending?.from === 'refresh' || !!pane.group.active?.refreshing"
-                             :access="gitRoot(pane.group.active?.source) ? git.accessFor(pane.group.active!.source.root!) : undefined"
+                             :access="gitAccess(pane.group.active?.source)"
                              :target="destinations[pane.index]?.file === pane.group.active?.source ? destinations[pane.index] : undefined"
                              @resume="loadTab(pane, $event, 'resume')"
                              @open="(page, choice) => openSource(pane, page, choice)"

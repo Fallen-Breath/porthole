@@ -294,7 +294,8 @@ export function useReadingPanes(
         return
       }
       if (request.from === 'refresh') {
-        if (page?.scope && page.content) page.refreshError = message
+        // Access is shown separately and can be restored before the next refresh.
+        if (page?.scope && page.content) page.refreshError = reason === 'untrusted' ? 'common.refreshFailed' : message
         return
       }
       notices.show(request.from === 'navigation' ? navigationKey : noticeKey, {

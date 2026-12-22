@@ -76,11 +76,12 @@ func run() error {
 	protected.HandleFunc("GET /api/directory", files.ListDirectory(cfg.DefaultDirectory))
 	protected.HandleFunc("GET /api/file", files.ReadFile)
 	protected.HandleFunc("GET /api/download", files.Download)
-	protected.HandleFunc("GET /api/updates", updates.Serve)
+	notifications := new(updates.Handler)
+	protected.Handle("GET /api/updates", notifications)
 	if err := locations.Register(protected, db); err != nil {
 		return fmt.Errorf("initialize favorites and recent locations: %w", err)
 	}
-	if err := git.Register(protected, db, dataDir); err != nil {
+	if err := git.Register(protected, db, dataDir, notifications.TrustChanged); err != nil {
 		return fmt.Errorf("initialize Git review: %w", err)
 	}
 	api := auth.NewHandler(db, cfg.Auth, protected)

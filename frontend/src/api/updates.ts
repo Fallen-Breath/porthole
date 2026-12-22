@@ -1,8 +1,6 @@
 import type { DirectoryRequest } from './directory'
 
-export interface UpdateTarget extends Required<DirectoryRequest> {
-  kind: 'file' | 'directory'
-}
+export type UpdateTarget = { kind: 'trust' } | (Required<DirectoryRequest> & { kind: 'file' | 'directory' })
 
 type Request = { type: 'subscribe'; targets: UpdateTarget[] } | { type: 'ping' }
 type Reply = { type: 'ready'; errors?: { index: number; error: string }[] } | { type: 'changed'; indices: number[] }

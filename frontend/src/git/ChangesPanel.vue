@@ -2,9 +2,11 @@
 import {
   ChevronDown, FolderGit2, GitBranch, GitCommitHorizontal, LoaderCircle, RefreshCw, ShieldQuestionMark,
 } from '@lucide/vue'
+import { PopoverRoot, PopoverTrigger } from 'reka-ui'
 import { computed, ref, shallowRef, useTemplateRef, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
 
+import RefreshMenu from '../RefreshMenu.vue'
 import type { Head, Repository, TrustStatus } from '../api/git'
 import { session } from '../auth/session'
 import { displayPath } from '../files/directory'
@@ -23,7 +25,7 @@ const props = defineProps<{
   initial?: { root: string; list?: ListSnapshot }
 }>()
 const emit = defineEmits<{ open: [repository: Repository, target: ChangeTarget] }>()
-const { t } = useI18n()
+const { t, locale } = useI18n()
 const {
   actualFolder, repositories, parent, select, selected, scanning, discoveryError, incomplete, refresh, refreshing,
   directories, saved, trustError, retryLookup, workspace,
@@ -134,11 +136,18 @@ function closeDialog(repo?: Repository) {
         <bdi class="truncate">{{ name(current) }}</bdi>
       </h2>
       <h2 v-else>{{ t('git.choose') }}</h2>
-      <button class="toolbar-button ml-auto" :disabled="refreshing" :aria-busy="refreshing"
-              :title="t('common.refresh')" :aria-label="t('common.refresh')" @click="refresh">
-        <LoaderCircle v-if="refreshing" :size="17" class="animate-spin" />
-        <RefreshCw v-else :size="17" />
-      </button>
+      <PopoverRoot v-if="visible">
+        <PopoverTrigger class="toolbar-button ml-auto" :aria-busy="refreshing"
+                        :title="t('workspace.refreshOptions')" :aria-label="t('workspace.refreshOptions')">
+          <RefreshCw :size="17" :class="{ 'animate-spin': refreshing }" />
+        </PopoverTrigger>
+        <RefreshMenu :label="t(current && !choosing ? 'git.refresh' : 'git.refreshRepositories')"
+                     :busy="refreshing" @refresh="refresh">
+          <p v-if="status?.updated && !choosing" class="px-2.5 pb-1 text-[13px] text-(--muted)">
+            {{ t('git.updated', { time: new Date(status.updated).toLocaleTimeString(locale) }) }}
+          </p>
+        </RefreshMenu>
+      </PopoverRoot>
       <button class="toolbar-button shrink-0" @click="dialog = {}">{{ t('git.directories') }}</button>
     </header>
     <div class="feedback">
@@ -256,6 +265,11 @@ header {
   padding-inline: 4px;
   gap: 2px;
   border-bottom: 1px solid var(--border);
+}
+
+.toolbar-button[data-state="open"] {
+  color: var(--accent);
+  background: var(--soft);
 }
 
 h2, .current {

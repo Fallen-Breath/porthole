@@ -5,6 +5,7 @@ import (
 	"encoding/json/v2"
 	"net/http"
 	"strings"
+	"sync/atomic"
 	"time"
 
 	"github.com/coder/websocket"
@@ -26,7 +27,16 @@ type message struct {
 	Indices []int       `json:"indices,omitempty"`
 }
 
-func Serve(w http.ResponseWriter, r *http.Request) {
+type Handler struct {
+	trustRevision atomic.Uint64
+}
+
+// Each connection only needs to know whether the rules changed since its last check.
+func (h *Handler) TrustChanged() {
+	h.trustRevision.Add(1)
+}
+
+func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	// A TLS-terminating proxy must preserve the browser-facing Host.
 	origin := r.Header.Get("Origin")
 	if !strings.EqualFold(origin, "https://"+r.Host) && !strings.EqualFold(origin, "http://"+r.Host) {
@@ -53,6 +63,7 @@ func Serve(w http.ResponseWriter, r *http.Request) {
 
 	var subs subscriptions
 	defer subs.close()
+	revision := h.trustRevision.Load()
 	tick := time.NewTicker(100 * time.Millisecond)
 	defer tick.Stop()
 	for {
@@ -81,7 +92,9 @@ func Serve(w http.ResponseWriter, r *http.Request) {
 			subs.syncWatches()
 			continue
 		case now := <-tick.C:
-			reply.Indices = subs.check(ctx, now)
+			current := h.trustRevision.Load()
+			reply.Indices = subs.check(ctx, now, current != revision)
+			revision = current
 			if len(reply.Indices) == 0 {
 				continue
 			}

@@ -24,6 +24,9 @@ type target struct {
 }
 
 func (t target) valid() bool {
+	if t.Kind == "trust" {
+		return t.Root == "" && t.Path == ""
+	}
 	return (t.Kind == "directory" || (t.Kind == "file" && t.Path != "")) && files.ValidPath(t.Root, t.Path)
 }
 
@@ -98,7 +101,9 @@ func (s *subscriptions) replace(ctx context.Context, targets []target) []rejecti
 		item := previous[t]
 		if item == nil {
 			item = &subscription{target: t}
-			item.sample(ctx)
+			if t.Kind != "trust" {
+				item.sample(ctx)
+			}
 		}
 		item.index = i
 		s.items = append(s.items, item)
@@ -191,7 +196,7 @@ func (s *subscriptions) change(event fsnotify.Event) {
 	}
 }
 
-func (s *subscriptions) check(ctx context.Context, now time.Time) []int {
+func (s *subscriptions) check(ctx context.Context, now time.Time, trustChanged bool) []int {
 	if !now.Before(s.refill) {
 		// Always finish the current directory, charging any excess to later rounds.
 		s.budget = min(directoryBudget, s.budget+directoryBudget)
@@ -207,6 +212,12 @@ func (s *subscriptions) check(ctx context.Context, now time.Time) []int {
 		}
 		i := (start + n) % len(s.items)
 		item := s.items[i]
+		if item.Kind == "trust" {
+			if trustChanged {
+				changed = append(changed, item.index)
+			}
+			continue
+		}
 		if now.Before(item.next) {
 			continue
 		}

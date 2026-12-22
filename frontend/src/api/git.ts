@@ -73,13 +73,13 @@ export function discover(root: string, folders: string[], signal: AbortSignal, w
   }, { root, folders, worktree })
 }
 
-export function checkTrust(path: string | undefined, signal: AbortSignal) {
-  const endpoint = path ? 'trust?' + new URLSearchParams({ path }) : 'trust'
-  return request<TrustStatus | 'unavailable'>(endpoint, signal, async response => {
+export function checkTrust(paths: string[], signal: AbortSignal) {
+  type Access = Pick<Discovery, 'directories' | 'repositories'>
+  return request<Access | 'unavailable'>('access', signal, async response => {
     if (!response.ok) return 'unavailable'
-    const status: TrustStatus = await response.json()
-    return Array.isArray(status?.directories) ? status : 'unavailable'
-  })
+    const status: Access = await response.json()
+    return Array.isArray(status?.repositories) && Array.isArray(status.directories) ? status : 'unavailable'
+  }, { paths })
 }
 
 export function changeTrust(change: TrustChange, signal: AbortSignal) {
@@ -106,8 +106,11 @@ export interface Change {
   submodule?: { head?: string; index?: string; checkout: 'unchecked' | 'absent' | 'unavailable' }
 }
 
-type StatusEnd = 'complete' | 'incomplete' | 'readFailed' | 'changed' | 'untrusted' | 'timeout'
-type StatusBatch = { head: Head } | { changes: Change[] } | { end: StatusEnd }
+type StatusEnd = {
+  end: 'complete' | 'incomplete' | 'readFailed' | 'changed' | 'untrusted' | 'timeout'
+  elapsedMs?: number
+}
+type StatusBatch = { head: Head } | { changes: Change[] } | StatusEnd
 
 async function readError(response: Response) {
   if (response.status === 401) return 'unauthenticated'
@@ -197,7 +200,8 @@ export async function readStatus(
   { path, root }: Repository,
   signal: AbortSignal,
   receive: (batch: { head: Head } | { changes: Change[] }) => void,
-): Promise<StatusEnd | Failure | 'ownership' | 'gitMissing' | 'gitVersion' | 'busy'> {
+  priority: RequestPriority,
+): Promise<StatusEnd | Awaited<ReturnType<typeof readError>> | 'connection'> {
   const idle = new AbortController()
   let timer: number | undefined
   function progress() {
@@ -207,7 +211,7 @@ export async function readStatus(
   progress()
   try {
     const response = await fetch('/api/git/status?' + new URLSearchParams({ path, root }), {
-      cache: 'no-store', redirect: 'manual', signal: AbortSignal.any([signal, idle.signal]),
+      cache: 'no-store', redirect: 'manual', priority, signal: AbortSignal.any([signal, idle.signal]),
     })
     if (!response.ok) return await readError(response)
     const type = response.headers.get('Content-Type')
@@ -228,7 +232,7 @@ export async function readStatus(
         if (end) return 'unavailable'
         if ('head' in batch && !started) started = true
         else if (started && 'end' in batch) {
-          end = batch.end
+          end = batch
           continue
         } else if (!started || !('changes' in batch) || !Array.isArray(batch.changes)) return 'unavailable'
         receive(batch)
