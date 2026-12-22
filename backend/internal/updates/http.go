@@ -1,0 +1,134 @@
+package updates
+
+import (
+	"context"
+	"encoding/json/v2"
+	"net/http"
+	"strings"
+	"time"
+
+	"github.com/coder/websocket"
+)
+
+type request struct {
+	Type    string   `json:"type"`
+	Targets []target `json:"targets"`
+}
+
+type rejection struct {
+	Index int    `json:"index"`
+	Error string `json:"error"`
+}
+
+type message struct {
+	Type    string      `json:"type"`
+	Errors  []rejection `json:"errors,omitempty"`
+	Indices []int       `json:"indices,omitempty"`
+}
+
+func Serve(w http.ResponseWriter, r *http.Request) {
+	// A TLS-terminating proxy must preserve the browser-facing Host.
+	origin := r.Header.Get("Origin")
+	if !strings.EqualFold(origin, "https://"+r.Host) && !strings.EqualFold(origin, "http://"+r.Host) {
+		w.WriteHeader(http.StatusForbidden)
+		return
+	}
+	conn, err := websocket.Accept(w, r, nil)
+	if err != nil {
+		return
+	}
+	defer conn.CloseNow()
+	conn.SetReadLimit(4 << 20)
+
+	// Keep the authenticated request registered until the socket is done.
+	ctx, cancel := context.WithCancel(r.Context())
+	defer cancel()
+	// The page keeps at most one unconfirmed list. Leave the reader free
+	// to handle heartbeat and disconnect while a previous scan finishes.
+	requests := make(chan []target, 1)
+	go func() {
+		defer cancel()
+		readRequests(ctx, conn, requests)
+	}()
+
+	var subs subscriptions
+	defer subs.close()
+	tick := time.NewTicker(100 * time.Millisecond)
+	defer tick.Stop()
+	for {
+		var reply message
+		select {
+		case <-ctx.Done():
+			return
+		case targets := <-requests:
+			// Confirm each list before sending changes indexed into it.
+			reply.Type = "ready"
+			reply.Errors = subs.replace(ctx, targets)
+		case event, ok := <-subs.events:
+			if !ok {
+				subs.close()
+				continue
+			}
+			subs.change(event)
+			continue
+		case <-subs.failed:
+			// Overflow can lose both changes and the removal of a watch.
+			subs.close()
+			now := time.Now()
+			for _, item := range subs.items {
+				item.schedule(now)
+			}
+			subs.syncWatches()
+			continue
+		case now := <-tick.C:
+			reply.Indices = subs.check(ctx, now)
+			if len(reply.Indices) == 0 {
+				continue
+			}
+			reply.Type = "changed"
+		}
+		if !send(ctx, conn, reply) {
+			return
+		}
+	}
+}
+
+func readRequests(ctx context.Context, conn *websocket.Conn, requests chan<- []target) {
+	for {
+		read, stop := context.WithTimeout(ctx, 45*time.Second)
+		kind, data, err := conn.Read(read)
+		stop()
+		if err != nil || kind != websocket.MessageText {
+			return
+		}
+		var req request
+		if json.Unmarshal(data, &req, json.RejectUnknownMembers(true)) != nil {
+			return
+		}
+		switch req.Type {
+		case "ping":
+			// Keep the connection responsive even during a slow directory read.
+			if !send(ctx, conn, message{Type: "pong"}) {
+				return
+			}
+		case "subscribe":
+			select {
+			case requests <- req.Targets:
+			case <-ctx.Done():
+				return
+			}
+		default:
+			return
+		}
+	}
+}
+
+func send(ctx context.Context, conn *websocket.Conn, reply message) bool {
+	data, err := json.Marshal(reply)
+	if err != nil || ctx.Err() != nil {
+		return false
+	}
+	write, stop := context.WithTimeout(ctx, 10*time.Second)
+	defer stop()
+	return conn.Write(write, websocket.MessageText, data) == nil
+}

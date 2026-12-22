@@ -10,9 +10,11 @@ import { monitorSession, session } from './auth/session'
 import NoticeStack from './notices/NoticeStack.vue'
 import SiteHeader from './SiteHeader.vue'
 import { DialogContent } from './overlays'
+import { monitorUpdates } from './updates'
 
 const { t } = useI18n()
 onUnmounted(monitorSession())
+onUnmounted(monitorUpdates())
 
 const active = computed(() => ['authenticated', 'disabled', 'expired'].includes(session.state))
 const showLogin = computed(() => session.state === 'unauthenticated' || session.pending === 'login')

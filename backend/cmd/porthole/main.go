@@ -12,6 +12,7 @@ import (
 	"github.com/Fallen-Breath/porthole/backend/internal/files"
 	"github.com/Fallen-Breath/porthole/backend/internal/git"
 	"github.com/Fallen-Breath/porthole/backend/internal/locations"
+	"github.com/Fallen-Breath/porthole/backend/internal/updates"
 	"github.com/Fallen-Breath/porthole/backend/internal/web"
 )
 
@@ -75,6 +76,7 @@ func run() error {
 	protected.HandleFunc("GET /api/directory", files.ListDirectory(cfg.DefaultDirectory))
 	protected.HandleFunc("GET /api/file", files.ReadFile)
 	protected.HandleFunc("GET /api/download", files.Download)
+	protected.HandleFunc("GET /api/updates", updates.Serve)
 	if err := locations.Register(protected, db); err != nil {
 		return fmt.Errorf("initialize favorites and recent locations: %w", err)
 	}

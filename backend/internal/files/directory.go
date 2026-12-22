@@ -28,6 +28,7 @@ type directoryListing struct {
 	Root       string  `json:"root,omitzero"`
 	Entries    []entry `json:"entries"`
 	Incomplete bool    `json:"incomplete"`
+	metadata   fileMetadata
 }
 
 type entry struct {
@@ -81,6 +82,7 @@ func readDirectory(ctx context.Context, req fileRequest) (directoryListing, erro
 		return listing, errCycle
 	}
 	ancestors[identity(&stat)] = true
+	listing.metadata = metadataOf(&stat)
 
 	for {
 		if err := ctx.Err(); err != nil {
@@ -148,18 +150,19 @@ func simplifiedRoot(root string, opened fileID) string {
 	return path
 }
 
+func ValidPath(root, path string) bool {
+	return filepath.IsAbs(root) && utf8.ValidString(root) && strings.IndexByte(root, 0) < 0 &&
+		(path == "" || (fs.ValidPath(path) && path != "." && strings.IndexByte(path, 0) < 0))
+}
+
 // Track only the ancestors between the chosen root and the requested entry.
 func resolvePath(ctx context.Context, req fileRequest, ancestors map[fileID]bool) (string, error) {
-	if !filepath.IsAbs(req.root) || !utf8.ValidString(req.root) || strings.IndexByte(req.root, 0) >= 0 {
+	if !ValidPath(req.root, req.path) {
 		return "", errInvalidPath
 	}
 	if req.path == "" {
 		return req.root, nil
 	}
-	if !fs.ValidPath(req.path) || req.path == "." || strings.IndexByte(req.path, 0) >= 0 {
-		return "", errInvalidPath
-	}
-
 	path := req.root
 	for name := range strings.SplitSeq(req.path, "/") {
 		if err := ctx.Err(); err != nil {
