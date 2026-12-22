@@ -1,10 +1,10 @@
 <script setup lang="ts">
-import { computed, onBeforeUnmount, reactive, ref, shallowRef, useTemplateRef, watch } from 'vue'
+import { computed, onBeforeUnmount, reactive, ref, useTemplateRef, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
 
 import { useNotices } from '../notices'
 import SourceEditor from './SourceEditor.vue'
-import { restorePosition, sourceDocument, type InitialPosition, type ViewPosition } from './editor'
+import { restorePosition, sourceDocument, type ViewPosition } from './editor'
 import { wrap, type ReadingTarget, type Source } from './reader'
 import { detectLanguage } from './syntax'
 
@@ -28,15 +28,12 @@ const lineEnding = computed(() => {
   if (newline === 'none') return ''
   return newline === 'mixed' ? t('reader.info.mixed') : newline
 })
-const initial = shallowRef<InitialPosition>()
-const viewport = shallowRef<ViewPosition>()
+const saved = props.source.position
+const viewport = saved && 'top' in saved ? saved : undefined
+const initial = saved && !('top' in saved) ? restorePosition(saved, content.value) : undefined
+props.source.position = undefined
 
 watch(content, document => {
-  // The old editor is still mounted here, including any reading done during the request.
-  const position = editor.value?.snapshot() ?? props.source.position
-  viewport.value = position && 'top' in position ? position : undefined
-  initial.value = position && 'top' in position ? undefined : restorePosition(position, document)
-  props.source.position = undefined
   if (document.limitedTabs.size) notices.show('tabs', { message: 'reader.narrowTabs' })
 }, { immediate: true })
 onBeforeUnmount(() => {
@@ -70,7 +67,7 @@ defineExpose({
 </script>
 
 <template>
-  <SourceEditor ref="editor" :key="text" :source="content" :initial="initial" :viewport="viewport" :syntax="syntax" :wrap="wrap"
+  <SourceEditor ref="editor" :source="content" :initial="initial" :viewport="viewport" :syntax="syntax" :wrap="wrap"
                 :target="target"
                 @position="position"
                 @syntax-error="notices.show('syntax', { message: 'reader.error.syntax' })" />

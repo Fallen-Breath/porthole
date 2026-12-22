@@ -33,8 +33,13 @@
     8px 0 / var(--indent) 100% no-repeat;
 }
 
+.code-editor .cm-lineWrapping {
+  container-type: inline-size;
+}
+
 .code-editor .cm-lineWrapping .cm-indented {
-  --continuation: min(var(--indent), 30%);
+  /* CodeMirror parses text-indent as a number when drawing selections. A percentage leaves it as calc(). */
+  --continuation: min(var(--indent), 30cqi);
   padding-left: calc(8px + var(--continuation));
   text-indent: calc(-1 * var(--continuation));
 }

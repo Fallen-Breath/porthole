@@ -4,6 +4,7 @@ import { useI18n } from 'vue-i18n'
 import { readFile } from '../api/file'
 import { readBlob, readDiff } from '../api/git'
 import { onLoginDismissed, session } from '../auth/session'
+import { reportConnectionFailure } from '../connection'
 import type { Location } from '../files/directory'
 import { newReview, type ReviewFilter } from '../git/reviewOrder'
 import { useNotices } from '../notices'
@@ -13,6 +14,7 @@ import {
   fileError, tabLabel, type DiffBookmark, type DiffPage, type DiffTarget, type Expansion,
   type ReadingPage, type Source, type SourceVersion,
 } from '../reader/reader'
+import { waitForIdle, watchTarget } from '../updates'
 import { tabKey, useTabGroups, type CloseTabs, type ReadingTab, type SavedTab, type TabGroup } from './tabs'
 
 export const tabLimit = preference('porthole.reader.tabLimit', saved => {
@@ -46,6 +48,21 @@ type OpenDiff = DiffTarget & {
   | { filter?: ReviewFilter; bookmark?: DiffBookmark; dismiss?: () => void } & Restore
   | { from: 'refresh' }
 )
+
+function applyFileRefresh(file: Source, result: Exclude<Awaited<ReturnType<typeof readFile>>, 'unauthenticated'>) {
+  if (result === 'notModified') {
+    file.refreshError = undefined
+  } else if (typeof result === 'string') {
+    file.refreshError = result
+  } else if ('error' in result && file.content && 'text' in file.content) {
+    // Keep the readable version if its replacement cannot be displayed.
+    file.refreshError = result.error
+  } else {
+    if ('error' in result) file.position = undefined
+    file.content = result
+    file.refreshError = undefined
+  }
+}
 
 export function useReadingPanes(
   root: string,
@@ -108,6 +125,44 @@ export function useReadingPanes(
     function confirmRefresh(page: ReadingPage) {
       refreshed.value = page
       refreshTimer = window.setTimeout(() => { refreshed.value = undefined }, 800)
+    }
+
+    function watchFile(file: Source) {
+      const target = { kind: 'file' as const, root: file.root ?? root, path: file.path }
+      const key = tabKey(file)
+      const busy = () => !!pending.value && tabKey(pending.value) === key
+      return watchTarget(target, async (event, signal) => {
+        if (event.type === 'error') {
+          file.refreshError = 'invalidPath'
+          return
+        }
+        let retried = false
+        while (!signal.aborted) {
+          if (busy()) {
+            await waitForIdle(busy, signal)
+            continue
+          }
+          // Revalidate on subscribe and reconnect. A write notification can be
+          // the only evidence of an equal-length edit within one timestamp tick.
+          const cached = file.content
+          const tag = event.type === 'ready' && cached && 'etag' in cached ? cached.etag : undefined
+          let superseded = false
+          const stop = watch(busy, () => { superseded = true }, { once: true })
+          const result = await readFile(target, signal, tag).finally(stop)
+          if (signal.aborted) return
+          if (result === 'unauthenticated') return session.expire()
+          // The user read can itself be cancelled without leaving this tab.
+          if (superseded) continue
+          const offline = result === 'connection' || result === 'unavailable'
+          if (!retried && (offline || result === 'changed')) {
+            retried = true
+            if (offline) reportConnectionFailure()
+            await new Promise(resolve => setTimeout(resolve, offline ? 2000 : 250))
+            continue
+          }
+          return applyFileRefresh(file, result)
+        }
+      })
     }
 
     function open(request: OpenFile | OpenOriginal | OpenDiff) {
@@ -294,37 +349,28 @@ export function useReadingPanes(
         if (result === 'unauthenticated') return session.expire()
 
         pending.value = undefined
+        if (from === 'refresh') {
+          if (!previous) return
+          applyFileRefresh(previous, result)
+          if (!previous.refreshError) confirmRefresh(previous)
+          return
+        }
         const content = result === 'notModified' ? cached! : result
-        // Only an existing text preview needs protection against an unreadable replacement.
-        const keepText = from === 'refresh' && cached && 'text' in cached
-        if (typeof content !== 'string' && (!keepText || 'text' in content)) {
+        if (typeof content !== 'string') {
           if (previous && 'error' in content) previous.position = undefined
           if (from === 'resume') return group.restore({ root: request.root, path, content })
-          if (from === 'refresh') {
-            if (!previous) return
-            previous.content = content
-            previous.refreshError = undefined
-            confirmRefresh(previous)
-          } else {
-            group.show({ content, root: request.root, path, item: request.item, position: previous?.position })
-            request.opened(target.value.group === group)
-          }
+          group.show({ content, root: request.root, path, item: request.item, position: previous?.position })
+          request.opened(target.value.group === group)
           return
         }
 
-        const error = typeof content === 'string' ? content : content.error
-        const message = fileError(error)
-        if (previous) previous.refreshError = error
+        const message = fileError(content)
+        if (previous) previous.refreshError = content
         if (from === 'resume') {
           if (tab) tab.loadError = message
           return
         }
-        if (from === 'refresh') {
-          notices.show(noticeKey, {
-            path: readingPath(request), message, retry: () => open(request),
-            resolved: () => group.find(key)?.source !== previous,
-          })
-        } else if (from === 'recent' && recentVisible.value) {
+        if (from === 'recent' && recentVisible.value) {
           recentFailure.value = { path, message }
         } else if (from === 'navigation') {
           notices.show(navigationKey, {
@@ -340,7 +386,7 @@ export function useReadingPanes(
 
     return proxyRefs({
       index, group, pending, opening, refreshed, recentFailure,
-      open, denyGit, cancel, cancelOpening, cancelRecent, cancelNavigation,
+      open, watchFile, denyGit, cancel, cancelOpening, cancelRecent, cancelNavigation,
     })
   }
 

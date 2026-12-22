@@ -28,6 +28,7 @@ import { useWorkspaceStatus } from './git/workspaceStatus'
 import type { RecentFiles as FileHistory } from './history'
 import { useNotices } from './notices'
 import { PopoverContent } from './overlays'
+import { autoRefresh } from './preferences'
 import { bookmark } from './reader/context'
 import type { ViewPosition } from './reader/editor'
 import {
@@ -107,6 +108,11 @@ const recentList = computed(() => ({
   ...recentReads.value,
 }))
 const readingVisible = computed(() => wide.value || page.value === 'source')
+
+function paneVisible(pane: Pane) {
+  return readingVisible.value && (split.value || current.value === pane)
+}
+
 const initialRepo = saved?.repository?.path ??
   (visit?.kind === 'diff' ? visit.repositoryPath : visit?.kind === 'file' ? visit.version?.repositoryPath : undefined)
 const discoveryFolders = computed(() => {
@@ -174,6 +180,14 @@ watch(() => git.selected.value?.access === 'trusted' ? git.selected.value.root :
   }
 })
 for (const pane of panes) {
+  watch(() => {
+    if (!autoRefresh.value || !paneVisible(pane)) return
+    const file = pane.group.active?.source
+    if (file && !file.scope && !file.version && file.content) return file
+  }, (file, _, onCleanup) => {
+    if (file) onCleanup(pane.watchFile(file))
+  }, { immediate: true })
+
   // Check trust before starting a server read. Layout changes can wait
   // until both pane dimensions have settled.
   watch(() => {
@@ -188,7 +202,7 @@ for (const pane of panes) {
     const request = pane.pending
     if (!request?.scope) return false
     if (request.from !== 'context' && request.from !== 'restoreContext' && request.from !== 'refresh') return false
-    return !readingVisible.value || (!split.value && current.value !== pane)
+    return !paneVisible(pane)
   }, hidden => { if (hidden) pane.cancel() })
 }
 const readingTitle = computed(() => {
@@ -778,7 +792,7 @@ onMounted(() => {
   // Give links and history priority. Only a change of visible tab triggers another automatic read.
   for (const pane of panes) {
     watch(() => {
-      if (!readingVisible.value || (!split.value && current.value !== pane)) return
+      if (!paneVisible(pane)) return
       if (linkedDiff.value && current.value === pane) return
       return pane.group.active
     }, tab => {
@@ -847,7 +861,7 @@ function followButton(event: MouseEvent, selector: string) {
                                     class="divider" :aria-label="t('workspace.resizePanes')" />
               <SplitterPanel class="reading-panel" :default-size="pane.index ? undefined : saved?.ratio"
                              :class="{ hidden: !split && current !== pane }" :min-size="28">
-                <ReadingPane v-if="readingVisible && (split || current === pane)" ref="readers" :index="pane.index"
+                <ReadingPane v-if="paneVisible(pane)" ref="readers" :index="pane.index"
                              :root="root" :actual-folder="git.actualFolder.value" :group="pane.group" :other-tabs="other(pane).group.tabs"
                              :wide="wide" :split="split" :current="current === pane" :tools="tools"
                              :loading="!!pane.pending" :refreshing="pane.pending?.from === 'refresh'"

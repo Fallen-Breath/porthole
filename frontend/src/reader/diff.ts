@@ -286,7 +286,7 @@ export function diffDocument(diff: Comparison, context: DiffContext | undefined,
 
   const layout = lineLayout(lines)
   const extensions = [
-    indentation(layout),
+    indentation(() => layout),
     EditorView.clipboardOutputFilter.of(copy),
     gutter({
       class: 'diff-gutter',

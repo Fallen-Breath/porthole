@@ -1,7 +1,7 @@
 import { foldedRanges } from '@codemirror/language'
 import { ChangeSet, countColumn, EditorSelection, EditorState, Text, Transaction, type ChangeSpec } from '@codemirror/state'
 import { BlockType, Decoration, drawSelection, EditorView, lineNumbers, ViewPlugin, type ViewUpdate } from '@codemirror/view'
-import { diffLines } from 'diff'
+import { diffLines, type Change } from 'diff'
 
 export const tabSize = 4
 
@@ -60,70 +60,94 @@ export function snapshotScroll(initial: EditorSnapshot, wrapWidth: number) {
     : EditorView.scrollIntoView(initial.firstVisible, { y: 'start', x: 'start', yMargin: 0 })
 }
 
-export function readingPosition(view: EditorView, source: ReturnType<typeof sourceDocument>) {
+export function readingCenter(view: EditorView) {
   const { left, top, height } = view.scrollDOM.getBoundingClientRect()
+  return view.posAtCoords({ x: left, y: top + Math.min(height, view.contentHeight) / 2 }, false)
+}
+
+export function readingPosition(view: EditorView, source: ReturnType<typeof sourceDocument>) {
   const snapshot = editorSnapshot(view)
   return {
     ...snapshot,
     text: source.text,
     viewport: viewPosition(view, source, snapshot.firstVisible),
     folds: foldedRanges(view.state),
-    center: view.posAtCoords({ x: left, y: top + Math.min(height, view.contentHeight) / 2 }, false),
+    center: readingCenter(view),
     scrollLeft: view.scrollDOM.scrollLeft,
   }
 }
 
 export type ReadingPosition = ReturnType<typeof readingPosition>
 
-export type InitialPosition = ReadingPosition | ReturnType<typeof mapReadingPosition> | undefined
+export type InitialPosition = ReturnType<typeof restorePosition>
 
-export function restorePosition(position: ReadingPosition | undefined, source: ReturnType<typeof sourceDocument>): InitialPosition {
+export function restorePosition(position: ReadingPosition | undefined, source: ReturnType<typeof sourceDocument>) {
   if (!position || position.text === source.text) return position
 
   // Compare in CodeMirror's coordinates, without the BOM or extra CR in CRLF.
   const before = position.text.replace(/^\uFEFF/, '').replaceAll('\r\n', '\n')
-  const mapped = mapReadingPosition(before, source.doc, position, position.folds)
-  return mapped ?? { ...position, text: source.text }
+  const mapped = mapReadingPosition(before, source.doc, position)
+  if (!mapped) return { ...position, text: source.text }
+  const { changes, ...next } = mapped
+  return { ...next, folds: position.folds.map(changes) }
+}
+
+// Keep columns in unchanged text mappable, e.g. when a comment is appended to a selected line.
+function trimReplacement(before: string, from: number, to: number, insert: string): ChangeSpec {
+  const limit = Math.min(to - from, insert.length)
+  let prefix = 0, suffix = 0
+  while (prefix < limit && before[from + prefix] === insert[prefix]) prefix++
+  if (prefix && /[\uD800-\uDBFF]/.test(insert[prefix - 1]!)) prefix--
+  while (suffix < limit - prefix && before[to - suffix - 1] === insert[insert.length - suffix - 1]) suffix++
+  if (suffix && /[\uDC00-\uDFFF]/.test(insert[insert.length - suffix]!)) suffix--
+  return { from: from + prefix, to: to - suffix, insert: insert.slice(prefix, insert.length - suffix) }
+}
+
+function lineChanges(before: string, parts: Change[]) {
+  const edits: ChangeSpec[] = []
+  let offset = 0
+  for (let i = 0; i < parts.length;) {
+    const part = parts[i]!
+    if (!part.added && !part.removed) {
+      offset += part.value.length
+      i++
+      continue
+    }
+    const start = offset
+    let insert = ''
+    do {
+      const change = parts[i++]!
+      if (change.added) insert += change.value
+      else offset += change.value.length
+    } while (parts[i]?.added || parts[i]?.removed)
+    edits.push(trimReplacement(before, start, offset, insert))
+  }
+
+  return ChangeSet.of(edits, before.length, '\n')
 }
 
 export function mapReadingPosition(
   before: string, doc: Text, position: Pick<ReadingPosition, 'center' | 'scrollLeft' | 'selection'>,
-  folds = Decoration.none,
 ) {
-  const { center, scrollLeft } = position
   const after = doc.toString()
   if (before === after) return
   const parts = diffLines(before, after, { timeout: 25 })
-  if (!parts?.some(part => !part.added && !part.removed)) {
-    const line = before.slice(0, center).split('\n').length
-    const nearby = doc.line(Math.min(line, doc.lines)).from
-    return {
-      center: nearby, scrollLeft,
-      selection: EditorSelection.single(nearby), folds: Decoration.none,
-    }
-  }
-
-  const edits: ChangeSpec[] = []
-  let offset = 0
-  for (const { value, added, removed } of parts) {
-    if (added) {
-      edits.push({ from: offset, insert: value })
-      continue
-    }
-    const end = offset + value.length
-    if (removed) edits.push({ from: offset, to: end })
-    offset = end
-  }
-
-  const changes = ChangeSet.of(edits, before.length, '\n')
+  const changes = parts ? lineChanges(before, parts)
+    : ChangeSet.of({ from: 0, to: before.length, insert: doc }, before.length)
   const { from, to } = position.selection.main
   let selection = position.selection.map(changes, 1)
   if (from !== to && before.slice(from, to) !== after.slice(selection.main.from, selection.main.to)) {
     selection = EditorSelection.single(selection.main.head)
   }
-  folds = folds.update({ filter: (start, end) => !changes.touchesRange(start, end) }).map(changes)
   // An insertion at the anchor belongs before the text the user was reading.
-  return { center: changes.mapPos(center, 1), scrollLeft, selection, folds }
+  let center = changes.mapPos(position.center, 1)
+  if (!parts?.some(part => !part.added && !part.removed)) {
+    // Fall back to the old line number without losing a selection that still matches within a line.
+    const line = before.slice(0, position.center).split('\n').length
+    center = doc.line(Math.min(line, doc.lines)).from
+    if (selection.main.empty) selection = EditorSelection.single(center)
+  }
+  return { changes, center, scrollLeft: position.scrollLeft, selection }
 }
 
 function needsNarrowTabs(line: string) {
@@ -298,11 +322,11 @@ function indentLines(view: EditorView, source: ReturnType<typeof lineLayout>) {
   return Decoration.set(marks)
 }
 
-export function indentation(source: ReturnType<typeof lineLayout>) {
+export function indentation(source: () => ReturnType<typeof lineLayout>) {
   return ViewPlugin.define(view => ({
-    decorations: indentLines(view, source),
+    decorations: indentLines(view, source()),
     update(update: ViewUpdate) {
-      if (update.viewportChanged) this.decorations = indentLines(view, source)
+      if (update.docChanged || update.viewportChanged) this.decorations = indentLines(view, source())
     },
   }), { decorations: plugin => plugin.decorations })
 }

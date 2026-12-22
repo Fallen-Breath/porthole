@@ -28,7 +28,8 @@ import TextTools from '../reader/TextTools.vue'
 import UnsupportedView from '../reader/UnsupportedView.vue'
 import type { ViewPosition } from '../reader/editor'
 import {
-  tabLabel, tabPath, versionLabel, type DiffPage, type Expansion, type ReadingPage, type ReadingTarget, type SourceChoice,
+  fileError, tabLabel, tabPath, versionLabel, type DiffPage, type Expansion, type ReadingPage,
+  type ReadingTarget, type SourceChoice,
 } from '../reader/reader'
 import OpenFiles from './OpenFiles.vue'
 import TabActions from './TabActions.vue'
@@ -164,6 +165,11 @@ watch(() => props.group.tabs, tabs => {
           {{ t(session.state === 'expired' ? 'auth.signInAgain' : 'common.retry') }}
         </button>
       </div>
+      <div v-if="file?.refreshError && content" class="refresh-error" role="status">
+        <span>{{ file.refreshError === 'notFound' ? t('reader.error.notFound')
+          : t('reader.stale', { reason: t(fileError(file.refreshError)) }) }}</span>
+        <button class="retry" :disabled="refreshing" @click="emit('refresh', file)">{{ t('common.retry') }}</button>
+      </div>
 
       <Teleport v-if="current && tools" :to="tools">
         <ReaderBar :root="root" :actual-folder="actualFolder" :source="page" :wide="wide" :position="reader?.cursor"
@@ -219,6 +225,16 @@ watch(() => props.group.tabs, tabs => {
 
 .access {
   padding: 5px 14px;
+  font-size: 13px;
+  color: var(--warning);
+}
+
+.refresh-error {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding-inline: 14px;
+  border-top: 1px solid var(--border);
   font-size: 13px;
   color: var(--warning);
 }

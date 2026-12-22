@@ -6,7 +6,7 @@ import { useI18n } from 'vue-i18n'
 import { PopoverContent } from './overlays'
 import { autoRefresh } from './preferences'
 
-defineProps<{ label: string }>()
+defineProps<{ label: string; busy?: boolean }>()
 const emit = defineEmits<{ refresh: [] }>()
 const { t } = useI18n()
 </script>
@@ -15,7 +15,7 @@ const { t } = useI18n()
   <PopoverPortal>
     <PopoverContent class="workspace-popover refresh-menu density-aware" align="end" :side-offset="5"
                     :collision-padding="8" :aria-label="t('workspace.refreshOptions')">
-      <PopoverClose class="action" @click="emit('refresh')">
+      <PopoverClose class="action" :disabled="busy" @click="emit('refresh')">
         <RefreshCw :size="17" />{{ label }}
       </PopoverClose>
       <hr>
@@ -63,6 +63,6 @@ input {
 }
 
 @media (hover: hover) {
-  .action:hover, label:hover { background: var(--soft); }
+  .action:enabled:hover, label:hover { background: var(--soft); }
 }
 </style>

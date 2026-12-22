@@ -10,8 +10,8 @@ import { onBeforeUnmount, onMounted, useTemplateRef, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
 
 import {
-  indentation, jumpTo, numberGutter, readingPosition, readOnly, revisit, snapshotScroll, viewPosition,
-  type InitialPosition, type sourceDocument, type ViewPosition,
+  indentation, jumpTo, mapReadingPosition, numberGutter, readingCenter, readingPosition, readOnly, revisit,
+  snapshotScroll, viewPosition, type InitialPosition, type sourceDocument, type ViewPosition,
 } from './editor'
 import type { ReadingTarget } from './reader'
 import { highlighting } from './syntax'
@@ -31,7 +31,6 @@ const emit = defineEmits<{
 }>()
 const { t, locale } = useI18n()
 const host = useTemplateRef('host')
-const { source, syntax, initial } = props
 const wrapping = new Compartment()
 const language = new Compartment()
 const labels = new Compartment()
@@ -65,10 +64,10 @@ function focus() {
 }
 
 function snapshot() {
-  return readingPosition(view, source)
+  return readingPosition(view, props.source)
 }
 
-defineExpose({ jump, focus, snapshot, position: () => viewPosition(view, source) })
+defineExpose({ jump, focus, snapshot, position: () => viewPosition(view, props.source) })
 
 function navigate(target?: ReadingTarget) {
   if (!target) return
@@ -77,11 +76,37 @@ function navigate(target?: ReadingTarget) {
     if ('top' in position) revisit(view, position)
     else if (!jump(position.line, position.column)) return target.arrived()
   }
-  target.arrived(viewPosition(view, source))
+  target.arrived(viewPosition(view, props.source))
 }
 
-onMounted(async () => {
-  const { doc, cursorPosition } = source
+function restoreHorizontal(center: number, left: number) {
+  if (view.lineWrapping || !left) return
+  // Apply the pending vertical jump before restoring the horizontal offset.
+  view.coordsAtPos(center)
+  view.scrollDOM.scrollLeft = left
+}
+
+function refresh(source: typeof props.source) {
+  const mapped = mapReadingPosition(view.state.doc.toString(), source.doc, {
+    center: readingCenter(view), selection: view.state.selection, scrollLeft: view.scrollDOM.scrollLeft,
+  })
+  if (!mapped) {
+    // A change to line endings can affect the selection count without changing the editor document.
+    emit('position', ...source.cursorPosition(view.state))
+    return
+  }
+  const { changes, selection, center, scrollLeft } = mapped
+  view.dispatch({
+    changes,
+    // Explicitly setting the cursor inside a fold would open it, even for unrelated edits.
+    selection: selection.eq(view.state.selection.map(changes)) ? undefined : selection,
+    effects: EditorView.scrollIntoView(center, { y: 'center' }),
+  })
+  restoreHorizontal(center, scrollLeft)
+}
+
+onMounted(() => {
+  const { initial } = props
   const parent = host.value!
   const wrapWidth = props.wrap ? parent.clientWidth : 0
   let scrollTo
@@ -91,7 +116,7 @@ onMounted(async () => {
     scrollTo = EditorView.scrollIntoView(initial.center, { y: 'center' })
   }
   view = new EditorView({
-    doc,
+    doc: props.source.doc,
     parent,
     selection: initial?.selection,
     scrollTo,
@@ -109,30 +134,30 @@ onMounted(async () => {
       highlightActiveLineGutter(),
       highlightSelectionMatches(),
       bracketMatching(),
-      indentation(source),
+      indentation(() => props.source),
       highlighting,
-      language.of(syntax?.support?.language ?? []),
-      EditorView.clipboardOutputFilter.of((_, state) => source.copyText(state)),
+      language.of(props.syntax?.support?.language ?? []),
+      EditorView.clipboardOutputFilter.of((_, state) => props.source.copyText(state)),
       EditorView.updateListener.of(update => {
-        if (update.selectionSet) emit('position', ...cursorPosition(update.state))
+        if (update.docChanged || update.selectionSet) emit('position', ...props.source.cursorPosition(update.state))
       }),
     ],
   })
   if (props.viewport && !props.target?.position) revisit(view, props.viewport)
-  if (initial && !('scroll' in initial) && !props.wrap && initial.scrollLeft) {
-    // Apply the pending vertical jump before restoring the horizontal offset.
-    view.coordsAtPos(initial.center)
-    view.scrollDOM.scrollLeft = initial.scrollLeft
-  }
-  emit('position', ...cursorPosition(view.state))
+  if (initial && !('scroll' in initial)) restoreHorizontal(initial.center, initial.scrollLeft)
+  emit('position', ...props.source.cursorPosition(view.state))
+  watch(() => props.source, refresh)
   watch(() => props.target, navigate, { immediate: true })
-  if (!syntax || syntax.support) return
-  try {
-    const support = await syntax.load()
-    if (host.value) view.dispatch({ effects: language.reconfigure(support.language) })
-  } catch {
-    if (host.value) emit('syntaxError')
-  }
+  watch(() => props.syntax, async (syntax, previous) => {
+    if (previous !== undefined) view.dispatch({ effects: language.reconfigure(syntax?.support?.language ?? []) })
+    if (!syntax || syntax.support) return
+    try {
+      const support = await syntax.load()
+      if (host.value && props.syntax === syntax) view.dispatch({ effects: language.reconfigure(support.language) })
+    } catch {
+      if (host.value && props.syntax === syntax) emit('syntaxError')
+    }
+  }, { immediate: true })
 })
 
 watch(() => props.wrap, wrap => {

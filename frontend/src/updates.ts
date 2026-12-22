@@ -28,8 +28,21 @@ export function retryUpdates() {
 export function recheckTargets() {
   for (const entry of entries.values()) {
     if (entry.confirmation?.type !== 'ready') continue
-    for (const observer of entry.observers) observer.notify({ type: 'changed' })
+    for (const observer of entry.observers) observer.notify(entry.confirmation)
   }
+}
+
+// Keep the subscription live while a user request takes precedence.
+export function waitForIdle(busy: () => boolean, signal: AbortSignal) {
+  return new Promise<void>(resolve => {
+    const stop = watch(busy, finish)
+    function finish() {
+      stop()
+      signal.removeEventListener('abort', finish)
+      resolve()
+    }
+    signal.addEventListener('abort', finish)
+  })
 }
 
 // Two views may share a subscription, but each decides what to read and
@@ -59,8 +72,8 @@ export function watchTarget(target: UpdateTarget, check: (event: Update, signal:
 
   const observer: Observer = {
     notify(event) {
-      if (reading) pending = event
-      else void run(event)
+      if (!reading) void run(event)
+      else if (!pending || event.type === 'changed') pending = event
     },
     cancel() {
       pending = undefined

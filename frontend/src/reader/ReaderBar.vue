@@ -1,8 +1,10 @@
 <script setup lang="ts">
-import { Check, Ellipsis, LocateFixed, RefreshCw, TriangleAlert } from '@lucide/vue'
+import { Check, Ellipsis, LocateFixed, RefreshCw } from '@lucide/vue'
+import { PopoverRoot, PopoverTrigger } from 'reka-ui'
 import { computed, shallowRef } from 'vue'
 import { useI18n } from 'vue-i18n'
 
+import RefreshMenu from '../RefreshMenu.vue'
 import type { Repository } from '../api/git'
 import FileActions from '../files/FileActions.vue'
 import { absolutePath, displayPath, relativePath } from '../files/directory'
@@ -10,7 +12,7 @@ import { actionAnchor, formatSize, modifiedDate } from '../files/display'
 import { diffLink } from '../router/links'
 import DiffSources from './DiffSources.vue'
 import ReaderInfo from './ReaderInfo.vue'
-import { fileError, sideMode, sideSource, tabLabel, versionLabel, type ReadingPage, type SourceChoice } from './reader'
+import { sideMode, sideSource, tabLabel, versionLabel, type ReadingPage, type SourceChoice } from './reader'
 
 const props = defineProps<{
   root: string
@@ -51,22 +53,26 @@ const canLocate = computed(() => {
 })
 const actionLocation = computed(() => (diff.value || file.value?.version) && treePath.value
   ? { root: props.actualFolder, path: treePath.value } : location)
-const refreshLabel = computed(() => t(diff.value ? 'git.diff.refresh' : 'reader.refresh'))
-const staleMessage = computed(() => file.value?.content && file.value.refreshError
-  ? t('reader.stale', { reason: t(fileError(file.value.refreshError)) }) : undefined)
+const refreshLabel = computed(() => t(props.source.scope ? 'git.diff.refresh' : 'reader.refresh'))
 </script>
 
 <template>
   <footer class="tools density-aware" :class="{ comparison: diff }">
     <slot :filename="name" />
     <span v-if="$slots.default" class="separator" aria-hidden="true" />
-    <button class="toolbar-button refresh" :title="staleMessage ?? refreshLabel" :aria-label="refreshLabel"
-            :aria-description="staleMessage" :aria-busy="refreshing"
-            :disabled="diff ? access !== 'trusted' : !!file?.version || !source.content"
+    <PopoverRoot v-if="file && !file.version && file.content" :key="String(wide)">
+      <PopoverTrigger class="toolbar-button refresh" :title="t('workspace.refreshOptions')"
+                      :aria-label="t('workspace.refreshOptions')" :aria-busy="refreshing">
+        <Check v-if="refreshed" class="text-(--accent)" :size="17" />
+        <RefreshCw v-else :class="{ 'animate-spin': refreshing }" :size="17" />
+      </PopoverTrigger>
+      <RefreshMenu :label="refreshLabel" :busy="refreshing" @refresh="emit('refresh')" />
+    </PopoverRoot>
+    <button v-else class="toolbar-button refresh" :title="refreshLabel" :aria-label="refreshLabel"
+            :aria-busy="refreshing" :disabled="!diff || access !== 'trusted'"
             :aria-disabled="refreshing || undefined" @click="emit('refresh')">
       <Check v-if="refreshed" class="text-(--accent)" :size="17" />
       <RefreshCw v-else :class="{ 'animate-spin': refreshing }" :size="17" />
-      <TriangleAlert v-if="staleMessage" class="stale" :size="14" />
     </button>
     <ReaderInfo :wide="wide" :name="name" :directory="directory" :disabled="!source.content">
       <template v-if="diff">
@@ -143,16 +149,4 @@ const staleMessage = computed(() => file.value?.content && file.value.refreshErr
 
 dt code { font-size: 13px; }
 dd span { display: block; }
-
-.refresh {
-  position: relative;
-}
-
-.stale {
-  position: absolute;
-  bottom: 4px;
-  right: 3px;
-  background: var(--surface);
-  color: var(--warning);
-}
 </style>

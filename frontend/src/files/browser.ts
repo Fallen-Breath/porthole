@@ -5,7 +5,7 @@ import { session } from '../auth/session'
 import { reportConnectionFailure } from '../connection'
 import { useNotices } from '../notices'
 import { autoRefresh } from '../preferences'
-import { watchTarget } from '../updates'
+import { waitForIdle, watchTarget } from '../updates'
 import {
   childOf, childOnReturn, directoryNotice, displayPath, isFolder,
   type Directory, type DirectoryAction, type DirectoryFailure, type Location,
@@ -152,15 +152,7 @@ export function useFileBrowser(initial: Directory, visible: Readonly<Ref<boolean
     let retried = false
     while (!signal.aborted) {
       if (busy()) {
-        await new Promise<void>(resolve => {
-          const stop = watch(busy, finish)
-          function finish() {
-            stop()
-            signal.removeEventListener('abort', finish)
-            resolve()
-          }
-          signal.addEventListener('abort', finish)
-        })
+        await waitForIdle(busy, signal)
         continue
       }
       // A child may have been opened and finished loading before its old parent listing arrives.
