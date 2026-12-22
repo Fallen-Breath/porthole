@@ -93,7 +93,9 @@ export function samePatch(a: Comparison, b: Comparison) {
 // A commit can change where an index entry opens without changing the patch.
 export function reusePatch(page: DiffPage, result: Comparison) {
   if (!samePatch(page.content, result)) return false
-  if (page.content.old.commit !== result.old.commit) page.content = { ...page.content, old: result.old }
+  if (page.content.old.commit !== result.old.commit) {
+    page.content = { ...page.content, old: result.old, version: result.version }
+  }
   return true
 }
 

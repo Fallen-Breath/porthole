@@ -72,7 +72,7 @@ func (q *query) diffText(old, next []byte, dir string) (patch, error) {
 		return patch{}, files.ErrTooLarge
 	}
 	// Git can also exit 1 when it cannot open one of the inputs.
-	if !exited(err, 1) || bool(warnings) {
+	if !exited(err, 1) || len(warnings) > 0 {
 		if err == nil {
 			err = errMetadata
 		}

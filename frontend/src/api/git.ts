@@ -144,6 +144,7 @@ export interface DiffSide {
 }
 
 export interface Comparison {
+  version?: string
   old: DiffSide
   new: DiffSide
   kind: 'text' | 'unchanged' | 'binary' | 'encoding' | 'submodule' | 'tooLarge'
@@ -159,21 +160,41 @@ export interface Comparison {
   }[]
 }
 
+type DiffOptions = { contextBase?: string; knownVersion?: string; checkOnly?: false } |
+  { knownVersion: string; checkOnly: true; contextBase?: never }
+
+interface DiffResponse extends Comparison {
+  context?: string
+  elapsedMs: number
+}
+
+interface DiffCheckResponse {
+  same: boolean
+  elapsedMs: number
+}
+
 export async function readDiff(
   { path, root }: Pick<Repository, 'path' | 'root'>, scope: DiffScope, file: string,
-  signal: AbortSignal, contextBase?: string,
+  signal: AbortSignal, { contextBase, knownVersion, checkOnly }: DiffOptions = {},
 ) {
   try {
     // Like file reads, a large patch may keep downloading beyond the metadata timeout.
     const params = new URLSearchParams({ path, root, scope, file })
     if (contextBase) params.set('contextBase', contextBase)
+    if (knownVersion) params.set('knownVersion', knownVersion)
+    if (checkOnly) params.set('checkOnly', '1')
     const response = await fetch('/api/git/diff?' + params, {
       cache: 'no-store', redirect: 'manual', signal,
     })
     if (response.status === 410) return 'gone'
     if (!response.ok) return await readError(response)
-    const { context, ...content }: Comparison & { context?: string } = await response.json()
-    return content.old && content.new && Array.isArray(content.hunks) ? { content, context } : 'unavailable'
+    const result: DiffResponse | DiffCheckResponse = await response.json()
+    if ('same' in result) {
+      return knownVersion && (result.same === true || checkOnly && result.same === false) ? result : 'unavailable'
+    }
+    const { context, elapsedMs, ...content } = result
+    return !checkOnly && content.old && content.new && Array.isArray(content.hunks)
+      ? { content, context, elapsedMs } : 'unavailable'
   } catch (error) {
     return error instanceof SyntaxError ? 'unavailable' : 'connection'
   }

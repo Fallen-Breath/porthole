@@ -208,12 +208,28 @@ func (s *service) status(w http.ResponseWriter, r *http.Request) {
 	writeReadError(w, r, err)
 }
 
+type diffResponse struct {
+	comparison
+	ElapsedMS int64 `json:"elapsedMs"`
+}
+
+type diffCheckResponse struct {
+	Same      bool  `json:"same"`
+	ElapsedMS int64 `json:"elapsedMs"`
+}
+
 func (s *service) diff(w http.ResponseWriter, r *http.Request) {
 	params, err := url.ParseQuery(r.URL.RawQuery)
 	path, root := params.Get("path"), params.Get("root")
 	file, scope := params.Get("file"), params.Get("scope")
+	req := comparisonRequest{
+		scope: scope, path: file, contextBase: params.Get("contextBase"),
+		knownVersion: params.Get("knownVersion"), checkOnly: params.Has("checkOnly"),
+	}
 	if err != nil || len(params["path"]) != 1 || len(params["root"]) != 1 || !absolute(path) || !absolute(root) ||
-		(params.Has("contextBase") && (len(params["contextBase"]) != 1 || !validObjectID(params.Get("contextBase")))) ||
+		(params.Has("contextBase") && (len(params["contextBase"]) != 1 || !validObjectID(req.contextBase))) ||
+		(params.Has("knownVersion") && (len(params["knownVersion"]) != 1 || len(req.knownVersion) != 64 || !validObjectID(req.knownVersion))) ||
+		(req.checkOnly && (len(params["checkOnly"]) != 1 || params.Get("checkOnly") != "1" || req.knownVersion == "")) ||
 		len(params["file"]) != 1 || !fs.ValidPath(file) || file == "." || strings.ContainsRune(file, 0) ||
 		len(params["scope"]) != 1 || (scope != "staged" && scope != "unstaged" && scope != "all" && scope != "untracked") {
 		w.WriteHeader(http.StatusBadRequest)
@@ -221,8 +237,9 @@ func (s *service) diff(w http.ResponseWriter, r *http.Request) {
 	}
 
 	sent := false
+	start := time.Now()
 	err = s.run(r.Context(), path, root, readTimeout, func(q *query) error {
-		result, err := q.compare(scope, file, s.diffDir, params.Get("contextBase"))
+		result, err := q.compare(req, s.diffDir)
 		if err != nil {
 			return err
 		}
@@ -230,7 +247,13 @@ func (s *service) diff(w http.ResponseWriter, r *http.Request) {
 			return err
 		}
 		defer response.InterruptWritesOnCancel(w, q.ctx)()
-		response.WriteJSON(w, r, http.StatusOK, result)
+		elapsed := time.Since(start).Milliseconds()
+		same := req.knownVersion != "" && result.Version == req.knownVersion
+		if same || req.checkOnly {
+			response.WriteJSON(w, r, http.StatusOK, diffCheckResponse{Same: same, ElapsedMS: elapsed})
+		} else {
+			response.WriteJSON(w, r, http.StatusOK, diffResponse{comparison: result, ElapsedMS: elapsed})
+		}
 		sent = true
 		return nil
 	}, s.diffSlots, s.slots)

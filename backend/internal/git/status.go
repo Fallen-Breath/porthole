@@ -4,7 +4,6 @@ import (
 	"bufio"
 	"bytes"
 	"errors"
-	"io"
 	"io/fs"
 	"os"
 	"path/filepath"
@@ -87,7 +86,7 @@ func (q *query) readStatus(commit string, send func([]change) error) (bool, erro
 	if err := flush(); err != nil {
 		return false, err
 	}
-	if err := s.unstaged(add); err != nil {
+	if err := s.unstaged("", add); err != nil {
 		return false, err
 	}
 	if err := flush(); err != nil {
@@ -99,15 +98,18 @@ func (q *query) readStatus(commit string, send func([]change) error) (bool, erro
 	return s.incomplete, flush()
 }
 
-func (s *statusQuery) unstaged(add func(change) error) error {
+func (s *statusQuery) unstaged(path string, add func(change) error) error {
 	for _, c := range s.linkChanges {
 		if err := add(c); err != nil {
 			return err
 		}
 	}
 	args := []string{"status", "--porcelain=v2", "-z", "-uno", "--renames", "--ignore-submodules=all", "--"}
-	for _, path := range s.excluded {
-		args = append(args, ":(top,literal,exclude)"+path)
+	if path != "" {
+		args = append(args, ":(top,literal)"+path)
+	}
+	for _, excluded := range s.excluded {
+		args = append(args, ":(top,literal,exclude)"+excluded)
 	}
 	return s.records(args, func(record *bufio.Scanner) error {
 		c, err := unstagedChange(record)
@@ -195,7 +197,7 @@ func (s *statusQuery) records(args []string, visit func(*bufio.Scanner) error) e
 		return kill()
 	}
 	if err := cmd.Start(); err != nil {
-		return err
+		return warnings.commandError(err)
 	}
 	scanner := bufio.NewScanner(out)
 	scanner.Split(splitNUL)
@@ -216,24 +218,14 @@ func (s *statusQuery) records(args []string, visit func(*bufio.Scanner) error) e
 		return err
 	}
 	if err := cmd.Wait(); err != nil {
-		return err
+		return warnings.commandError(err)
 	}
 	// Git can skip unreadable directories with a warning and still exit 0.
-	if warnings {
+	if len(warnings) > 0 {
 		s.incomplete = true
 	}
 	return nil
 }
-
-// Retain only the presence of diagnostics, even if Git warns for every file.
-type gitWarnings bool
-
-func (w *gitWarnings) Write(p []byte) (int, error) {
-	*w = true
-	return len(p), nil
-}
-
-var _ io.Writer = (*gitWarnings)(nil)
 
 func splitNUL(data []byte, atEOF bool) (int, []byte, error) {
 	if i := bytes.IndexByte(data, 0); i >= 0 {

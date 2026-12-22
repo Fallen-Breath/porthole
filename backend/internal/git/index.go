@@ -21,42 +21,58 @@ type submodule struct {
 
 var escapeIgnore = strings.NewReplacer("\\", "\\\\", "*", "\\*", "?", "\\?", "[", "\\[", "]", "\\]", " ", "\\ ")
 
-// The staged diff doesn't list unchanged gitlinks or the individual stages of
-// a conflict. Read those from the parent index without entering submodules.
-func (s *statusQuery) readIndex() (map[string]change, error) {
-	entries := make(map[string]change)
-	err := s.records([]string{"ls-files", "--stage", "-v", "-z"}, func(record *bufio.Scanner) error {
+type indexEntry struct {
+	tag, stage     byte
+	mode, id, name []byte
+}
+
+func (s *statusQuery) indexEntries(path string, visit func(indexEntry) error) error {
+	args := []string{"ls-files", "--stage", "-v", "-z"}
+	if path != "" {
+		args = append(args, "--", ":(top,literal)"+path)
+	}
+	return s.records(args, func(record *bufio.Scanner) error {
 		entry, name, ok := bytes.Cut(record.Bytes(), []byte{'\t'})
 		if !ok || len(entry) < 11 || entry[1] != ' ' {
 			return errMetadata
 		}
-		tag := entry[0]
-		entry = entry[2:]
 		stage := entry[len(entry)-1] - '0'
-		link := string(entry[:6]) == "160000"
-		if !link && stage == 0 {
+		if stage > 3 {
+			return errMetadata
+		}
+		return visit(indexEntry{
+			tag: entry[0], stage: stage,
+			mode: entry[2:8], id: entry[9 : len(entry)-2], name: name,
+		})
+	})
+}
+
+// The staged diff doesn't list unchanged gitlinks or the individual stages of
+// a conflict. Read those from the parent index without entering submodules.
+func (s *statusQuery) readIndex() (map[string]change, error) {
+	entries := make(map[string]change)
+	err := s.indexEntries("", func(entry indexEntry) error {
+		link := string(entry.mode) == "160000"
+		if !link && entry.stage == 0 {
 			return nil
 		}
-		path := string(name)
+		path := string(entry.name)
 		c := entries[path]
 		c.Path = path
-		id := string(entry[7 : len(entry)-2])
-		if stage != 0 {
-			if stage > 3 {
-				return errMetadata
-			}
+		id := string(entry.id)
+		if entry.stage != 0 {
 			if c.Conflict == nil {
 				c.Conflict = &[3]string{}
 			}
-			c.Conflict[stage-1] = id
+			c.Conflict[entry.stage-1] = id
 		}
 		if link {
 			c.Submodule = &submodule{}
-			if stage == 0 {
+			if entry.stage == 0 {
 				c.Submodule.Index = id
 				c.Submodule.Head = id
 				// -v marks ordinary tracked paths H, skip-worktree S and assume-unchanged in lowercase.
-				if tag == 'H' {
+				if entry.tag == 'H' {
 					c.Unstaged = s.gitlinkChange(path)
 				}
 			}
@@ -99,9 +115,27 @@ func (s *statusQuery) staged(commit string, visit func(change) error) error {
 		}
 		return visit(c)
 	}
+	if err := s.stagedDiff(commit, entries, add); err != nil {
+		return err
+	}
+	for _, path := range slices.Sorted(maps.Keys(entries)) {
+		if err := s.ctx.Err(); err != nil {
+			return err
+		}
+		if err := add(entries[path]); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+// Keep the full set of rename candidates even for one destination. Only
+// callers preparing a worktree scan need to merge in the extra index entries.
+func (s *statusQuery) stagedDiff(commit string, entries map[string]change, visit func(change) error) error {
 	if commit == "" {
 		// Compare an unborn branch to the empty tree even if someone commits
 		// before the diff starts. hash-object without -w doesn't store it.
+		var err error
 		commit, err = s.git("hash-object", "-t", "tree", "--stdin")
 		if err != nil {
 			return err
@@ -112,7 +146,7 @@ func (s *statusQuery) staged(commit string, visit func(change) error) error {
 	// here would also drop staged files when a directory becomes a gitlink.
 	args := []string{"diff", "--cached", "--raw", "-z", "--no-abbrev", "--no-ext-diff", "--no-textconv",
 		"--ignore-submodules=dirty", "--ita-invisible-in-index", "--find-renames", commit, "--"}
-	err = s.records(args, func(record *bufio.Scanner) error {
+	return s.records(args, func(record *bufio.Scanner) error {
 		fields := strings.Fields(record.Text())
 		if len(fields) != 5 || !record.Scan() {
 			return errMetadata
@@ -143,20 +177,8 @@ func (s *statusQuery) staged(commit string, visit func(change) error) error {
 				c.Submodule.Index = fields[3]
 			}
 		}
-		return add(c)
+		return visit(c)
 	})
-	if err != nil {
-		return err
-	}
-	for _, path := range slices.Sorted(maps.Keys(entries)) {
-		if err := s.ctx.Err(); err != nil {
-			return err
-		}
-		if err := add(entries[path]); err != nil {
-			return err
-		}
-	}
-	return nil
 }
 
 // Git's submodule exclusion also hides changes to the parent entry itself.

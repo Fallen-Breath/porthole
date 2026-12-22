@@ -352,11 +352,15 @@ export function useReadingPanes(
       const tab = group.find(key)
       const diff = tab?.source.scope ? tab.source : undefined
       const page = diff?.content ? diff : undefined
-      const base = request.from === 'refresh' && page && expanded(page.context) ? page.content.old.id : undefined
-      const response = await readDiff(repo, scope, path, signal, base)
+      const previous = page?.content
+      const response = await readDiff(repo, scope, path, signal, {
+        knownVersion: previous?.version,
+        contextBase: request.from === 'refresh' && expanded(page?.context) ? previous?.old.id : undefined,
+      })
       if (!active()) return
       if (typeof response === 'string') return fail(response, 'git.error.diffFailed')
-      const { content: result, context } = response
+      const result = 'same' in response ? previous : response.content
+      if (!result) return fail('unavailable', 'git.error.diffFailed')
       if (request.from !== 'refresh' && !('order' in request)) {
         pending.value = undefined
         return restoreDiff(request, { root, repositoryPath, scope, path, content: result }, request.bookmark)
@@ -364,7 +368,7 @@ export function useReadingPanes(
 
       if (request.from === 'refresh') {
         if (!tab || !page) return cancel()
-        refreshDiff(page, result, context)
+        refreshDiff(page, result, 'context' in response ? response.context : undefined)
         pending.value = undefined
         confirmRefresh(tab)
         return

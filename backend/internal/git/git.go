@@ -141,24 +141,38 @@ func (b *metadataOutput) Write(data []byte) (int, error) {
 	return len(data), nil
 }
 
+// Keep enough diagnostics to distinguish an ownership refusal, even when
+// the first command streams records. Drain further warnings without storing them.
+type gitWarnings []byte
+
+func (w *gitWarnings) Write(p []byte) (int, error) {
+	*w = append(*w, p[:min(len(p), (64<<10)-len(*w))]...)
+	return len(p), nil
+}
+
+func (w gitWarnings) commandError(err error) error {
+	if errors.Is(err, os.ErrNotExist) {
+		return errGitMissing
+	}
+	if err != nil && bytes.Contains(w, []byte("fatal: detected dubious ownership in repository at ")) {
+		return errOwnership
+	}
+	return err
+}
+
 func (q *query) git(args ...string) (string, error) {
 	cmd, err := q.gitCommand(args...)
 	if err != nil {
 		return "", err
 	}
-	var out, diagnostics metadataOutput
+	var out metadataOutput
+	var diagnostics gitWarnings
 	cmd.Stdout, cmd.Stderr = &out, &diagnostics
 	err = cmd.Run()
-	if errors.Is(err, os.ErrNotExist) {
-		return "", errGitMissing
-	}
-	if err != nil && bytes.Contains(diagnostics, []byte("fatal: detected dubious ownership in repository at ")) {
-		return "", errOwnership
-	}
 	if !utf8.Valid(out) {
 		return "", errMetadata
 	}
-	return strings.TrimSuffix(string(out), "\n"), err
+	return strings.TrimSuffix(string(out), "\n"), diagnostics.commandError(err)
 }
 
 func (q *query) addSafeDirectory() error {

@@ -7,6 +7,8 @@ import (
 	"errors"
 	"fmt"
 	"io/fs"
+	"os"
+	"path/filepath"
 	"strconv"
 	"strings"
 	"syscall"
@@ -32,6 +34,7 @@ type comparison struct {
 	Old     side   `json:"old"`
 	New     side   `json:"new"`
 	Kind    string `json:"kind"`
+	Version string `json:"version,omitzero"`
 	Context string `json:"context,omitzero"`
 	patch
 }
@@ -44,23 +47,49 @@ func objectSide(source, path string, o object) side {
 	return v
 }
 
-func (q *query) compare(scope, path, dir, contextBase string) (comparison, error) {
-	head, err := q.readHead()
-	if err != nil {
-		return comparison{}, err
+type comparisonRequest struct {
+	scope, path, contextBase string
+	knownVersion             string
+	checkOnly                bool
+}
+
+func (q *query) compare(req comparisonRequest, dir string) (comparison, error) {
+	var commit string
+	if req.scope != "untracked" {
+		head, err := q.readHead()
+		if err != nil {
+			return comparison{}, err
+		}
+		commit = head.Commit
 	}
 	s, err := q.openIndex()
 	if err != nil {
 		return comparison{}, err
 	}
-	result, err := s.resolveComparison(head.Commit, scope, path)
+	result, err := s.resolveComparison(commit, req.scope, req.path)
 	if s.index != nil {
 		s.index.Close()
 	}
 	if err != nil {
 		return comparison{}, err
 	}
-	err = q.compareContents(&result, scope, dir, contextBase)
+
+	// Git objects already have their IDs. Read a disk entry just once, for
+	// both its version and the patch. An oversized entry has no reliable ID.
+	var next []byte
+	if result.New.Source == "worktree" {
+		next, err = s.readWorktree(&result)
+		if err == nil && result.Old.Source == "empty" && result.New.Mode == "" {
+			return comparison{}, errGone
+		}
+	}
+	if err == nil {
+		result.Version = result.version(q.tree.root, req.scope)
+		if req.checkOnly || req.knownVersion == result.Version {
+			return result, nil
+		}
+		err = q.compareContents(&result, req, dir, next)
+	}
 	if errors.Is(err, files.ErrTooLarge) {
 		result.Kind = "tooLarge"
 		result.Old.Lines, result.New.Lines = 0, 0
@@ -69,21 +98,29 @@ func (q *query) compare(scope, path, dir, contextBase string) (comparison, error
 	return result, err
 }
 
-func (q *query) compareContents(result *comparison, scope, dir, contextBase string) error {
-	// The new side can be a disk entry. Resolve its mode even when HEAD
-	// is too large to read. Git objects already have their modes.
-	next, err := q.readSide(&result.New)
-	if err != nil {
-		return err
+// An index entry can acquire a commit without changing its bytes. That
+// changes which original the reader can open, even with the same patch.
+func (c *comparison) version(root, scope string) string {
+	fields := []string{root, scope}
+	for _, v := range []side{c.Old, c.New} {
+		fields = append(fields, v.Source, v.Path, v.Commit, v.Mode, v.ID)
 	}
-	if result.Old.Source == "empty" && result.New.Mode == "" {
-		return errGone // The untracked file disappeared after the status pass.
+	return fmt.Sprintf("%x", sha256.Sum256([]byte(strings.Join(fields, "\x00"))))
+}
+
+func (q *query) compareContents(result *comparison, req comparisonRequest, dir string, next []byte) error {
+	if result.New.Source == "index" {
+		var err error
+		next, err = q.readObject(result.New)
+		if err != nil {
+			return err
+		}
 	}
 	if result.Old.Mode == "160000" || result.New.Mode == "160000" {
 		result.Kind = "submodule"
 		return nil
 	}
-	old, err := q.readSide(&result.Old)
+	old, err := q.readObject(result.Old)
 	if err != nil {
 		return err
 	}
@@ -99,7 +136,7 @@ func (q *query) compareContents(result *comparison, scope, dir, contextBase stri
 		}
 		result.Kind = "text"
 	}
-	if same && scope == "all" && result.Old.Mode == result.New.Mode && result.Old.Path == result.New.Path {
+	if same && req.scope == "all" && result.Old.Mode == result.New.Mode && result.Old.Path == result.New.Path {
 		result.Kind = "unchanged"
 	}
 	if same || result.Kind != "text" {
@@ -114,7 +151,7 @@ func (q *query) compareContents(result *comparison, scope, dir, contextBase stri
 		result.patch, err = q.diffText(old, next, dir)
 		// Refreshing expanded context can reuse the bytes we just compared.
 		// Only send them if the reader has a different base and there are gaps.
-		if err == nil && contextBase != "" && contextBase != result.Old.ID {
+		if err == nil && req.contextBase != "" && req.contextBase != result.Old.ID {
 			hidden := result.Old.Lines
 			for _, h := range result.Hunks {
 				hidden -= h.OldLines
@@ -139,16 +176,28 @@ func lineCount(data []byte) int {
 	return lines
 }
 
-func (q *query) readSide(v *side) ([]byte, error) {
-	if v.Source != "worktree" {
-		if v.Mode == "" || v.Mode == "160000" {
-			return nil, nil
+func (q *query) readObject(v side) ([]byte, error) {
+	if v.Mode == "" || v.Mode == "160000" {
+		return nil, nil
+	}
+	return q.readBlob(v.ID)
+}
+
+func (s *statusQuery) readWorktree(c *comparison) ([]byte, error) {
+	v := &c.New
+	for _, root := range s.excluded {
+		if strings.HasPrefix(v.Path, root+"/") {
+			// A new gitlink replaces the parent's old files. Conversely, a
+			// checkout left behind at an old gitlink hides the new files.
+			if c.Old.Path == v.Path && c.Old.Mode != "" {
+				return nil, nil
+			}
+			return nil, errMetadata
 		}
-		return q.readBlob(v.ID)
 	}
 	// A new file at the path of a staged deletion still participates in
 	// the combined comparison.
-	mode, data, err := files.ReadWorktreeEntry(q.ctx, q.tree.root, v.Path, maxSourceBytes)
+	mode, data, err := files.ReadWorktreeEntry(s.ctx, s.tree.root, v.Path, maxSourceBytes)
 	if errors.Is(err, fs.ErrNotExist) || errors.Is(err, syscall.ENOTDIR) || mode.IsDir() {
 		return nil, nil
 	}
@@ -225,30 +274,117 @@ func (q *query) beforeUnstaged(commit string, c change, staged map[string]change
 	return object{fields[0], fields[2]}, nil
 }
 
-// Keep rename detection repository-wide in both tracked passes. A pathspec
-// for the destination alone can turn a rename into an unrelated addition.
+// A literal Git pathspec still matches descendants if the target has
+// become a directory. Check each component before asking Git about a file.
+func (q *query) canQueryFile(path string) (bool, error) {
+	dir := q.tree.root
+	for {
+		name, rest, more := strings.Cut(path, "/")
+		if name == ".git" {
+			return false, errGone
+		}
+		dir = filepath.Join(dir, name)
+		info, err := os.Lstat(dir)
+		if errors.Is(err, fs.ErrNotExist) || errors.Is(err, syscall.ENOTDIR) {
+			return false, nil
+		}
+		if err != nil {
+			return false, err
+		}
+		if !more {
+			return !info.IsDir(), nil
+		}
+		if !info.IsDir() {
+			return false, nil
+		}
+		// A checkout can outlive its gitlink. Let the parent records
+		// determine which tracked paths to exclude before scanning.
+		if _, err := os.Lstat(filepath.Join(dir, ".git")); err == nil {
+			return false, nil
+		} else if !errors.Is(err, fs.ErrNotExist) {
+			return false, err
+		}
+		path = rest
+	}
+}
+
+// Path filtering precedes rename detection. Only an ordinary modification
+// or an unchanged entry can stand alone. Additions and deletions may pair
+// with another path, so let the full tracked passes resolve them.
+func (s *statusQuery) singleModification(path string) (change, bool, error) {
+	var indexed, regular bool
+	err := s.indexEntries(path, func(entry indexEntry) error {
+		indexed = true
+		regular = string(entry.name) == path && entry.tag == 'H' && entry.stage == 0 &&
+			(string(entry.mode) == "100644" || string(entry.mode) == "100755")
+		return nil
+	})
+	if err != nil || s.incomplete {
+		return change{}, false, err
+	}
+	if !indexed {
+		// Without an index entry there is no tracked worktree change.
+		return change{}, true, nil
+	}
+	if !regular {
+		return change{}, false, nil
+	}
+	var result change
+	err = s.unstaged(path, func(c change) error {
+		result = c
+		return nil
+	})
+	ok := result.Unstaged == "" || result.Path == path && result.Unstaged == "M"
+	if !ok || s.incomplete {
+		return change{}, false, err
+	}
+	return result, true, err
+}
+
 func (s *statusQuery) resolveComparison(commit, scope, path string) (comparison, error) {
 	var staged, unstaged change
-	// For a second rename the index path is known only after the second pass.
-	checkWorktree := scope == "all" || scope == "unstaged"
+	var file bool
+	var err error
+	if scope != "staged" {
+		file, err = s.canQueryFile(path)
+		if err != nil {
+			return comparison{}, err
+		}
+	}
+	if scope == "untracked" {
+		return s.untrackedComparison(path, file)
+	}
+	single := scope == "staged"
+	if file {
+		unstaged, single, err = s.singleModification(path)
+		if err != nil {
+			return comparison{}, err
+		}
+	}
+
+	// For a second rename the index path is known only after the full pass.
 	origins := make(map[string]change)
-	err := s.staged(commit, func(c change) error {
+	remember := func(c change) error {
 		if c.Path == path {
-			if c.Conflict != nil {
+			if c.Conflict != nil || c.Staged == "U" {
 				return errGone
 			}
 			staged = c
 		}
-		if checkWorktree && c.Staged != "" {
+		if c.Staged != "" && (!single || c.Path == path) {
 			origins[c.Path] = c
 		}
 		return nil
-	})
-	if err != nil {
-		return comparison{}, err
 	}
-	if checkWorktree {
-		err = s.unstaged(func(c change) error {
+	if single {
+		if err := s.stagedDiff(commit, nil, remember); err != nil {
+			return comparison{}, err
+		}
+	} else {
+		if err := s.staged(commit, remember); err != nil {
+			return comparison{}, err
+		}
+		err = s.unstaged("", func(c change) error {
 			if c.Path == path {
 				unstaged = c
 			}
@@ -307,24 +443,9 @@ func (s *statusQuery) resolveComparison(commit, scope, path string) (comparison,
 			// gitlink may already have a regular file at its old path.
 			result.New = objectSide("index", path, staged.after)
 		}
-	case scope == "untracked" || scope == "all":
-		found := false
-		err := s.untracked(path, func(c change) error {
-			if c.Path == path {
-				found = true
-			}
-			return nil
-		})
-		if err != nil {
-			return comparison{}, err
-		}
-		if found {
-			// A staged rename may already have consumed HEAD's entry here.
-			result.Old = side{Source: "empty", Path: path}
-			result.New = side{Source: "worktree", Path: path}
-		}
-	}
-	if result.Old.Source == "" {
+	case scope == "all":
+		return s.untrackedComparison(path, file)
+	default:
 		if s.incomplete {
 			return comparison{}, errMetadata
 		}
@@ -337,4 +458,30 @@ func (s *statusQuery) resolveComparison(commit, scope, path string) (comparison,
 		result.Old.Commit = commit
 	}
 	return result, nil
+}
+
+func (s *statusQuery) untrackedComparison(path string, file bool) (comparison, error) {
+	found := false
+	if file {
+		err := s.untracked(path, func(c change) error {
+			if c.Path == path {
+				found = true
+			}
+			return nil
+		})
+		if err != nil {
+			return comparison{}, err
+		}
+	}
+	if !found {
+		if s.incomplete {
+			return comparison{}, errMetadata
+		}
+		return comparison{}, errGone
+	}
+	// A staged rename may already have consumed HEAD's entry here.
+	return comparison{
+		Old: side{Source: "empty", Path: path},
+		New: side{Source: "worktree", Path: path},
+	}, nil
 }
