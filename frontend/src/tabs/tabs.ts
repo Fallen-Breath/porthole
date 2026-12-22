@@ -11,7 +11,10 @@ export function tabKey({ path, root, scope, version }: TabTarget) {
 }
 
 export interface ReadingTab {
+  id: symbol
   source: ReadingPage
+  refreshing?: boolean
+  refreshConfirmation?: number
   loadError?: string
   pinned: boolean
   lastUsed: number
@@ -25,19 +28,38 @@ export type SavedTab = Pick<ReadingTab, 'pinned' | 'lastUsed'> & (
   | UnloadedDiff
 )
 
+// Reload ends pauses. Keep the most recently used position and any pin in this pane.
+export function tabsForReload(tabs: SavedTab[]) {
+  const saved = new Map<string, SavedTab>()
+  for (const tab of tabs) {
+    const key = tabKey(tab)
+    const other = saved.get(key)
+    const latest = other && other.lastUsed > tab.lastUsed ? other : tab
+    if (other?.pinned || tab.pinned) latest.pinned = true
+    saved.set(key, latest)
+  }
+  return [...saved.values()]
+}
+
 export function useTabGroups(tabLimit: Ref<number>, saved?: SavedTab[][]) {
   let sequence = 0
 
   function createGroup(items: SavedTab[] = []) {
     const tabs = shallowRef<ReadingTab[]>(items.map(({ pinned, lastUsed, ...source }) => {
       sequence = Math.max(sequence, lastUsed)
-      return shallowReactive({ source: shallowReactive<ReadingPage>(source), pinned, lastUsed })
+      return shallowReactive({ id: Symbol(), source: shallowReactive<ReadingPage>(source), pinned, lastUsed })
     }))
     const active = computed(() => tabs.value.reduce<ReadingTab | undefined>((latest, tab) =>
       !latest || tab.lastUsed > latest.lastUsed ? tab : latest, undefined))
 
-    function find(key: string) {
-      return tabs.value.find(tab => tabKey(tab.source) === key)
+    function find(key: string, id?: symbol) {
+      let latest: ReadingTab | undefined
+      for (const tab of tabs.value) {
+        if (tab.id === id) return tab
+        if (!tab.source.scope && tab.source.paused) continue
+        if (tabKey(tab.source) === key && (!latest || tab.lastUsed > latest.lastUsed)) latest = tab
+      }
+      return latest
     }
 
     function activate(tab: ReadingTab) {
@@ -51,6 +73,7 @@ export function useTabGroups(tabLimit: Ref<number>, saved?: SavedTab[][]) {
       if (file.scope) tab.source = shallowReactive(file)
       else if (!tab.source.scope) {
         // A pending visit already references this source for positioning.
+        if (file.content && 'error' in file.content) tab.source.position = undefined
         tab.source.content = file.content
         tab.source.refreshError = undefined
       }
@@ -59,12 +82,12 @@ export function useTabGroups(tabLimit: Ref<number>, saved?: SavedTab[][]) {
 
     function show(file: ReadingPage) {
       const source = shallowReactive(file)
-      const tab = find(tabKey(source))
+      const tab = !source.scope && source.paused ? undefined : find(tabKey(source))
       if (tab) {
         tab.source = source
         activate(tab)
       } else {
-        tabs.value = [...tabs.value, shallowReactive({ source, pinned: false, lastUsed: ++sequence })]
+        tabs.value = [...tabs.value, shallowReactive({ id: Symbol(), source, pinned: false, lastUsed: ++sequence })]
         trim()
       }
     }

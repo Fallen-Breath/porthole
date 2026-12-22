@@ -1,13 +1,13 @@
 <script setup lang="ts">
-import { FileDiff, Pin, X } from '@lucide/vue'
+import { Pause, X } from '@lucide/vue'
 import { computed, nextTick, onMounted, onUnmounted, ref, useTemplateRef, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
 
 import { displayPath } from '../files/directory'
-import { fileIcon } from '../files/display'
 import { tabLabel, tabPath } from '../reader/reader'
 import { scrollHorizontally } from '../scroll'
-import { tabKey, type ReadingTab } from './tabs'
+import TabIcon from './TabIcon.vue'
+import type { ReadingTab } from './tabs'
 
 const props = defineProps<{ root: string; tabs: ReadingTab[]; otherTabs: ReadingTab[]; active: ReadingTab }>()
 const emit = defineEmits<{
@@ -42,7 +42,7 @@ const labels = computed(() => {
     const missing = !tab.source.scope && tab.source.refreshError === 'notFound'
     return {
       tab, missing, name: displayPath(parts.at(-1)!), scope, directory: displayPath(directory),
-      path: [displayPath(path), scope].filter(Boolean).join(' '),
+      path: [displayPath(path), scope, !tab.source.scope && tab.source.paused && t('reader.paused')].filter(Boolean).join(' '),
     }
   })
 })
@@ -134,18 +134,18 @@ function drop(event: DragEvent) {
 <template>
   <nav ref="bar" class="tab-bar" :aria-label="t('tabs.title')" @wheel="scrollHorizontally"
        @dragover="dragOver" @drop="drop" @dragend="endDrag">
-    <div v-for="({ tab, name, directory, scope, path, missing }, index) in labels" :key="tabKey(tab.source)"
+    <div v-for="({ tab, name, directory, scope, path, missing }, index) in labels" :key="tab.id"
          class="tab" :class="{ active: tab === active, before: insertion === index, after: insertion === index + 1 }"
-         @contextmenu.prevent="emit('menu', tab, $event)" @keydown="keydown($event, index)">
+         @mousedown.right.prevent @contextmenu.prevent="emit('menu', tab, $event)" @keydown="keydown($event, index)">
       <button class="select" :aria-current="tab === active || undefined" :tabindex="tab === active ? 0 : -1"
               :title="path" :aria-label="missing ? path + ' ' + t('reader.error.notFound') : path"
-              :aria-description="tab.pinned ? t('tabs.pinned') : undefined"
+              :aria-description="tab.pinned ? t('tabs.pinned') : undefined" :aria-busy="tab.refreshing"
               @click="emit('select', tab)" @pointerdown="prepareDrag" @dragstart="startDrag($event, tab)">
-        <component :is="tab.pinned ? Pin : tab.source.scope ? FileDiff : fileIcon(tab.source.path)" :size="16" class="shrink-0"
-                   :class="{ pin: tab.pinned }" />
+        <TabIcon :tab="tab" :size="16" />
         <span>
           <span class="name">
             <bdi :class="{ 'line-through': missing }">{{ name }}</bdi>
+            <Pause v-if="!tab.source.scope && tab.source.paused" class="shrink-0" :size="13" />
             <span v-if="scope" class="diff-scope">{{ scope }}</span>
           </span>
           <bdi v-if="directory" class="directory">{{ directory }}</bdi>
@@ -208,6 +208,7 @@ button:focus-visible {
 }
 
 .select span { min-width: 0; }
+.select svg { flex: none; }
 
 .name {
   display: flex;

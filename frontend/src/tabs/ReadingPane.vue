@@ -1,5 +1,5 @@
 <script lang="ts">
-import { LoaderCircle } from '@lucide/vue'
+import { LoaderCircle, Pause } from '@lucide/vue'
 import { shallowRef } from 'vue'
 
 // Preload once for both panes. Undefined means loading, null means the page needs a reload.
@@ -34,7 +34,7 @@ import {
 import OpenFiles from './OpenFiles.vue'
 import TabActions from './TabActions.vue'
 import TabBar from './TabBar.vue'
-import { tabKey, type CloseTabs, type ReadingTab, type TabGroup } from './tabs'
+import type { CloseTabs, ReadingTab, TabGroup } from './tabs'
 
 const props = defineProps<{
   index: number
@@ -49,7 +49,6 @@ const props = defineProps<{
   split: boolean
   loading: boolean
   refreshing: boolean
-  refreshed?: ReadingPage
   tools: HTMLElement | null
 }>()
 const emit = defineEmits<{
@@ -60,7 +59,7 @@ const emit = defineEmits<{
   limit: [limit: number]
   locate: [path: string]
   resume: [file: ReadingPage]
-  refresh: [file: ReadingPage]
+  refresh: [tab: ReadingTab]
   expand: [file: DiffPage, range: Expansion]
   review: [page: DiffPage, entry: DiffEntry]
   open: [page: DiffPage, choice: SourceChoice]
@@ -71,13 +70,15 @@ const page = computed(() => props.group.active?.source)
 const file = computed(() => page.value?.scope ? undefined : page.value)
 const content = computed(() => file.value?.content)
 const diff = computed(() => page.value?.scope && page.value.content ? page.value : undefined)
+const refreshed = computed(() => !!props.group.active?.refreshConfirmation &&
+  !props.refreshing && !file.value?.refreshError && !diff.value?.refreshError)
 const tabBar = useTemplateRef('tabBar')
 const reader = useTemplateRef('reader')
 const comparison = useTemplateRef('comparison')
 defineExpose({
   index: props.index,
-  position(key: string) {
-    if (reader.value && tabKey(reader.value.file) === key) return reader.value.position()
+  position(id?: symbol) {
+    if (reader.value && reader.value.tabId === id) return reader.value.position()
   },
   comparison: () => comparison.value,
 })
@@ -118,15 +119,15 @@ watch(() => props.group.tabs, tabs => {
 </script>
 
 <template>
-  <div class="reading-pane" :class="{ current: split && current }">
+  <div class="reading-pane">
     <header class="pane-title density-aware">
       <slot name="start" />
-      <div class="pane-files" @pointerdown="emit('activate')" @keydown="emit('activate')">
+      <div class="pane-files" @pointerdown.left="emit('activate')" @keydown="emit('activate')">
         <template v-if="group.active">
           <OpenFiles v-slot="{ tab, dismiss, close }" :root="actualFolder" :tabs="group.tabs" :active="group.active" :wide="wide"
                      @select="selectTab" @close="closeTab" @limit="emit('limit', $event)">
             <TabActions :tabs="group.tabs" :tab="tab" vertical @dismiss="dismiss"
-                        @split="close(); openInOtherPane($event)"
+                        @split="close(); openInOtherPane($event)" @refresh="emit('refresh', $event)"
                         @pin="group.togglePin" @move="group.move" @close="closeTab" />
           </OpenFiles>
           <TabBar ref="tabBar" :root="actualFolder" :tabs="group.tabs" :other-tabs="otherTabs" :active="group.active"
@@ -136,7 +137,7 @@ watch(() => props.group.tabs, tabs => {
       </div>
       <slot name="end" :open="openInOtherPane" />
     </header>
-    <section v-if="page" :key="tabKey(page)" class="pane-content"
+    <section v-if="page" :key="group.active!.id" class="pane-content"
              @pointerdown="emit('activate')" @focusin="emit('activate')">
       <div v-if="file?.version" class="source-version">
         <span class="diff-scope">{{ versionLabel(file.version, t) }}</span>
@@ -146,11 +147,11 @@ watch(() => props.group.tabs, tabs => {
       </div>
       <component v-if="diff && views" :is="views.DiffView" ref="comparison" :page="diff" :access="access"
                  @open="choice => emit('open', diff!, choice)"
-                 @expand="range => emit('expand', diff!, range)" @refresh="emit('refresh', diff)" />
+                 @expand="range => emit('expand', diff!, range)" @refresh="emit('refresh', group.active!)" />
       <UnsupportedView v-else-if="content && 'error' in content" :location="{ root: page.root ?? root, path: page.path }"
                        :file="content" :target="target" />
       <component v-else-if="file && content && views" :is="views.SourceView" ref="reader"
-                 :source="file" :file="content" :target="target"
+                 :tab-id="group.active!.id" :source="file" :file="content" :target="target"
                  @jump="(before, after) => emit('jump', before, after)" />
       <div v-else-if="page.content && views === null" class="folder-error m-auto justify-center text-center">
         <span role="alert">{{ t('reader.loadFailed') }}</span>
@@ -165,16 +166,21 @@ watch(() => props.group.tabs, tabs => {
           {{ t(session.state === 'expired' ? 'auth.signInAgain' : 'common.retry') }}
         </button>
       </div>
-      <div v-if="file?.refreshError && content" class="refresh-error" role="status">
-        <span>{{ file.refreshError === 'notFound' ? t('reader.error.notFound')
-          : t('reader.stale', { reason: t(fileError(file.refreshError)) }) }}</span>
-        <button class="retry" :disabled="refreshing" @click="emit('refresh', file)">{{ t('common.retry') }}</button>
+      <div v-if="file && content && (file.paused || file.refreshError)" class="refresh-status" role="status">
+        <span v-if="file.paused" class="paused"><Pause :size="13" />{{ t('reader.paused') }}</span>
+        <template v-if="file.refreshError">
+          <span>{{ file.refreshError === 'notFound' ? t('reader.error.notFound')
+            : t('reader.stale', { reason: t(fileError(file.refreshError)) }) }}</span>
+          <button class="retry" :disabled="refreshing" @click="emit('refresh', group.active!)">{{ t('common.retry') }}</button>
+        </template>
+        <span v-else-if="file.changed">{{ t('reader.changed') }}</span>
       </div>
 
       <Teleport v-if="current && tools" :to="tools">
         <ReaderBar :root="root" :actual-folder="actualFolder" :source="page" :wide="wide" :position="reader?.cursor"
-                   :access="access" :refreshing="refreshing" :refreshed="refreshed === page"
-                   @refresh="emit('refresh', page)" @locate="emit('locate', $event)" @open="emit('open', diff!, $event)"
+                   :access="access" :refreshing="refreshing" :refreshed="refreshed"
+                   @refresh="emit('refresh', group.active!)" @toggle-pause="file!.paused = !file!.paused"
+                   @locate="emit('locate', $event)" @open="emit('open', diff!, $event)"
                    @split="openInOtherPane(group.active!)">
           <template v-if="diff && views" #default>
             <component :is="views.DiffTools" :page="diff" :reader="comparison" :access="access"
@@ -195,6 +201,7 @@ watch(() => props.group.tabs, tabs => {
     <FileActionPanel v-if="menu" :name="tabPath(menu.tab.source, actualFolder)" :label="tabLabel(menu.tab.source, t)"
                      :anchor="menu.anchor" @close="menu = undefined">
       <TabActions :tabs="group.tabs" :tab="menu.tab" @dismiss="menu = undefined" @split="openInOtherPane"
+                  @refresh="emit('refresh', $event)"
                   @pin="group.togglePin" @move="group.move" @close="closeTab" />
     </FileActionPanel>
   </div>
@@ -229,14 +236,23 @@ watch(() => props.group.tabs, tabs => {
   color: var(--warning);
 }
 
-.refresh-error {
+.refresh-status {
   display: flex;
   align-items: center;
-  gap: 6px;
+  gap: 10px;
+  min-height: 29px;
   padding-inline: 14px;
   border-top: 1px solid var(--border);
   font-size: 13px;
   color: var(--warning);
+}
+
+.paused {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  flex: none;
+  color: var(--muted);
 }
 
 .pane-content {
@@ -252,7 +268,6 @@ watch(() => props.group.tabs, tabs => {
 }
 
 .pane-title {
-  position: relative;
   flex: 0 0 var(--workspace-bar-height);
   padding-inline: 4px;
   border-bottom: 1px solid var(--border);
@@ -263,15 +278,5 @@ watch(() => props.group.tabs, tabs => {
   min-width: 0;
   flex: 1;
   align-self: stretch;
-}
-
-.current .pane-title::before {
-  content: '';
-  position: absolute;
-  inset-block: 8px;
-  left: 0;
-  width: 3px;
-  border-radius: 0 3px 3px 0;
-  background: var(--accent);
 }
 </style>

@@ -1,6 +1,7 @@
 import { computed, onScopeDispose, proxyRefs, shallowRef, useId, watch, type Ref } from 'vue'
 import { useI18n } from 'vue-i18n'
 
+import { checkDiskFile } from '../api/download'
 import { readFile } from '../api/file'
 import { readBlob, readDiff } from '../api/git'
 import { onLoginDismissed, session } from '../auth/session'
@@ -26,9 +27,8 @@ type OpenAction = { opened: (foreground: boolean) => void; retry: () => void; re
 type OpenFile = Pick<Source, 'path' | 'root' | 'scope' | 'item'> & { version?: never; retrying?: boolean } & (
   | { from: 'files' | 'recent' | 'tab' } & OpenAction
   | { from: 'conflict' | 'diff'; location: Location } & OpenAction
-  | { from: 'refresh' }
   | { from: 'resume' }
-  | { from: 'navigation'; opened: () => void }
+  | { from: 'navigation'; tab?: symbol; opened: () => void }
 )
 
 type Restore = { from: 'resume' } | { from: 'navigation' | 'tab'; retrying?: boolean } & OpenAction
@@ -60,7 +60,68 @@ function applyFileRefresh(file: Source, result: Exclude<Awaited<ReturnType<typeo
   } else {
     if ('error' in result) file.position = undefined
     file.content = result
+    file.changed = false
     file.refreshError = undefined
+  }
+}
+
+function confirmRefresh(tab: ReadingTab) {
+  window.clearTimeout(tab.refreshConfirmation)
+  tab.refreshConfirmation = window.setTimeout(() => { tab.refreshConfirmation = undefined }, 800)
+}
+
+// An explicit refresh belongs to its tab, even when another tab becomes visible.
+function useFileRefresh(root: string, group: TabGroup) {
+  const requests = new Map<ReadingTab, { file: Source; controller: AbortController }>()
+
+  function cancel(tab: ReadingTab) {
+    requests.get(tab)?.controller.abort()
+    requests.delete(tab)
+    tab.refreshing = false
+  }
+
+  function stop() {
+    for (const tab of requests.keys()) cancel(tab)
+  }
+
+  async function run(tab: ReadingTab, file: Source) {
+    const controller = new AbortController()
+    const { signal } = controller
+    requests.set(tab, { file, controller })
+    if (session.state === 'expired') return session.requestLogin()
+    if (session.state !== 'authenticated' && session.state !== 'disabled') return
+    try {
+      const result = await readFile({ root: file.root ?? root, path: file.path }, signal)
+      if (signal.aborted || tab.source !== file) return
+      if (result === 'unauthenticated') return session.expire()
+      requests.delete(tab)
+      tab.refreshing = false
+      applyFileRefresh(file, result)
+      if (!file.refreshError) confirmRefresh(tab)
+    } catch (error) {
+      if (!signal.aborted) throw error
+    }
+  }
+
+  watch(() => group.tabs.map(tab => tab.source), pages => {
+    for (const [tab, { file }] of requests) {
+      if (!pages.includes(file)) cancel(tab)
+    }
+  })
+  watch(() => session.state, () => {
+    for (const [tab, { file, controller }] of requests) {
+      controller.abort()
+      void run(tab, file)
+    }
+  })
+  onLoginDismissed(stop)
+  onScopeDispose(stop)
+
+  return function refresh(tab: ReadingTab) {
+    const file = tab.source
+    if (file.scope || file.version || !file.content || tab.refreshing) return
+    tab.refreshing = true
+    void run(tab, file)
   }
 }
 
@@ -84,11 +145,10 @@ export function useReadingPanes(
   const source = computed(() => current.value.group.active?.source)
 
   function createPane(group: TabGroup, index: number) {
+    const refreshFile = useFileRefresh(root, group)
     const noticeKey = 'open-file-' + useId()
     const navigationKey = noticeKey + '-navigation'
     const pending = shallowRef<OpenFile | OpenOriginal | OpenDiff>()
-    const refreshed = shallowRef<ReadingPage>()
-    let refreshTimer: number | undefined
     const recentFailure = shallowRef<{ path: string; message: string }>()
 
     const opening = computed(() => {
@@ -113,8 +173,6 @@ export function useReadingPanes(
     }
 
     function cancel() {
-      window.clearTimeout(refreshTimer)
-      refreshed.value = undefined
       pending.value = undefined
       recentFailure.value = undefined
       notices.close(noticeKey)
@@ -122,15 +180,10 @@ export function useReadingPanes(
     }
     onScopeDispose(cancel)
 
-    function confirmRefresh(page: ReadingPage) {
-      refreshed.value = page
-      refreshTimer = window.setTimeout(() => { refreshed.value = undefined }, 800)
-    }
-
     function watchFile(file: Source) {
       const target = { kind: 'file' as const, root: file.root ?? root, path: file.path }
       const key = tabKey(file)
-      const busy = () => !!pending.value && tabKey(pending.value) === key
+      const busy = () => !!group.active?.refreshing || (!!pending.value && tabKey(pending.value) === key)
       return watchTarget(target, async (event, signal) => {
         if (event.type === 'error') {
           file.refreshError = 'invalidPath'
@@ -144,11 +197,14 @@ export function useReadingPanes(
           }
           // Revalidate on subscribe and reconnect. A write notification can be
           // the only evidence of an equal-length edit within one timestamp tick.
+          if (event.type === 'changed') file.changed = true
           const cached = file.content
-          const tag = event.type === 'ready' && cached && 'etag' in cached ? cached.etag : undefined
+          const tag = cached && 'etag' in cached ? cached.etag : undefined
           let superseded = false
           const stop = watch(busy, () => { superseded = true }, { once: true })
-          const result = await readFile(target, signal, tag).finally(stop)
+          const result = await (file.paused
+            ? checkDiskFile(target, signal)
+            : readFile(target, signal, file.changed ? undefined : tag)).finally(stop)
           if (signal.aborted) return
           if (result === 'unauthenticated') return session.expire()
           // The user read can itself be cancelled without leaving this tab.
@@ -159,6 +215,13 @@ export function useReadingPanes(
             if (offline) reportConnectionFailure()
             await new Promise(resolve => setTimeout(resolve, offline ? 2000 : 250))
             continue
+          }
+          if (typeof result === 'object' && 'url' in result) {
+            if (result.etag !== tag) file.changed = true
+            if (file.refreshError !== 'tooLarge' && file.refreshError !== 'binary' && file.refreshError !== 'encoding') {
+              file.refreshError = undefined
+            }
+            return
           }
           return applyFileRefresh(file, result)
         }
@@ -176,7 +239,7 @@ export function useReadingPanes(
       cancel()
       // Use what is already in the pane before entering the authenticated read loop.
       if (request.from === 'navigation' || (request.version && request.from === 'diff')) {
-        const tab = group.find(key)
+        const tab = group.find(key, 'tab' in request ? request.tab : undefined)
         if (tab?.source.content) {
           if (request.scope && tab.source.scope) return restoreDiff(request, tab.source, request.bookmark)
           group.activate(tab)
@@ -299,10 +362,10 @@ export function useReadingPanes(
       }
 
       if (request.from === 'refresh') {
-        if (!page) return cancel()
+        if (!tab || !page) return cancel()
         refreshDiff(page, result, context)
         pending.value = undefined
-        confirmRefresh(page)
+        confirmRefresh(tab)
         return
       }
 
@@ -340,32 +403,34 @@ export function useReadingPanes(
 
         const tab = group.find(key)
         const previous = tab && !tab.source.scope ? tab.source : undefined
-        // A manual refresh must pick up edits that the weak ETag can miss.
         const cached = previous?.content
-        const etag = (from === 'files' || from === 'recent') && cached && 'etag' in cached ? cached.etag : undefined
+        const alreadyRefreshing = tab?.refreshing
+        const reuse = (from === 'files' || from === 'recent') && !previous?.changed && !alreadyRefreshing
+        const etag = reuse && cached && 'etag' in cached ? cached.etag : undefined
         const location = from === 'conflict' || from === 'diff' ? request.location : { root: request.root ?? root, path }
         const result = await readFile(location, signal, etag)
+        // If a later refresh is reading the same tab, let it supply the new contents.
+        if (!signal.aborted && !alreadyRefreshing && tab?.refreshing) {
+          await waitForIdle(() => !!tab.refreshing, signal)
+        }
         if (signal.aborted || pending.value !== request) return
         if (result === 'unauthenticated') return session.expire()
 
         pending.value = undefined
-        if (from === 'refresh') {
-          if (!previous) return
-          applyFileRefresh(previous, result)
-          if (!previous.refreshError) confirmRefresh(previous)
-          return
-        }
-        const content = result === 'notModified' ? cached! : result
+        const destination = group.find(key)?.source
+        const newer = !alreadyRefreshing && previous === destination && previous?.content !== cached
+          ? previous?.content : undefined
+        const content = newer ?? (result === 'notModified' ? cached! : result)
         if (typeof content !== 'string') {
-          if (previous && 'error' in content) previous.position = undefined
           if (from === 'resume') return group.restore({ root: request.root, path, content })
-          group.show({ content, root: request.root, path, item: request.item, position: previous?.position })
+          const position = 'error' in content || destination?.scope ? undefined : destination?.position
+          group.show({ content, root: request.root, path, item: request.item, position })
           request.opened(target.value.group === group)
           return
         }
 
         const message = fileError(content)
-        if (previous) previous.refreshError = content
+        if (previous && !previous.paused) previous.refreshError = content
         if (from === 'resume') {
           if (tab) tab.loadError = message
           return
@@ -385,8 +450,8 @@ export function useReadingPanes(
     })
 
     return proxyRefs({
-      index, group, pending, opening, refreshed, recentFailure,
-      open, watchFile, denyGit, cancel, cancelOpening, cancelRecent, cancelNavigation,
+      index, group, pending, opening, recentFailure,
+      open, refreshFile, watchFile, denyGit, cancel, cancelOpening, cancelRecent, cancelNavigation,
     })
   }
 
@@ -438,7 +503,8 @@ export function useReadingPanes(
   }
 
   function close(pane: Pane, tab: ReadingTab, mode: CloseTabs) {
-    if (mode !== 'one' || (pane.pending && tabKey(pane.pending) === tabKey(tab.source))) pane.cancel()
+    const request = pane.pending
+    if (mode !== 'one' || (request && pane.group.find(tabKey(request)) === tab)) pane.cancel()
     pane.group.close(tab, mode)
     if (!pane.group.active && other(pane).group.active) activate(other(pane))
   }

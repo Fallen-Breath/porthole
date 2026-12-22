@@ -1,13 +1,13 @@
 <script setup lang="ts">
-import { RefreshCw } from '@lucide/vue'
+import { Pause, Play, RefreshCw } from '@lucide/vue'
 import { PopoverClose, PopoverPortal } from 'reka-ui'
 import { useI18n } from 'vue-i18n'
 
 import { PopoverContent } from './overlays'
 import { autoRefresh } from './preferences'
 
-defineProps<{ label: string; busy?: boolean }>()
-const emit = defineEmits<{ refresh: [] }>()
+withDefaults(defineProps<{ label: string; busy?: boolean; paused?: boolean }>(), { paused: undefined })
+const emit = defineEmits<{ refresh: []; togglePause: [] }>()
 const { t } = useI18n()
 </script>
 
@@ -17,6 +17,9 @@ const { t } = useI18n()
                     :collision-padding="8" :aria-label="t('workspace.refreshOptions')">
       <PopoverClose class="action" :disabled="busy" @click="emit('refresh')">
         <RefreshCw :size="17" />{{ label }}
+      </PopoverClose>
+      <PopoverClose v-if="paused !== undefined" class="action" :disabled="busy" @click="emit('togglePause')">
+        <component :is="paused ? Play : Pause" :size="17" />{{ t(paused ? 'reader.resume' : 'reader.pause') }}
       </PopoverClose>
       <hr>
       <label>
@@ -29,7 +32,9 @@ const { t } = useI18n()
 
 <style scoped>
 :global(.refresh-menu) {
-  width: min(208px, 100vw - 16px);
+  width: max-content;
+  min-width: min(208px, 100vw - 16px);
+  max-width: calc(100vw - 16px);
   overflow-y: auto;
   font-size: 14px;
 }
@@ -44,7 +49,8 @@ const { t } = useI18n()
   cursor: pointer;
 }
 
-.action svg { color: var(--muted); }
+.action { text-align: left; }
+.action svg { flex: none; color: var(--muted); }
 
 hr {
   margin: 4px 9px;

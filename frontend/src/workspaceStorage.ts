@@ -16,6 +16,7 @@ export interface WorkspaceSnapshot {
   repository?: { path: string; root: string; list?: ListSnapshot }
   navigation: NavigationSnapshot
   tabs: SavedTab[][]
+  hadPausedTabs?: boolean
   active: number
   reading: boolean
   direction?: Direction

@@ -9,6 +9,7 @@ import { wrap, type ReadingTarget, type Source } from './reader'
 import { detectLanguage } from './syntax'
 
 const props = defineProps<{
+  tabId: symbol
   source: Source
   file: { text: string }
   target?: ReadingTarget
@@ -54,8 +55,8 @@ function jump(line: number, column: number) {
 }
 
 defineExpose({
+  tabId: props.tabId,
   path: props.source.path,
-  file: computed(() => props.source),
   cursor, selected, language, lineEnding,
   encoding: computed(() => content.value.encoding),
   lineCount: computed(() => content.value.doc.lines),

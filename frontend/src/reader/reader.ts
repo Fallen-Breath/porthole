@@ -29,6 +29,8 @@ export interface Source {
   path: string
   item?: DirectoryEntry
   position?: ReadingPosition | ViewPosition
+  paused?: boolean
+  changed?: boolean
   refreshError?: ReadError
 }
 

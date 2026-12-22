@@ -1,5 +1,7 @@
 <script setup lang="ts">
-import { ArrowDown, ArrowLeft, ArrowRight, ArrowUp, Columns2, CopyMinus, ListX, Pin, PinOff, X } from '@lucide/vue'
+import {
+  ArrowDown, ArrowLeft, ArrowRight, ArrowUp, Columns2, CopyMinus, ListX, Pause, Pin, PinOff, Play, RefreshCw, X,
+} from '@lucide/vue'
 import { computed } from 'vue'
 import { useI18n } from 'vue-i18n'
 
@@ -9,17 +11,32 @@ const props = defineProps<{ tabs: ReadingTab[]; tab: ReadingTab; vertical?: bool
 const emit = defineEmits<{
   dismiss: []
   split: [tab: ReadingTab]
+  refresh: [tab: ReadingTab]
   pin: [tab: ReadingTab]
   move: [tab: ReadingTab, index: number]
   close: [tab: ReadingTab, mode: CloseTabs]
 }>()
 const { t } = useI18n()
 const index = computed(() => props.tabs.indexOf(props.tab))
+const file = computed(() => {
+  const { source } = props.tab
+  if (!source.scope && !source.version && source.content) return source
+})
 </script>
 
 <template>
   <div class="tab-actions" @click="emit('dismiss')">
     <button @click="emit('split', tab)"><Columns2 :size="17" />{{ t('workspace.openInOtherPane') }}</button>
+    <template v-if="file">
+      <hr>
+      <button :disabled="tab.refreshing" @click="emit('refresh', tab)">
+        <RefreshCw :size="17" />{{ t('reader.refresh') }}
+      </button>
+      <button v-if="file.content && 'text' in file.content" :disabled="tab.refreshing" @click="file.paused = !file.paused">
+        <component :is="file.paused ? Play : Pause" :size="17" />{{ t(file.paused ? 'tabs.resume' : 'tabs.pause') }}
+      </button>
+      <hr>
+    </template>
     <button @click="emit('pin', tab)">
       <component :is="tab.pinned ? PinOff : Pin" :size="17" />{{ t(tab.pinned ? 'tabs.unpin' : 'tabs.pin') }}
     </button>

@@ -17,6 +17,7 @@ import FileActionPanel from './FileActionPanel.vue'
 const props = defineProps<{
   anchor?: DOMRect
   canSplit?: boolean
+  paused?: boolean
   version?: { label: string; diffLink?: string }
   item?: DirectoryEntry
   mark?: { kind: string; label: string }
@@ -30,6 +31,7 @@ const name = props.item?.name ?? props.location.path.split('/').pop()!
 const folder = props.item && isFolder(props.item)
 const diskFile = computed(() => !props.version && (!props.item || (props.item.info?.kind === 'file' && !props.item.error)))
 const size = computed(() => {
+  if (props.paused) return ''
   const bytes = props.size ?? props.item?.info?.size
   return bytes === undefined ? '' : formatSize(bytes)
 })
@@ -62,6 +64,7 @@ const copied = ref('')
 const manual = ref('')
 const field = useTemplateRef('field')
 const { downloading, downloadLabel, failure } = useDownload(props.location, () => emit('close'))
+const downloadAction = computed(() => props.paused && !downloading.value ? t('files.downloadDisk') : downloadLabel.value)
 
 async function copy(kind: string, value: string) {
   copied.value = ''
@@ -100,6 +103,7 @@ async function copy(kind: string, value: string) {
     <a v-if="url" class="action" :href="url" target="_blank" rel="noopener" @click="emit('close')">
       <ExternalLink :size="17" />{{ t('workspace.openInBrowserTab') }}
     </a>
+    <p v-if="paused && url" class="px-3 py-1 text-sm text-(--muted)">{{ t('files.liveLink') }}</p>
     <h3 class="copy-title">{{ t('files.copy.title') }}</h3>
     <button v-for="{ kind, icon, value, preview } in copies" :key="kind" class="action"
             :aria-label="t('files.copy.action', { item: t('files.copy.' + kind) })"
@@ -117,10 +121,10 @@ async function copy(kind: string, value: string) {
       <pre ref="field" tabindex="0">{{ manual }}</pre>
     </div>
     <button v-if="diskFile" class="action download"
-            :aria-label="downloadLabel" :aria-description="size"
+            :aria-label="downloadAction" :aria-description="size"
             :aria-busy="downloading" @click="downloading = !downloading">
       <LoaderCircle v-if="downloading" :size="17" class="animate-spin" />
-      <Download v-else :size="17" />{{ downloadLabel }}
+      <Download v-else :size="17" />{{ downloadAction }}
       <span class="preview">{{ size }}</span>
     </button>
     <p v-if="failure === 'notFound' && item?.link" role="alert" class="px-3 py-1 text-sm text-(--warning)">

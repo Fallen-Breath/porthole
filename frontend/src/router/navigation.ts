@@ -70,6 +70,8 @@ export function useAddress(open: (address: Arrival | undefined, delta: number) =
 type Origin = { panel: 'files' | 'changes' | 'recent'; step?: number }
 
 type Bookmark = {
+  // A visit can refer to a specific live tab. Symbols drop out of the reload snapshot.
+  tab?: symbol
   origin?: Origin
   position?: ViewPosition
   diff?: DiffBookmark

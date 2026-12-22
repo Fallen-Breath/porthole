@@ -1,14 +1,15 @@
 <script setup lang="ts">
-import { ArrowLeft, ChevronDown, Ellipsis, FileDiff, Pin, Settings2, X } from '@lucide/vue'
+import { ArrowLeft, ChevronDown, Ellipsis, Settings2, X } from '@lucide/vue'
 import { PopoverPortal, PopoverRoot, PopoverTrigger } from 'reka-ui'
 import { computed, nextTick, ref, shallowRef, useTemplateRef, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
 
 import FileActionPanel from '../files/FileActionPanel.vue'
 import { displayPath } from '../files/directory'
-import { actionAnchor, fileIcon } from '../files/display'
+import { actionAnchor } from '../files/display'
 import { PopoverContent } from '../overlays'
 import { tabLabel, tabPath } from '../reader/reader'
+import TabIcon from './TabIcon.vue'
 import TabSettings from './TabSettings.vue'
 import { tabKey, type ReadingTab } from './tabs'
 
@@ -20,15 +21,21 @@ const emit = defineEmits<{
 }>()
 defineSlots<{ default(props: { tab: ReadingTab; dismiss: () => void; close: () => void }): unknown }>()
 
-const { t } = useI18n()
+const { t, locale } = useI18n()
 const rows = computed(() => props.tabs.map(tab => {
-  const path = displayPath(tabPath(tab.source, props.root))
+  const { source } = tab
+  const path = displayPath(tabPath(source, props.root))
   const start = path.lastIndexOf('/') + 1
-  const missing = !tab.source.scope && tab.source.refreshError === 'notFound'
-  const scope = tabLabel(tab.source, t)
+  const missing = !source.scope && source.refreshError === 'notFound'
+  const scope = !source.scope && source.paused ? t('reader.paused') : tabLabel(source, t)
+  let modified: string | undefined
+  if (!source.scope && source.paused && source.content && 'modified' in source.content &&
+      props.tabs.some(other => other !== tab && !other.source.scope && other.source.paused && tabKey(other.source) === tabKey(source))) {
+    modified = new Date(source.content.modified).toLocaleTimeString(locale.value)
+  }
   return {
-    tab, scope, missing, directory: path.slice(0, start), name: path.slice(start),
-    path: [path, scope].filter(Boolean).join(' '),
+    tab, scope, modified, missing, directory: path.slice(0, start), name: path.slice(start),
+    path: [path, scope, modified].filter(Boolean).join(' '),
   }
 }))
 const list = useTemplateRef('list')
@@ -146,16 +153,16 @@ function escape(event: KeyboardEvent) {
           </button>
         </header>
         <ul v-show="!inline && !editing" ref="list">
-          <li v-for="({ tab, path, directory, name, scope, missing }, index) in rows" :key="tabKey(tab.source)"
+          <li v-for="({ tab, path, directory, name, scope, modified, missing }, index) in rows" :key="tab.id"
               :class="{ current: tab === active, managing: menu?.tab === tab }"
               @contextmenu.prevent="manage(tab, $event)" @keydown="keydown($event, tab, index)">
             <button class="item" :aria-current="tab === active || undefined"
                     :aria-label="missing ? path + ' ' + t('reader.error.notFound') : path"
-                    :aria-description="tab.pinned ? t('tabs.pinned') : undefined"
+                    :aria-description="tab.pinned ? t('tabs.pinned') : undefined" :aria-busy="tab.refreshing"
                     @click="toggle(false); emit('select', tab)">
-              <component :is="tab.pinned ? Pin : tab.source.scope ? FileDiff : fileIcon(tab.source.path)" :class="{ pin: tab.pinned }" :size="17" />
+              <TabIcon :tab="tab" :size="17" />
               <bdi><span class="directory">{{ directory }}</span><span :class="{ 'line-through': missing }">{{ name }}</span></bdi>
-              <span v-if="scope" class="scope">{{ scope }}</span>
+              <span v-if="scope" class="scope">{{ scope }}<time v-if="modified">{{ modified }}</time></span>
             </button>
             <button class="toolbar-button" :aria-label="t('tabs.actions') + ' ' + path"
                     :title="t('tabs.actions')" @click="manage(tab, $event)">
@@ -252,6 +259,7 @@ li {
 
 .item svg { flex: none; }
 .item .scope { flex: none; font-size: 12px; }
+.scope time { display: block; font-variant-numeric: tabular-nums; }
 
 .item bdi {
   flex: 1;

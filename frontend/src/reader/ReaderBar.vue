@@ -28,6 +28,7 @@ const emit = defineEmits<{
   locate: [path: string]
   split: []
   refresh: []
+  togglePause: []
   open: [choice: SourceChoice]
 }>()
 const { t } = useI18n()
@@ -66,7 +67,8 @@ const refreshLabel = computed(() => t(props.source.scope ? 'git.diff.refresh' : 
         <Check v-if="refreshed" class="text-(--accent)" :size="17" />
         <RefreshCw v-else :class="{ 'animate-spin': refreshing }" :size="17" />
       </PopoverTrigger>
-      <RefreshMenu :label="refreshLabel" :busy="refreshing" @refresh="emit('refresh')" />
+      <RefreshMenu :label="refreshLabel" :busy="refreshing" :paused="'text' in file.content ? !!file.paused : undefined"
+                   @refresh="emit('refresh')" @toggle-pause="emit('togglePause')" />
     </PopoverRoot>
     <button v-else class="toolbar-button refresh" :title="refreshLabel" :aria-label="refreshLabel"
             :aria-busy="refreshing" :disabled="!diff || access !== 'trusted'"
@@ -111,7 +113,7 @@ const refreshLabel = computed(() => t(props.source.scope ? 'git.diff.refresh' : 
   </footer>
 
   <FileActions v-if="actions" :location="actionLocation" :version="version" :item="file?.item"
-               :size="file?.content?.size" can-split :position="position"
+               :size="file?.content?.size" :paused="file?.paused" can-split :position="position"
                :anchor="actions.anchor" @close="actions = undefined" @split="emit('split')">
     <DiffSources v-if="diff && access === 'trusted'" :diff="diff" @open="actions = undefined; emit('open', $event)" />
   </FileActions>
