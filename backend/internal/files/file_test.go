@@ -3,6 +3,8 @@ package files_test
 import (
 	"mime"
 	"net/http"
+	"net/http/httptest"
+	"net/url"
 	"os"
 	"testing"
 	"time"
@@ -18,9 +20,17 @@ func TestReopenSource(t *testing.T) {
 	read := func(previousTag, want string) string {
 		t.Helper()
 		w := request(files.ReadFile, root, "source", previousTag)
-		tag := w.Header().Get("ETag")
+		tag := w.Result().Header.Get("ETag")
 		if w.Code != http.StatusOK || w.Body.String() != want || tag == "" || tag == previousTag {
 			t.Fatalf("got HTTP %d, body=%q, ETag=%q, want %q with a tag different from %q", w.Code, w.Body, tag, want, previousTag)
+		}
+
+		// Paused tabs compare this HEAD tag to the reader's ETag to detect changes without fetching the body.
+		req := httptest.NewRequest(http.MethodHead, "/api/download?path=source&root="+url.QueryEscape(root), nil)
+		probe := httptest.NewRecorder()
+		files.Download(probe, req)
+		if got := probe.Result().Header.Get("ETag"); probe.Code != http.StatusOK || got != tag {
+			t.Fatalf("HEAD /api/download returned HTTP %d, ETag=%q, want the reader's ETag %q", probe.Code, got, tag)
 		}
 		return tag
 	}
@@ -60,6 +70,30 @@ func TestReopenSource(t *testing.T) {
 	}
 	if w := request(files.ReadFile, root, "source", tag); w.Code < 400 {
 		t.Fatalf("source replaced with a directory returned HTTP %d", w.Code)
+	}
+}
+
+func TestObserveDirectoryDetectsChildEdit(t *testing.T) {
+	root := t.TempDir()
+	writeFile(t, root+"/source", "one")
+	before, _ := files.ObserveDirectory(t.Context(), root, "")
+	writeFile(t, root+"/source", "one more")
+	after, _ := files.ObserveDirectory(t.Context(), root, "")
+	if before == after {
+		t.Fatal("directory observation missed a child file changing size in place")
+	}
+}
+
+func TestObserveFileDetectsReplacement(t *testing.T) {
+	root := t.TempDir()
+	writeFile(t, root+"/source", "one")
+	before := files.ObserveFile(t.Context(), root, "source")
+	writeFile(t, root+"/new", "replacement")
+	if err := os.Rename(root+"/new", root+"/source"); err != nil {
+		t.Fatal(err)
+	}
+	if before == files.ObserveFile(t.Context(), root, "source") {
+		t.Fatal("file observation missed a replacement at the same path")
 	}
 }
 

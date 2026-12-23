@@ -1,6 +1,6 @@
 import { computed, ref, shallowReactive, watch, type Ref } from 'vue'
 
-import { connectUpdates, type UpdateTarget } from './api/updates'
+import { connectUpdates, type UpdateTarget } from './api/updates.ts'
 
 type Confirmation = { type: 'ready' } | { type: 'error'; error: string }
 type Update = Confirmation | { type: 'changed' }

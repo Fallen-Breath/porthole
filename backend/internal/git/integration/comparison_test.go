@@ -5,6 +5,7 @@ package integration_test
 import (
 	"bytes"
 	"database/sql"
+	"encoding/json/jsontext"
 	"encoding/json/v2"
 	"net/http"
 	"net/http/httptest"
@@ -57,19 +58,26 @@ func newRepository(t *testing.T) repository {
 	}
 	r.write(t, head)
 	r.git(t, "add", ".gitattributes", file)
-	r.git(t, "-c", "user.name=Test", "-c", "user.email=test@example.org", "commit", "-m", "initial")
+	r.commit(t, "initial")
 	r.trust(t, "addDirectory")
 	return r
 }
 
-func (r repository) git(t *testing.T, args ...string) {
+func (r repository) git(t *testing.T, args ...string) string {
 	t.Helper()
 	cmd := exec.CommandContext(t.Context(), "git", args...)
 	cmd.Dir = r.root
 	cmd.Env = []string{"PATH=" + os.Getenv("PATH"), "HOME=" + os.Getenv("HOME"), "GIT_CONFIG_NOSYSTEM=1"}
-	if out, err := cmd.CombinedOutput(); err != nil {
+	out, err := cmd.CombinedOutput()
+	if err != nil {
 		t.Fatalf("git %v: %v\n%s", args, err, out)
 	}
+	return strings.TrimSpace(string(out))
+}
+
+func (r repository) commit(t *testing.T, message string) {
+	t.Helper()
+	r.git(t, "-c", "user.name=Test", "-c", "user.email=test@example.org", "commit", "-m", message)
 }
 
 func (r repository) write(t *testing.T, text string) {
@@ -166,16 +174,19 @@ func (r repository) checkStatus(t *testing.T, want ...string) {
 
 type side struct {
 	Source string `json:"source"`
+	Commit string `json:"commit"`
 	ID     string `json:"id"`
 	Lines  int    `json:"lines"`
 }
 
 type comparison struct {
-	Kind    string `json:"kind"`
-	Old     side   `json:"old"`
-	New     side   `json:"new"`
-	Added   int    `json:"added"`
-	Deleted int    `json:"deleted"`
+	Same    jsontext.Value `json:"same"`
+	Version string         `json:"version"`
+	Kind    string         `json:"kind"`
+	Old     side           `json:"old"`
+	New     side           `json:"new"`
+	Added   int            `json:"added"`
+	Deleted int            `json:"deleted"`
 	Hunks   []struct {
 		Lines []string `json:"lines"`
 	} `json:"hunks"`
@@ -183,10 +194,19 @@ type comparison struct {
 
 func (r repository) diff(t *testing.T, scope string) comparison {
 	t.Helper()
-	data := r.get(t, "diff", url.Values{"scope": {scope}, "file": {file}}, http.StatusOK)
+	return r.readDiff(t, url.Values{"scope": {scope}, "file": {file}})
+}
+
+func (r repository) readDiff(t *testing.T, params url.Values) comparison {
+	t.Helper()
+	data := r.get(t, "diff", params, http.StatusOK)
 	var result comparison
 	if err := json.Unmarshal(data, &result); err != nil {
 		t.Fatal(err)
+	}
+	// The reader treats any response containing "same" as a version check.
+	if result.Same != nil {
+		t.Fatalf("expected a full diff, got same=%s", result.Same)
 	}
 	return result
 }
@@ -200,6 +220,12 @@ type wantSide struct {
 func (r repository) checkDiff(t *testing.T, scope string, old, next wantSide) comparison {
 	t.Helper()
 	d := r.diff(t, scope)
+	d.checkPatch(t, scope, old, next)
+	return d
+}
+
+func (d comparison) checkPatch(t *testing.T, scope string, old, next wantSide) {
+	t.Helper()
 	if d.Kind != "text" || d.Old.Source != old.source || d.New.Source != next.source {
 		t.Fatalf("%s: got %s %s -> %s, want text %s -> %s", scope, d.Kind, d.Old.Source, d.New.Source, old.source, next.source)
 	}
@@ -228,7 +254,6 @@ func (r repository) checkDiff(t *testing.T, scope string, old, next wantSide) co
 	if d.Deleted != len(deleted) || d.Added != len(added) {
 		t.Fatalf("%s: got -%d +%d, want -%d +%d", scope, d.Deleted, d.Added, len(deleted), len(added))
 	}
-	return d
 }
 
 func TestComparisonScopes(t *testing.T) {
@@ -274,21 +299,115 @@ func TestStagedDeletionAndUntrackedReplacement(t *testing.T) {
 	r.checkDiff(t, "staged", committed, wantSide{"index", 1, replacement})
 }
 
-func TestOriginalAfterRestaging(t *testing.T) {
+func TestRefreshUnstagedDiff(t *testing.T) {
+	r := newRepository(t)
+	r.write(t, "first edit\n")
+	version := r.diff(t, "unstaged").Version
+	if version == "" {
+		t.Fatal("missing version for the initial unstaged diff")
+	}
+	params := url.Values{"scope": {"unstaged"}, "file": {file}, "knownVersion": {version}}
+	type versionCheck struct {
+		Same  *bool `json:"same"`
+		Hunks []any `json:"hunks"`
+	}
+	check := func(same bool) {
+		t.Helper()
+		data := r.get(t, "diff", params, http.StatusOK)
+		var result versionCheck
+		if err := json.Unmarshal(data, &result); err != nil || result.Same == nil || *result.Same != same || len(result.Hunks) != 0 {
+			t.Fatalf("want same=%t without a patch, got %s (err=%v)", same, data, err)
+		}
+	}
+	check(true)
+	params.Set("checkOnly", "1")
+	check(true)
+	const updated = "second edit\n"
+	r.write(t, updated)
+	check(false)
+
+	params.Del("checkOnly")
+	d := r.readDiff(t, params)
+	d.checkPatch(t, "unstaged", wantSide{"index", 1, head}, wantSide{"worktree", 1, updated})
+	if d.Version == "" || d.Version == version {
+		t.Fatalf("expected a new version after editing, got %q", d.Version)
+	}
+	params.Set("knownVersion", d.Version)
+	check(true)
+
+	r.git(t, "add", file)
+	data := r.get(t, "diff", params, http.StatusGone)
+	type goneResponse struct {
+		ElapsedMS *float64 `json:"elapsedMs"`
+	}
+	var gone goneResponse
+	if err := json.Unmarshal(data, &gone); err != nil || gone.ElapsedMS == nil || *gone.ElapsedMS < 0 {
+		t.Fatalf("missing or invalid duration for the vanished comparison: %s (err=%v)", data, err)
+	}
+}
+
+func TestCommitChangesOriginalWithoutChangingPatch(t *testing.T) {
 	r := newRepository(t)
 	r.write(t, index)
 	r.git(t, "add", file)
+	const disk = "worktree\n"
+	r.write(t, disk)
+	old, next := wantSide{"index", 2, index}, wantSide{"worktree", 1, disk}
+	before := r.checkDiff(t, "unstaged", old, next)
+	if before.Old.Commit != "" {
+		t.Fatalf("staged original unexpectedly points at commit %s", before.Old.Commit)
+	}
+
+	r.commit(t, "commit staged version")
+	after := r.readDiff(t, url.Values{"scope": {"unstaged"}, "file": {file}, "knownVersion": {before.Version}})
+	after.checkPatch(t, "unstaged", old, next)
+	if want := r.git(t, "rev-parse", "HEAD"); after.Old.Commit != want {
+		t.Fatalf("original points at commit %q, want %q", after.Old.Commit, want)
+	}
+	if after.Old.ID == "" || after.Old.ID != before.Old.ID {
+		t.Fatalf("original object changed from %q to %q on commit", before.Old.ID, after.Old.ID)
+	}
+	if after.Version == "" || after.Version == before.Version {
+		t.Fatal("comparison version did not reflect the new original")
+	}
+}
+
+func TestOriginalAfterRestaging(t *testing.T) {
+	r := newRepository(t)
+	type indexResponse struct {
+		ID *string `json:"id"`
+	}
+	checkIndex := func(want string) {
+		t.Helper()
+		data := r.get(t, "index", url.Values{"file": {file}}, http.StatusOK)
+		var result indexResponse
+		if err := json.Unmarshal(data, &result); err != nil || result.ID == nil || *result.ID != want {
+			t.Fatalf("want index object %q, got %s (err=%v)", want, data, err)
+		}
+	}
+	r.write(t, index)
+	r.git(t, "add", file)
 	original := r.diff(t, "staged").New.ID
+	checkIndex(original)
 	const updated = "staged again\n"
 	r.write(t, updated)
 	r.git(t, "add", file)
 	current := r.checkDiff(t, "staged", wantSide{"head", 1, head}, wantSide{"index", 1, updated})
+	checkIndex(current.New.ID)
 	if data := r.get(t, "blob", url.Values{"id": {current.New.ID}}, http.StatusOK); string(data) != updated {
 		t.Fatalf("current staged version = %q, want %q", data, updated)
 	}
 	if data := r.get(t, "blob", url.Values{"id": {original}}, http.StatusOK); string(data) != index {
 		t.Fatalf("original staged version = %q, want %q", data, index)
 	}
+	r.commit(t, "commit restaged version")
+	checkIndex(current.New.ID)
+	r.git(t, "rm", "--cached", file)
+	checkIndex("")
+
+	r.git(t, "add", file)
+	checkIndex(current.New.ID)
 	r.trust(t, "remove")
+	r.get(t, "index", url.Values{"file": {file}}, http.StatusForbidden)
 	r.get(t, "blob", url.Values{"id": {original}}, http.StatusForbidden)
 }

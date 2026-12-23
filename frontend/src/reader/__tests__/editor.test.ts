@@ -2,10 +2,25 @@
 
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
-import { EditorState, type TransactionSpec } from '@codemirror/state'
+import { EditorSelection, EditorState, type TransactionSpec } from '@codemirror/state'
 import type { EditorView } from '@codemirror/view'
 
-import { jumpTo, sourceDocument } from '../editor.ts'
+import { jumpTo, mapReadingPosition, sourceDocument } from '../editor.ts'
+
+test('an insertion above and a comment after the selection preserve the reading line and selected text', () => {
+  const before = 'func read() {\n  return value\n}'
+  const after = sourceDocument('package main\n\nfunc read() {\n  return value // cached\n}')
+  const start = before.indexOf('value')
+  const mapped = mapReadingPosition(before, after.doc, {
+    center: start, selection: EditorSelection.single(start, start + 'value'.length), scrollLeft: 0,
+  })
+  assert.ok(mapped)
+  const updated = mapped.changes.apply(sourceDocument(before).doc)
+  assert.equal(updated.toString(), after.text)
+  assert.equal(updated.lineAt(mapped.center).text, '  return value // cached')
+  const { from, to } = mapped.selection.main
+  assert.equal(updated.sliceString(from, to), 'value')
+})
 
 test('jump and cursor position use one-based code point columns', () => {
   const source = sourceDocument('\uFEFF甲😀X\r\n\te\u0301Y\n')
