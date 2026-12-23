@@ -12,6 +12,7 @@ import (
 	"github.com/Fallen-Breath/porthole/backend/internal/files"
 	"github.com/Fallen-Breath/porthole/backend/internal/git"
 	"github.com/Fallen-Breath/porthole/backend/internal/locations"
+	"github.com/Fallen-Breath/porthole/backend/internal/search"
 	"github.com/Fallen-Breath/porthole/backend/internal/updates"
 	"github.com/Fallen-Breath/porthole/backend/internal/web"
 )
@@ -76,6 +77,7 @@ func run() error {
 	protected.HandleFunc("GET /api/directory", files.ListDirectory(cfg.DefaultDirectory))
 	protected.HandleFunc("GET /api/file", files.ReadFile)
 	protected.HandleFunc("GET /api/download", files.Download)
+	protected.HandleFunc("POST /api/search/files", search.FindFiles())
 	notifications := new(updates.Handler)
 	protected.Handle("GET /api/updates", notifications)
 	if err := locations.Register(protected, db); err != nil {
