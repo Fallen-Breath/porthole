@@ -377,7 +377,7 @@ func (s *statusQuery) resolveComparison(commit, scope, path string) (comparison,
 		return nil
 	}
 	if single {
-		if err := s.stagedDiff(commit, nil, remember); err != nil {
+		if err := s.indexDiff(commit, "", nil, remember); err != nil {
 			return comparison{}, err
 		}
 	} else {

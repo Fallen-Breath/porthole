@@ -115,7 +115,7 @@ func (s *statusQuery) staged(commit string, visit func(change) error) error {
 		}
 		return visit(c)
 	}
-	if err := s.stagedDiff(commit, entries, add); err != nil {
+	if err := s.indexDiff(commit, "", entries, add); err != nil {
 		return err
 	}
 	for _, path := range slices.Sorted(maps.Keys(entries)) {
@@ -129,9 +129,28 @@ func (s *statusQuery) staged(commit string, visit func(change) error) error {
 	return nil
 }
 
-// Keep the full set of rename candidates even for one destination. Only
-// callers preparing a worktree scan need to merge in the extra index entries.
-func (s *statusQuery) stagedDiff(commit string, entries map[string]change, visit func(change) error) error {
+// Compare to the empty tree, not HEAD. A committed file is still in the
+// index, while an intent-to-add isn't a staged copy of the empty blob.
+func (q *query) indexBlob(file string) (string, error) {
+	s, err := q.openIndex()
+	if err != nil {
+		return "", err
+	}
+	if s.index != nil {
+		defer s.index.Close()
+	}
+	var id string
+	err = s.indexDiff("", file, nil, func(c change) error {
+		if c.Path == file && c.Staged == "A" && c.Submodule == nil {
+			id = c.after.id
+		}
+		return nil
+	})
+	return id, err
+}
+
+// Only a worktree scan needs to merge in the extra index entries.
+func (s *statusQuery) indexDiff(commit, file string, entries map[string]change, visit func(change) error) error {
 	if commit == "" {
 		// Compare an unborn branch to the empty tree even if someone commits
 		// before the diff starts. hash-object without -w doesn't store it.
@@ -142,10 +161,15 @@ func (s *statusQuery) stagedDiff(commit string, entries map[string]change, visit
 		}
 	}
 
-	// Pin the comparison to the advertised commit. Excluding submodule paths
-	// here would also drop staged files when a directory becomes a gitlink.
 	args := []string{"diff", "--cached", "--raw", "-z", "--no-abbrev", "--no-ext-diff", "--no-textconv",
-		"--ignore-submodules=dirty", "--ita-invisible-in-index", "--find-renames", commit, "--"}
+		"--ignore-submodules=dirty", "--ita-invisible-in-index"}
+	if file == "" {
+		// Comparisons need all rename candidates, even for one destination.
+		args = append(args, "--find-renames", commit, "--")
+	} else {
+		// Even a literal path matches descendants if the file became a directory.
+		args = append(args, "--no-renames", commit, "--", ":(top,literal)"+file, ":(top,literal,exclude)"+file+"/")
+	}
 	return s.records(args, func(record *bufio.Scanner) error {
 		fields := strings.Fields(record.Text())
 		if len(fields) != 5 || !record.Scan() {

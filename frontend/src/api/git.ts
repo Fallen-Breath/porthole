@@ -165,12 +165,14 @@ async function readError(response: Response) {
     case 'gitVersion':
     case 'busy':
     case 'timeout':
+    case 'unsupported':
       return reason
     default:
       return 'readFailed'
   }
 }
 
+export type GitReadError = Awaited<ReturnType<typeof readError>> | 'connection' | 'gone'
 export type DiffScope = 'all' | 'staged' | 'unstaged' | 'untracked'
 
 export interface DiffSide {
@@ -247,12 +249,35 @@ export async function readDiff(
   }
 }
 
-// Temporary until streaming reads are available. Fetch one whole old blob
-// at first expansion, then reveal further unchanged lines locally.
-export async function readBlob({ path, root }: Pick<Repository, 'path' | 'root'>, id: string, signal: AbortSignal) {
+interface IndexResponse {
+  id: string
+  elapsedMs: number
+}
+
+export async function readIndex(
+  { path, root }: Pick<Repository, 'path' | 'root'>, file: string,
+  signal: AbortSignal, priority: RequestPriority = 'auto',
+) {
+  try {
+    const response = await fetch('/api/git/index?' + new URLSearchParams({ path, root, file }), {
+      cache: 'no-store', redirect: 'manual', signal, priority,
+    })
+    if (!response.ok) return await readError(response)
+    const result: IndexResponse = await response.json()
+    return typeof result.id === 'string' ? result : 'unavailable'
+  } catch (error) {
+    return error instanceof SyntaxError ? 'unavailable' : 'connection'
+  }
+}
+
+// Originals and unchanged lines of a patch must come from the exact Git object.
+export async function readBlob(
+  { path, root }: Pick<Repository, 'path' | 'root'>, id: string,
+  signal: AbortSignal, priority: RequestPriority = 'auto',
+) {
   try {
     const response = await fetch('/api/git/blob?' + new URLSearchParams({ path, root, id }), {
-      cache: 'no-store', redirect: 'manual', signal,
+      cache: 'no-store', redirect: 'manual', signal, priority,
     })
     if (!response.ok) return await readError(response)
     if (!response.headers.get('Content-Type')?.startsWith('text/plain')) return 'unavailable'

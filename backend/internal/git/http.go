@@ -12,6 +12,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/Fallen-Breath/porthole/backend/internal/files"
 	"github.com/Fallen-Breath/porthole/backend/internal/response"
 )
 
@@ -27,6 +28,7 @@ func Register(mux *http.ServeMux, db *sql.DB, dataDir string, trustChanged ...fu
 	mux.HandleFunc("POST /api/git/trust", s.changeTrust)
 	mux.HandleFunc("GET /api/git/status", s.status)
 	mux.HandleFunc("GET /api/git/diff", s.diff)
+	mux.HandleFunc("GET /api/git/index", s.index)
 	mux.HandleFunc("GET /api/git/blob", s.blob)
 	mux.HandleFunc("POST /api/git/safe-directory", s.addSafeDirectory)
 	return nil
@@ -214,6 +216,13 @@ func (s *service) status(w http.ResponseWriter, r *http.Request) {
 	writeReadError(w, r, err)
 }
 
+func validFileQuery(params url.Values) bool {
+	file := params.Get("file")
+	return len(params["path"]) == 1 && absolute(params.Get("path")) &&
+		len(params["root"]) == 1 && absolute(params.Get("root")) &&
+		len(params["file"]) == 1 && fs.ValidPath(file) && file != "." && !strings.ContainsRune(file, 0)
+}
+
 type diffResponse struct {
 	comparison
 	ElapsedMS int64 `json:"elapsedMs"`
@@ -232,11 +241,10 @@ func (s *service) diff(w http.ResponseWriter, r *http.Request) {
 		scope: scope, path: file, contextBase: params.Get("contextBase"),
 		knownVersion: params.Get("knownVersion"), checkOnly: params.Has("checkOnly"),
 	}
-	if err != nil || len(params["path"]) != 1 || len(params["root"]) != 1 || !absolute(path) || !absolute(root) ||
+	if err != nil || !validFileQuery(params) ||
 		(params.Has("contextBase") && (len(params["contextBase"]) != 1 || !validObjectID(req.contextBase))) ||
 		(params.Has("knownVersion") && (len(params["knownVersion"]) != 1 || len(req.knownVersion) != 64 || !validObjectID(req.knownVersion))) ||
 		(req.checkOnly && (len(params["checkOnly"]) != 1 || params.Get("checkOnly") != "1" || req.knownVersion == "")) ||
-		len(params["file"]) != 1 || !fs.ValidPath(file) || file == "." || strings.ContainsRune(file, 0) ||
 		len(params["scope"]) != 1 || (scope != "staged" && scope != "unstaged" && scope != "all" && scope != "untracked") {
 		w.WriteHeader(http.StatusBadRequest)
 		return
@@ -268,6 +276,32 @@ func (s *service) diff(w http.ResponseWriter, r *http.Request) {
 	}
 }
 
+type indexResponse struct {
+	ID        string `json:"id"` // Empty when there is no single staged blob at this path.
+	ElapsedMS int64  `json:"elapsedMs"`
+}
+
+func (s *service) index(w http.ResponseWriter, r *http.Request) {
+	params, err := url.ParseQuery(r.URL.RawQuery)
+	if err != nil || !validFileQuery(params) {
+		w.WriteHeader(http.StatusBadRequest)
+		return
+	}
+
+	start := time.Now()
+	var id string
+	err = s.run(r.Context(), params.Get("path"), params.Get("root"), readTimeout, func(q *query) error {
+		var err error
+		id, err = q.indexBlob(params.Get("file"))
+		return err
+	}, s.slots)
+	if err != nil {
+		writeReadError(w, r, err)
+		return
+	}
+	response.WriteJSON(w, r, http.StatusOK, indexResponse{ID: id, ElapsedMS: time.Since(start).Milliseconds()})
+}
+
 func (s *service) blob(w http.ResponseWriter, r *http.Request) {
 	params, err := url.ParseQuery(r.URL.RawQuery)
 	path, root, id := params.Get("path"), params.Get("root"), params.Get("id")
@@ -284,7 +318,7 @@ func (s *service) blob(w http.ResponseWriter, r *http.Request) {
 			return err
 		}
 		if !sourceText(data) || lineCount(data) > maxSourceLines {
-			return errMetadata
+			return errUnsupported
 		}
 		if err := q.ctx.Err(); err != nil {
 			return err
@@ -300,8 +334,12 @@ func (s *service) blob(w http.ResponseWriter, r *http.Request) {
 	}
 }
 
+var errUnsupported = errors.New("cannot preview Git object")
+
 func writeReadError(w http.ResponseWriter, r *http.Request, err error) {
 	switch {
+	case errors.Is(err, errUnsupported), errors.Is(err, files.ErrTooLarge):
+		response.WriteJSON(w, r, http.StatusUnprocessableEntity, "unsupported")
 	case errors.Is(err, errGone):
 		w.WriteHeader(http.StatusGone)
 	case errors.Is(err, errUntrusted):

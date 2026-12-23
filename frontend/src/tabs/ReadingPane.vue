@@ -75,14 +75,17 @@ const refreshed = computed(() => !!props.group.active?.refreshConfirmation &&
   !refreshing.value && !file.value?.refreshError && !diff.value?.refreshError)
 const refreshError = computed(() => {
   const error = file.value?.refreshError
-  if (error) return error === 'notFound' ? t('reader.error.notFound') : t('reader.stale', { reason: t(fileError(error)) })
-  const reason = diff.value?.refreshError
+  if (error && !file.value?.version) {
+    return error === 'notFound' ? t('reader.error.notFound') : t('reader.stale', { reason: t(fileError(error)) })
+  }
+  const reason = diff.value?.refreshError ?? error
   if (!reason || access.value !== 'trusted') return
-  if (reason === 'gone') return t('git.error.gone')
+  if (reason === 'gone') return t(diff.value ? 'git.error.gone' : 'git.error.indexGone')
   if (reason === 'originalUnavailable' || reason === 'tooLarge') return t('git.diff.' + reason)
   // The access warning above the reader always reflects the current permission.
   if (reason === 'untrusted') return t('common.refreshFailed')
-  const key = reason === 'readFailed' ? 'git.error.diffFailed' : 'git.error.' + reason
+  const readFailed = diff.value ? 'git.error.diffFailed' : 'git.error.indexFailed'
+  const key = reason === 'readFailed' ? readFailed : 'git.error.' + reason
   return t('reader.stale', { reason: t(key) })
 })
 const tabBar = useTemplateRef('tabBar')
@@ -184,11 +187,11 @@ watch(() => props.group.tabs, tabs => {
         <span v-if="page.paused" class="paused"><Pause :size="13" />{{ t('reader.paused') }}</span>
         <template v-if="refreshError">
           <span>{{ refreshError }}</span>
-          <button v-if="diff?.refreshError !== 'gone'" class="retry" :disabled="refreshing" @click="emit('refresh', group.active!)">
+          <button v-if="page.refreshError !== 'gone'" class="retry" :disabled="refreshing" @click="emit('refresh', group.active!)">
             {{ t(diff?.refreshError === 'originalUnavailable' ? 'common.refresh' : 'common.retry') }}
           </button>
         </template>
-        <span v-else-if="page.changed">{{ t(page.scope ? 'git.diff.changed' : 'reader.changed') }}</span>
+        <span v-else-if="page.changed">{{ t(page.scope || page.version ? 'git.diff.changed' : 'reader.changed') }}</span>
       </div>
 
       <Teleport v-if="current && tools" :to="tools">

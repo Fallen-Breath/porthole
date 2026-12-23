@@ -1,6 +1,6 @@
 import type { DirectoryEntry } from '../api/directory'
 import type { FileContent, FileReadError, UnsupportedFile } from '../api/file'
-import type { Comparison, DiffScope, DiffSide } from '../api/git'
+import type { Comparison, DiffScope, DiffSide, GitReadError } from '../api/git'
 import { absolutePath, relativePath } from '../files/directory'
 import type { ReviewFilter, ReviewOrder } from '../git/reviewOrder'
 import { preference } from '../preferences'
@@ -16,7 +16,7 @@ export interface ReadingTarget {
 
 export type SourceVersion = {
   repositoryPath: string
-  blob: string
+  blob?: string
   commit?: string
 }
 
@@ -32,6 +32,21 @@ export interface Source {
   paused?: boolean
   changed?: boolean
   refreshError?: ReadError
+  updated?: number
+  elapsedMs?: number
+  unsupportedBlob?: string
+}
+
+export type IndexPage = Source & { root: string; version: SourceVersion; elapsedMs: number }
+
+export function isIndexPage(page: Source): page is IndexPage {
+  return !!page.version && !page.version.commit && !!page.content
+}
+
+// A restored index tab resolves the path again. Only a commit keeps its blob.
+export function fileTarget({ root, path, version }: Source) {
+  if (version && !version.commit) version = { repositoryPath: version.repositoryPath }
+  return { root, path, version }
 }
 
 export type SourceChoice = { side: 'old' | 'new'; line?: number; blob?: string }
@@ -80,8 +95,17 @@ export type Expansion = 'all' | { first: number; last: number }
 export type DiffTab = DiffPage | UnloadedDiff
 export type ReadingPage = Source | DiffTab
 
+export function canRefresh(page: ReadingPage) {
+  return !!page.content && (!!page.scope || !page.version?.commit)
+}
+
+export function refreshLabel(page: ReadingPage) {
+  if (page.scope) return 'git.diff.refresh'
+  return page.version && !page.version.commit ? 'git.diff.refreshIndex' : 'reader.refresh'
+}
+
 export function canPause(page: ReadingPage) {
-  return page.scope ? !!page.content?.version : !page.version && !!page.content && 'text' in page.content
+  return page.scope ? !!page.content?.version : !page.version?.commit && !!page.content && 'text' in page.content
 }
 
 export function diffTarget(page: DiffTab) {
@@ -96,7 +120,8 @@ export function tabLabel(page: Pick<Source, 'scope' | 'version'> | Pick<DiffTarg
 }
 
 export function versionLabel({ commit, blob }: SourceVersion, t: (key: string) => string) {
-  return t(commit ? 'git.diff.head' : 'git.diff.index') + ' ' + (commit ?? blob).slice(0, 8)
+  const id = commit ?? blob
+  return t(commit ? 'git.diff.head' : 'git.diff.index') + (id ? ' ' + id.slice(0, 8) : '')
 }
 
 export function sideSource(side: DiffSide) {
@@ -119,7 +144,7 @@ export function tabPath(page: Pick<Source, 'root' | 'path'>, folder: string) {
   return relativePath(folder, full) ?? full
 }
 
-type ReadError = FileReadError | UnsupportedFile['error'] | 'connection' | 'unavailable'
+type ReadError = FileReadError | UnsupportedFile['error'] | GitReadError
 
 export function fileError(error: ReadError) {
   switch (error) {

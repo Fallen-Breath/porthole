@@ -6,7 +6,8 @@ import type { ReadingPage, Source, UnloadedDiff } from '../reader/reader'
 type TabTarget = Pick<ReadingPage, 'path' | 'root' | 'scope'> & Pick<Source, 'version'>
 
 export function tabKey({ path, root, scope, version }: TabTarget) {
-  if (version) return [root, path, version.commit, version.blob].join('\0')
+  if (version?.commit) return [root, path, version.commit, version.blob].join('\0')
+  if (version) return [root, 'index', path].join('\0')
   return root ? [root, scope, path].join('\0') : path
 }
 
@@ -74,7 +75,7 @@ export function useTabGroups(tabLimit: Ref<number>, saved?: SavedTab[][]) {
       else if (!tab.source.scope) {
         // A pending visit already references this source for positioning.
         if (file.content && 'error' in file.content) tab.source.position = undefined
-        tab.source.content = file.content
+        Object.assign(tab.source, file)
         tab.source.refreshError = undefined
       }
       tab.loadError = undefined

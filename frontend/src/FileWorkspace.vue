@@ -32,8 +32,8 @@ import { autoRefresh } from './preferences'
 import { bookmark } from './reader/context'
 import type { ViewPosition } from './reader/editor'
 import {
-  diffTarget, localFile, tabLabel, tabPath, type DiffBookmark, type DiffPage, type DiffTab, type Expansion,
-  type ReadingPage, type ReadingTarget, type Source, type SourceChoice,
+  diffTarget, fileTarget, isIndexPage, localFile, tabLabel, tabPath, type DiffBookmark, type DiffPage, type DiffTab,
+  type Expansion, type ReadingPage, type ReadingTarget, type Source, type SourceChoice,
 } from './reader/reader'
 import type { FileLink } from './router/links'
 import { useNavigation, type Arrival, type Visit } from './router/navigation'
@@ -42,7 +42,7 @@ import PaneLayout from './tabs/PaneLayout.vue'
 import ReadingPane from './tabs/ReadingPane.vue'
 import { usePaneLayout } from './tabs/layout'
 import { useReadingPanes } from './tabs/panes'
-import { followDiff, useTabRefresh } from './tabs/refresh'
+import { followGitPage, useTabRefresh } from './tabs/refresh'
 import { tabKey, tabsForReload, type CloseTabs, type ReadingTab, type SavedTab } from './tabs/tabs'
 import { saveOnHide, type WorkspaceSnapshot } from './workspaceStorage'
 
@@ -214,13 +214,13 @@ for (const pane of panes) {
     if (file) onCleanup(pane.watchFile(file))
   }, { immediate: true })
 
-  const diff = computed(() => {
+  const gitPage = computed(() => {
     const file = pane.group.active?.source
-    if (file?.scope && file.content) return file
+    if (file?.content && (file.scope || isIndexPage(file))) return file
   })
-  followDiff(
-    diff,
-    () => autoRefresh.value && paneVisible(pane) && git.ready.value && gitAccess(diff.value) === 'trusted',
+  followGitPage(
+    gitPage,
+    () => autoRefresh.value && paneVisible(pane) && git.ready.value && gitAccess(gitPage.value) === 'trusted',
     () => pane.group.active?.refreshing ? 'refresh' : pane.pending ? 'open' : undefined,
     git.readFailed,
   )
@@ -328,8 +328,7 @@ saveOnHide(() => {
     hadPausedTabs: panes.some(pane => pane.group.tabs.some(({ source }) => source.paused)),
     tabs: panes.map(pane => tabsForReload(pane.group.tabs.map(({ source, id, pinned, lastUsed }): SavedTab => {
       if (source.scope) return { ...diffTarget(source), pinned, lastUsed, bookmark: bookmarkDiff(pane.index, source) }
-      const { root, path, version } = source
-      return { root, path, pinned, lastUsed, version, position: positionOf(pane, id, source.position) }
+      return { ...fileTarget(source), pinned, lastUsed, position: positionOf(pane, id, source.position) }
     }))),
     active: current.value.index, reading: page.value !== 'browser' && !!source.value,
     solo: solo.value, direction: preferred.value, ratio,
@@ -428,7 +427,7 @@ function showFile({ from, link, visit, jump }: {
   if (!background) page.value = 'source'
   const { source: file, id } = panes[pane]!.group.active!
   if (file.scope) return recordDiff(pane, file, id, from)
-  const { path, root, version } = file
+  const { path, root, version } = fileTarget(file)
   const coordinates = jump?.line ? { line: jump.line, column: 1 } : link?.position
   const next: EditorTarget = {
     file,
@@ -459,7 +458,7 @@ function jumped(before: ViewPosition, position: ViewPosition) {
   current.value.cancelOpening()
   activate(current.value)
   remember(before)
-  navigation.record({ kind: 'file', pane: current.value.index, path: file.path, root: file.root, version: file.version, position })
+  navigation.record({ kind: 'file', pane: current.value.index, ...fileTarget(file), position })
   navigation.current!.tab = current.value.group.active!.id
 }
 
@@ -746,7 +745,7 @@ function restore(visit: Visit, retrying = false) {
 
     const opened = () => showFile({ visit })
     if (visit.version && root) {
-      pane.open({ ...action, root, path, version: visit.version, opened })
+      pane.open({ ...action, root, path, version: visit.version, tab: navigation.destination?.tab, opened })
     } else pane.open({ from: 'navigation', root, path, tab: navigation.destination?.tab, opened })
     return
   }

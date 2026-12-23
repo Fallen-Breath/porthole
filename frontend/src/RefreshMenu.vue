@@ -25,9 +25,6 @@ const { t } = useI18n()
       <PopoverClose class="action" :disabled="busy || disabled" @click="emit('refresh')">
         <RefreshCw :size="17" />{{ label }}
       </PopoverClose>
-      <PopoverClose v-if="paused !== undefined" class="action" :disabled="busy" @click="emit('togglePause')">
-        <component :is="paused ? Play : Pause" :size="17" />{{ t(paused ? 'reader.resume' : 'reader.pause') }}
-      </PopoverClose>
       <div v-if="updated" class="px-2.5 pb-1">
         <RefreshTime :updated="updated" />
       </div>
@@ -36,6 +33,9 @@ const { t } = useI18n()
         {{ t('workspace.autoRefresh') }}
         <input v-model="autoRefresh" type="checkbox">
       </label>
+      <PopoverClose v-if="paused !== undefined" class="action" :disabled="busy || !autoRefresh" @click="emit('togglePause')">
+        <component :is="paused ? Play : Pause" :size="17" />{{ t(paused ? 'reader.resume' : 'reader.pause') }}
+      </PopoverClose>
     </PopoverContent>
   </PopoverPortal>
 </template>
@@ -56,7 +56,6 @@ const { t } = useI18n()
   gap: 10px;
   padding: 6px 10px;
   border-radius: 8px;
-  cursor: pointer;
 }
 
 .action { text-align: left; }
@@ -69,6 +68,7 @@ hr {
 
 label {
   justify-content: space-between;
+  cursor: pointer;
 }
 
 input {

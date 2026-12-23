@@ -1,12 +1,12 @@
 import { onScopeDispose, watch, type Ref } from 'vue'
 
 import { readFile } from '../api/file'
-import { readDiff } from '../api/git'
+import { readBlob, readDiff, readIndex } from '../api/git'
 import { lastStatus, onLoginDismissed, session } from '../auth/session'
 import { foreground } from '../connection'
 import { pollGit } from '../git/refresh'
 import { refreshDiff } from '../reader/context'
-import type { DiffPage, Source } from '../reader/reader'
+import { canRefresh, isIndexPage, type DiffPage, type IndexPage, type ReadingPage, type Source } from '../reader/reader'
 import type { ReadingTab } from './tabs'
 
 export function applyFileRefresh(file: Source, result: Exclude<Awaited<ReturnType<typeof readFile>>, 'unauthenticated'>) {
@@ -26,8 +26,38 @@ export function applyFileRefresh(file: Source, result: Exclude<Awaited<ReturnTyp
 }
 
 type ReadFailed = (reason: string) => void
+type GitPage = DiffPage | IndexPage
 
-async function updateDiff(page: DiffPage, signal: AbortSignal, automatic: boolean, failed: ReadFailed) {
+async function updateIndex(page: IndexPage, signal: AbortSignal, automatic: boolean) {
+  const { root, path, version } = page
+  const repo = { root, path: version.repositoryPath }
+  const priority = automatic ? 'low' : 'auto'
+  const entry = await readIndex(repo, path, signal, priority)
+  if (signal.aborted) return
+  if (typeof entry === 'string') return entry
+  page.elapsedMs = entry.elapsedMs
+  if (!entry.id) return 'gone'
+  if (automatic && page.paused) {
+    page.changed = entry.id !== version.blob
+    page.refreshError = undefined
+    return
+  }
+  if (entry.id !== version.blob) {
+    // A binary or oversized blob won't become readable by downloading it again.
+    if (automatic && entry.id === page.unsupportedBlob) return 'unsupported'
+    const content = await readBlob(repo, entry.id, signal, priority)
+    if (signal.aborted) return
+    if (content === 'unsupported') page.unsupportedBlob = entry.id
+    if (typeof content === 'string') return content
+    page.content = content
+    page.version = { ...version, blob: entry.id }
+  }
+  page.updated = Date.now()
+  page.changed = false
+  page.refreshError = undefined
+}
+
+async function updateDiff(page: DiffPage, signal: AbortSignal, automatic: boolean) {
   const { root, repositoryPath: path, scope, content } = page
   const knownVersion = content.version
   const result = await readDiff(
@@ -38,14 +68,7 @@ async function updateDiff(page: DiffPage, signal: AbortSignal, automatic: boolea
     automatic ? 'low' : 'auto',
   )
   if (signal.aborted) return
-  if (result === 'unauthenticated') return result
-  if (typeof result === 'string') {
-    failed(result)
-    page.refreshError = result
-    if (result !== 'gone') return result
-    page.changed = true
-    return
-  }
+  if (typeof result === 'string') return result
   page.elapsedMs = result.elapsedMs
   if ('same' in result && !result.same) {
     page.changed = true
@@ -66,8 +89,24 @@ async function updateDiff(page: DiffPage, signal: AbortSignal, automatic: boolea
   }
 }
 
-export function followDiff(
-  target: Ref<DiffPage | undefined>, enabled: () => boolean,
+function queryError(reason: string) {
+  // The query worked. Keep checking the path for a readable replacement.
+  if (reason !== 'gone' && reason !== 'unsupported') return reason
+}
+
+async function updateGit(page: GitPage, signal: AbortSignal, automatic: boolean, failed: ReadFailed) {
+  const error = page.scope ? await updateDiff(page, signal, automatic) : await updateIndex(page, signal, automatic)
+  if (signal.aborted || !error) return
+  if (error === 'unauthenticated') return error
+  failed(error)
+  page.refreshError = error
+  const failure = queryError(error)
+  if (!failure) page.changed = true
+  return failure
+}
+
+export function followGitPage(
+  target: Ref<GitPage | undefined>, enabled: () => boolean,
   busy: () => 'refresh' | 'open' | undefined, failed: ReadFailed,
 ) {
   const allowed = () => {
@@ -83,10 +122,10 @@ export function followDiff(
     const resume = page === previous && !wasReading && (!wasActive || !paused)
     const reason = page.refreshError
     const last = manual && reason
-      ? { elapsedMs: page.elapsedMs, error: reason === 'gone' ? undefined : reason }
+      ? { elapsedMs: page.elapsedMs, error: queryError(reason) }
       : resume || reason ? undefined : page
     cleanup(pollGit(3000, last, async signal => {
-      const error = await updateDiff(page, signal, true, failed)
+      const error = await updateGit(page, signal, true, failed)
       if (error === 'unauthenticated') session.expire()
       return { elapsedMs: page.elapsedMs, error }
     }))
@@ -95,7 +134,7 @@ export function followDiff(
 
 // An explicit refresh belongs to its tab, even when another tab becomes visible.
 export function useTabRefresh(
-  root: string, tabs: () => ReadingTab[], trusted: (diff: DiffPage) => boolean, failed: ReadFailed,
+  root: string, tabs: () => ReadingTab[], trusted: (page: GitPage) => boolean, failed: ReadFailed,
 ) {
   const requests = new Map<ReadingTab, { page: Source | DiffPage; controller: AbortController }>()
 
@@ -116,8 +155,8 @@ export function useTabRefresh(
     if (session.state === 'expired') return session.requestLogin()
     if (session.state !== 'authenticated' && session.state !== 'disabled') return
     try {
-      if (page.scope) {
-        const error = await updateDiff(page, signal, false, failed)
+      if (page.scope || isIndexPage(page)) {
+        const error = await updateGit(page, signal, false, failed)
         if (signal.aborted) return
         if (error === 'unauthenticated') return session.expire()
       } else {
@@ -137,9 +176,13 @@ export function useTabRefresh(
     }
   }
 
-  watch(() => tabs().map(({ source, refreshing }) => {
-    if (refreshing && source.content && (!source.scope || trusted(source))) return source
-  }), pages => {
+  function available(page: ReadingPage) {
+    if (!page.content || !canRefresh(page)) return
+    if ((page.scope || isIndexPage(page)) && !trusted(page)) return
+    return page
+  }
+
+  watch(() => tabs().map(tab => tab.refreshing && available(tab.source)), pages => {
     for (const [tab, { page }] of requests) {
       if (!pages.includes(page)) cancel(tab)
     }
@@ -154,8 +197,8 @@ export function useTabRefresh(
   onScopeDispose(stop)
 
   return function refresh(tab: ReadingTab) {
-    const page = tab.source
-    if (!page.content || tab.refreshing || (page.scope ? !trusted(page) : page.version)) return
+    const page = available(tab.source)
+    if (!page || tab.refreshing) return
     tab.refreshing = true
     void run(tab, page)
   }

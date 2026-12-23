@@ -12,7 +12,9 @@ import { actionAnchor, formatSize, modifiedDate } from '../files/display'
 import { diffLink } from '../router/links'
 import DiffSources from './DiffSources.vue'
 import ReaderInfo from './ReaderInfo.vue'
-import { canPause, sideMode, sideSource, tabLabel, versionLabel, type ReadingPage, type SourceChoice } from './reader'
+import {
+  canPause, canRefresh, refreshLabel, sideMode, sideSource, tabLabel, versionLabel, type ReadingPage, type SourceChoice,
+} from './reader'
 
 const props = defineProps<{
   root: string
@@ -54,24 +56,23 @@ const canLocate = computed(() => {
 })
 const actionLocation = computed(() => (diff.value || file.value?.version) && treePath.value
   ? { root: props.actualFolder, path: treePath.value } : location)
-const refreshLabel = computed(() => t(props.source.scope ? 'git.diff.refresh' : 'reader.refresh'))
 </script>
 
 <template>
   <footer class="tools density-aware" :class="{ comparison: diff }">
     <slot :filename="name" />
     <span v-if="$slots.default" class="separator" aria-hidden="true" />
-    <PopoverRoot v-if="source.content && !file?.version" :key="String(wide)">
+    <PopoverRoot v-if="canRefresh(source)" :key="String(wide)">
       <PopoverTrigger class="toolbar-button refresh" :title="t('workspace.refreshOptions')"
                       :aria-label="t('workspace.refreshOptions')" :aria-busy="refreshing">
         <Check v-if="refreshed" class="text-(--accent)" :size="17" />
         <RefreshCw v-else :class="{ 'animate-spin': refreshing }" :size="17" />
       </PopoverTrigger>
-      <RefreshMenu :label="refreshLabel" :busy="refreshing" :disabled="!!diff && access !== 'trusted'"
-                   :paused="canPause(source) ? !!source.paused : undefined" :updated="source.scope ? source.updated : undefined"
+      <RefreshMenu :label="t(refreshLabel(source))" :busy="refreshing" :disabled="!!version && access !== 'trusted'"
+                   :paused="canPause(source) ? !!source.paused : undefined" :updated="source.content ? source.updated : undefined"
                    @refresh="emit('refresh')" @toggle-pause="emit('togglePause')" />
     </PopoverRoot>
-    <button v-else class="toolbar-button refresh" :title="refreshLabel" :aria-label="refreshLabel" disabled>
+    <button v-else class="toolbar-button refresh" :title="t(refreshLabel(source))" :aria-label="t(refreshLabel(source))" disabled>
       <RefreshCw :size="17" />
     </button>
     <ReaderInfo :wide="wide" :name="name" :directory="directory" :disabled="!source.content">

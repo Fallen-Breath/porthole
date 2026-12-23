@@ -3,7 +3,7 @@ import { useI18n } from 'vue-i18n'
 
 import { checkDiskFile } from '../api/download'
 import { readFile } from '../api/file'
-import { readBlob, readDiff } from '../api/git'
+import { readBlob, readDiff, readIndex } from '../api/git'
 import { onLoginDismissed, session } from '../auth/session'
 import { reportConnectionFailure } from '../connection'
 import type { Location } from '../files/directory'
@@ -37,7 +37,12 @@ type OpenOriginal = Location & {
   scope?: never
   version: SourceVersion
   failed: (reason: string) => void
-} & (Restore | { from: 'diff'; lines?: string[]; retrying?: boolean } & OpenAction)
+} & (Restore & { tab?: symbol } | { from: 'diff'; lines?: string[]; retrying?: boolean } & OpenAction)
+
+function originalContent(lines: string[]) {
+  const text = lines.join('')
+  return { text, size: new TextEncoder().encode(text).length }
+}
 
 type OpenDiff = DiffTarget & {
   version?: never
@@ -154,26 +159,24 @@ export function useReadingPanes(
     function open(request: OpenFile | OpenOriginal | OpenDiff) {
       const current = pending.value
       const key = tabKey(request)
-      if (current?.from === request.from && tabKey(current) === key) {
+      if (current?.from === request.from && tabKey(current) === key && current.version?.blob === request.version?.blob) {
         // A later choice changes the destination and retry, not the bytes in flight.
         Object.assign(current, request)
         return
       }
       cancel()
       // Use what is already in the pane before entering the authenticated read loop.
-      if (request.from === 'navigation' || (request.version && request.from === 'diff')) {
+      if (request.from === 'navigation' || (request.version?.commit && request.from === 'diff')) {
         const tab = group.find(key, 'tab' in request ? request.tab : undefined)
         if (tab?.source.content) {
           if (request.scope && tab.source.scope) return restoreDiff(request, tab.source, request.bookmark, tab)
           group.activate(tab)
           return request.opened(target.value.group === group)
         }
-        if (request.version && request.from === 'diff' && request.lines) {
-          const { root, path, version } = request
-          const text = request.lines.join('')
-          const content = { text, size: new TextEncoder().encode(text).length }
+        if (request.version?.commit && request.from === 'diff' && request.lines) {
+          const { root, path, version, lines } = request
           const position = tab && !tab.source.scope ? tab.source.position : undefined
-          group.show({ root, path, version, content, position })
+          group.show({ root, path, version, content: originalContent(lines), position })
           return request.opened(target.value.group === group)
         }
       }
@@ -206,6 +209,7 @@ export function useReadingPanes(
     }
 
     function gitFailure(request: OpenDiff | OpenOriginal, reason: string, message = 'git.error.' + reason) {
+      if (reason === 'gone' && request.version) message = 'git.error.indexGone'
       const path = readingPath(request)
       const label = () => tabLabel(request, t)
       if (request.from === 'resume') {
@@ -229,6 +233,42 @@ export function useReadingPanes(
       gitFailure(request, 'untrusted')
     }
 
+    // A Diff supplies the exact object. The index decides only whether
+    // that version can follow the path or needs its own paused tab.
+    async function readOriginal(request: OpenOriginal, signal: AbortSignal) {
+      const { root, path, version } = request
+      const repo = { root, path: version.repositoryPath }
+      const wanted = request.from === 'diff' || version.commit ? version.blob : undefined
+      const key = tabKey(request)
+      const cached = wanted && group.tabs.find(({ source }) =>
+        !source.scope && source.content && source.version?.blob === wanted && tabKey(source) === key)?.source
+      const lines = request.from === 'diff' ? request.lines : undefined
+      const local = cached && !cached.scope ? cached.content : lines && originalContent(lines)
+      const [entry, original] = await Promise.all([
+        version.commit ? undefined : readIndex(repo, path, signal),
+        local ?? (wanted ? readBlob(repo, wanted, signal) : undefined),
+      ])
+      if (signal.aborted) return
+      if (entry === 'unauthenticated' || original === 'unauthenticated') return 'unauthenticated'
+      if (typeof entry === 'string') return entry
+      if (typeof original === 'string') return original === 'readFailed' ? 'originalUnavailable' : original
+      const blob = wanted ?? entry?.id
+      if (!blob) return 'gone'
+      const content = original ?? await readBlob(repo, blob, signal)
+      if (typeof content === 'string') return content
+      const page: Source = { root, path, version: { ...version, blob }, content }
+      if (entry) {
+        page.elapsedMs = entry.elapsedMs
+        if (entry.id === blob) page.updated = Date.now()
+        else {
+          page.paused = true
+          page.changed = true
+          if (!entry.id) page.refreshError = 'gone'
+        }
+      }
+      return page
+    }
+
     async function loadGit(request: OpenDiff | OpenOriginal, signal: AbortSignal) {
       const { root, path } = request
       const key = tabKey(request)
@@ -242,17 +282,24 @@ export function useReadingPanes(
       }
 
       if (request.version) {
-        const { version } = request
-        const content = await readBlob({ root, path: version.repositoryPath }, version.blob, signal)
-        if (!active()) return
-        if (typeof content === 'string') return fail(content, 'git.diff.originalUnavailable')
+        const result = await readOriginal(request, signal)
+        if (!active() || !result) return
+        if (result === 'originalUnavailable') return fail('readFailed', 'git.diff.originalUnavailable')
+        if (typeof result === 'string') return fail(result, 'git.error.indexFailed')
         pending.value = undefined
-        const tab = group.find(key)
-        const source = tab && !tab.source.scope ? tab.source : undefined
-        if (request.from === 'resume') return group.restore({ root, path, version, content })
-        group.show({ root, path, version, content, position: source?.position })
-        request.opened(target.value.group === group)
-        return
+        if (request.from === 'resume') return group.restore(result)
+        const paused = result.paused && group.tabs.find(({ source, refreshing }) =>
+          source.paused && !refreshing && !source.scope && source.version?.blob === result.version?.blob && tabKey(source) === key)
+        if (paused && !paused.source.scope) {
+          paused.source.changed = true
+          paused.source.refreshError = result.refreshError
+          group.activate(paused)
+        } else {
+          const tab = result.paused ? undefined : group.find(key)
+          if (tab && !tab.source.scope) result.position = tab.source.position
+          group.show(result)
+        }
+        return request.opened(target.value.group === group)
       }
 
       const { scope, repositoryPath } = request
@@ -301,14 +348,14 @@ export function useReadingPanes(
 
     // Abort and restart a same-target opening around an explicit refresh. Neither
     // a late patch nor a late "gone" may supersede the user's newer read.
-    function refreshingDiff() {
+    function refreshingGitTab() {
       const request = pending.value
-      if (!request?.scope) return false
+      if (!request?.scope && !request?.version) return false
       const tab = 'page' in request ? group.active : group.find(tabKey(request))
       return !!tab?.refreshing
     }
 
-    watch([pending, () => session.state, refreshingDiff], async ([request, state, refreshing], _, onCleanup) => {
+    watch([pending, () => session.state, refreshingGitTab], async ([request, state, refreshing], _, onCleanup) => {
       if (!request) return
       if (refreshing) {
         if ('page' in request) cancel()
