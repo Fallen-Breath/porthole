@@ -1,15 +1,21 @@
-import { onScopeDispose, watch, type Ref } from 'vue'
+import { computed, onScopeDispose, watch, type Ref } from 'vue'
 
+import { checkDiskFile } from '../api/download'
 import { readFile } from '../api/file'
 import { readBlob, readDiff, readIndex } from '../api/git'
 import { lastStatus, onLoginDismissed, session } from '../auth/session'
-import { foreground } from '../connection'
+import { foreground, reportConnectionFailure } from '../connection'
 import { pollGit } from '../git/refresh'
+import { autoRefresh } from '../preferences'
 import { refreshDiff } from '../reader/context'
 import { canRefresh, isIndexPage, type DiffPage, type IndexPage, type ReadingPage, type Source } from '../reader/reader'
-import type { ReadingTab } from './tabs'
+import { waitForIdle, watchTarget } from '../updates'
+import type { useReadingPanes } from './panes'
+import { tabKey, type ReadingTab } from './tabs'
 
-export function applyFileRefresh(file: Source, result: Exclude<Awaited<ReturnType<typeof readFile>>, 'unauthenticated'>) {
+type Pane = ReturnType<typeof useReadingPanes>['panes'][number]
+
+function applyFileRefresh(file: Source, result: Exclude<Awaited<ReturnType<typeof readFile>>, 'unauthenticated'>) {
   if (result === 'notModified') {
     file.refreshError = undefined
   } else if (typeof result === 'string') {
@@ -23,6 +29,54 @@ export function applyFileRefresh(file: Source, result: Exclude<Awaited<ReturnTyp
     file.changed = false
     file.refreshError = undefined
   }
+}
+
+function watchFile(root: string, pane: Pane, file: Source) {
+  const target = { kind: 'file' as const, root: file.root ?? root, path: file.path }
+  const key = tabKey(file)
+  const busy = () => !!pane.group.active?.refreshing || (!!pane.pending && tabKey(pane.pending) === key)
+  return watchTarget(target, async (event, signal) => {
+    if (event.type === 'error') {
+      file.refreshError = 'invalidPath'
+      return
+    }
+    let retried = false
+    while (!signal.aborted) {
+      if (busy()) {
+        await waitForIdle(busy, signal)
+        continue
+      }
+      // Revalidate on subscribe and reconnect. A write notification can be
+      // the only evidence of an equal-length edit within one timestamp tick.
+      if (event.type === 'changed') file.changed = true
+      const cached = file.content
+      const tag = cached && 'etag' in cached ? cached.etag : undefined
+      let superseded = false
+      const stop = watch(busy, () => { superseded = true }, { once: true })
+      const result = await (file.paused
+        ? checkDiskFile(target, signal)
+        : readFile(target, signal, file.changed ? undefined : tag)).finally(stop)
+      if (signal.aborted) return
+      if (result === 'unauthenticated') return session.expire()
+      // The user read can itself be cancelled without leaving this tab.
+      if (superseded) continue
+      const offline = result === 'connection' || result === 'unavailable'
+      if (!retried && (offline || result === 'changed')) {
+        retried = true
+        if (offline) reportConnectionFailure()
+        await new Promise(resolve => setTimeout(resolve, offline ? 2000 : 250))
+        continue
+      }
+      if (typeof result === 'object' && 'url' in result) {
+        if (result.etag !== tag) file.changed = true
+        if (file.refreshError !== 'tooLarge' && file.refreshError !== 'binary' && file.refreshError !== 'encoding') {
+          file.refreshError = undefined
+        }
+        return
+      }
+      return applyFileRefresh(file, result)
+    }
+  })
 }
 
 type ReadFailed = (reason: string) => void
@@ -106,14 +160,16 @@ async function updateGit(page: GitPage, signal: AbortSignal, automatic: boolean,
   return failure
 }
 
-export function followGitPage(
-  target: Ref<GitPage | undefined>, enabled: () => boolean,
-  busy: () => 'refresh' | 'open' | undefined, failed: ReadFailed,
-) {
+function followGitPage(pane: Pane, enabled: (page: GitPage) => boolean, failed: ReadFailed) {
+  const target = computed(() => {
+    const page = pane.group.active?.source
+    if (page?.content && (page.scope || isIndexPage(page))) return page
+  })
   const allowed = () => {
     const page = target.value
-    return !!page && !(page.paused && page.changed) && enabled() && foreground.value && !lastStatus.value?.error
+    return !!page && !(page.paused && page.changed) && enabled(page) && foreground.value && !lastStatus.value?.error
   }
+  const busy = () => pane.group.active?.refreshing ? 'refresh' : pane.pending ? 'open' : undefined
   const inputs = [target, allowed, busy, () => target.value?.paused] as const
   watch(inputs, ([page, active, reading, paused], [previous, wasActive, wasReading], cleanup) => {
     if (!page || !active || reading) return
@@ -133,10 +189,11 @@ export function followGitPage(
   })
 }
 
-// An explicit refresh belongs to its tab, even when another tab becomes visible.
 export function useTabRefresh(
-  root: string, tabs: () => ReadingTab[], trusted: (page: GitPage) => boolean, failed: ReadFailed,
+  root: string, panes: Pane[], visible: (pane: Pane) => boolean,
+  gitReady: Ref<boolean>, trusted: (page: GitPage) => boolean, failed: ReadFailed,
 ) {
+  // A manual refresh belongs to its tab, even when another tab becomes visible.
   const requests = new Map<ReadingTab, { page: Source | DiffPage; controller: AbortController }>()
 
   function cancel(tab: ReadingTab) {
@@ -183,6 +240,7 @@ export function useTabRefresh(
     return page
   }
 
+  const tabs = () => panes.flatMap(pane => pane.group.tabs)
   watch(() => tabs().map(tab => tab.refreshing && available(tab.source)), pages => {
     for (const [tab, { page }] of requests) {
       if (!pages.includes(page)) cancel(tab)
@@ -196,6 +254,20 @@ export function useTabRefresh(
   })
   onLoginDismissed(stop)
   onScopeDispose(stop)
+
+  for (const pane of panes) {
+    const enabled = () => autoRefresh.value && visible(pane)
+    const watched = computed(() => {
+      if (!enabled()) return
+      const page = pane.group.active?.source
+      if (page?.content && !page.scope && !page.version) return page
+    })
+    watch([watched, () => watched.value?.paused], ([file], _, cleanup) => {
+      if (file) cleanup(watchFile(root, pane, file))
+    }, { immediate: true })
+
+    followGitPage(pane, page => enabled() && gitReady.value && trusted(page), failed)
+  }
 
   return function refresh(tab: ReadingTab) {
     const page = available(tab.source)

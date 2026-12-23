@@ -83,6 +83,7 @@ func (s *statusQuery) readIndex() (map[string]change, error) {
 	return entries, err
 }
 
+// The full staged pass also records submodule paths to skip and gitlink changes for later worktree queries.
 func (s *statusQuery) staged(commit string, visit func(change) error) error {
 	entries, err := s.readIndex()
 	if err != nil {

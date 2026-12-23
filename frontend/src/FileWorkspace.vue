@@ -32,7 +32,7 @@ import { autoRefresh } from './preferences'
 import { bookmark } from './reader/context'
 import type { ViewPosition } from './reader/editor'
 import {
-  diffTarget, fileTarget, isIndexPage, localFile, tabLabel, tabPath, type DiffBookmark, type DiffPage, type DiffTab,
+  diffTarget, fileTarget, localFile, tabLabel, tabPath, type DiffBookmark, type DiffPage, type DiffTab,
   type Expansion, type ReadingPage, type ReadingTarget, type Source, type SourceChoice,
 } from './reader/reader'
 import type { FileLink } from './router/links'
@@ -42,7 +42,7 @@ import PaneLayout from './tabs/PaneLayout.vue'
 import ReadingPane from './tabs/ReadingPane.vue'
 import { usePaneLayout } from './tabs/layout'
 import { useReadingPanes } from './tabs/panes'
-import { followGitPage, useTabRefresh } from './tabs/refresh'
+import { useTabRefresh } from './tabs/refresh'
 import { tabKey, tabsForReload, type CloseTabs, type ReadingTab, type SavedTab } from './tabs/tabs'
 import { saveOnHide, type WorkspaceSnapshot } from './workspaceStorage'
 
@@ -161,7 +161,7 @@ function gitAccess(file?: ReadingPage) {
 }
 
 const refreshTab = useTabRefresh(
-  root, () => panes.flatMap(pane => pane.group.tabs), page => gitAccess(page) === 'trusted', git.readFailed,
+  root, panes, paneVisible, git.ready, page => gitAccess(page) === 'trusted', git.readFailed,
 )
 
 function readingPath(file: Pick<Source, 'root' | 'path'>): string {
@@ -205,26 +205,6 @@ watch(() => git.selected.value?.root, root => {
   }
 })
 for (const pane of panes) {
-  const watched = computed(() => {
-    if (!autoRefresh.value || !paneVisible(pane)) return
-    const file = pane.group.active?.source
-    if (file && !file.scope && !file.version && file.content) return file
-  })
-  watch([watched, () => watched.value?.paused], ([file], _, onCleanup) => {
-    if (file) onCleanup(pane.watchFile(file))
-  }, { immediate: true })
-
-  const gitPage = computed(() => {
-    const file = pane.group.active?.source
-    if (file?.content && (file.scope || isIndexPage(file))) return file
-  })
-  followGitPage(
-    gitPage,
-    () => autoRefresh.value && paneVisible(pane) && git.ready.value && gitAccess(gitPage.value) === 'trusted',
-    () => pane.group.active?.refreshing ? 'refresh' : pane.pending ? 'open' : undefined,
-    git.readFailed,
-  )
-
   // Check trust before starting a server read. Layout changes can wait
   // until both pane dimensions have settled.
   watch(() => {

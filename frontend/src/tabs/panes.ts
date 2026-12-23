@@ -1,11 +1,9 @@
 import { computed, onScopeDispose, proxyRefs, shallowRef, useId, watch, type Ref } from 'vue'
 import { useI18n } from 'vue-i18n'
 
-import { checkDiskFile } from '../api/download'
 import { readFile } from '../api/file'
 import { readBlob, readDiff, readIndex } from '../api/git'
 import { onLoginDismissed, session } from '../auth/session'
-import { reportConnectionFailure } from '../connection'
 import type { Location } from '../files/directory'
 import { newReview, type ReviewFilter } from '../git/reviewOrder'
 import { useNotices } from '../notices'
@@ -15,8 +13,6 @@ import {
   fileError, tabLabel, type DiffBookmark, type DiffPage, type DiffTarget, type Expansion,
   type ReadingPage, type Source, type SourceVersion,
 } from '../reader/reader'
-import { waitForIdle, watchTarget } from '../updates'
-import { applyFileRefresh } from './refresh'
 import { tabKey, useTabGroups, type CloseTabs, type ReadingTab, type SavedTab, type TabGroup } from './tabs'
 
 export const tabLimit = preference('porthole.reader.tabLimit', saved => {
@@ -107,54 +103,6 @@ export function useReadingPanes(
       notices.close(navigationKey)
     }
     onScopeDispose(cancel)
-
-    function watchFile(file: Source) {
-      const target = { kind: 'file' as const, root: file.root ?? root, path: file.path }
-      const key = tabKey(file)
-      const busy = () => !!group.active?.refreshing || (!!pending.value && tabKey(pending.value) === key)
-      return watchTarget(target, async (event, signal) => {
-        if (event.type === 'error') {
-          file.refreshError = 'invalidPath'
-          return
-        }
-        let retried = false
-        while (!signal.aborted) {
-          if (busy()) {
-            await waitForIdle(busy, signal)
-            continue
-          }
-          // Revalidate on subscribe and reconnect. A write notification can be
-          // the only evidence of an equal-length edit within one timestamp tick.
-          if (event.type === 'changed') file.changed = true
-          const cached = file.content
-          const tag = cached && 'etag' in cached ? cached.etag : undefined
-          let superseded = false
-          const stop = watch(busy, () => { superseded = true }, { once: true })
-          const result = await (file.paused
-            ? checkDiskFile(target, signal)
-            : readFile(target, signal, file.changed ? undefined : tag)).finally(stop)
-          if (signal.aborted) return
-          if (result === 'unauthenticated') return session.expire()
-          // The user read can itself be cancelled without leaving this tab.
-          if (superseded) continue
-          const offline = result === 'connection' || result === 'unavailable'
-          if (!retried && (offline || result === 'changed')) {
-            retried = true
-            if (offline) reportConnectionFailure()
-            await new Promise(resolve => setTimeout(resolve, offline ? 2000 : 250))
-            continue
-          }
-          if (typeof result === 'object' && 'url' in result) {
-            if (result.etag !== tag) file.changed = true
-            if (file.refreshError !== 'tooLarge' && file.refreshError !== 'binary' && file.refreshError !== 'encoding') {
-              file.refreshError = undefined
-            }
-            return
-          }
-          return applyFileRefresh(file, result)
-        }
-      })
-    }
 
     function open(request: OpenFile | OpenOriginal | OpenDiff) {
       const current = pending.value
@@ -416,7 +364,7 @@ export function useReadingPanes(
 
     return proxyRefs({
       index, group, pending, opening, recentFailure,
-      open, watchFile, denyGit, cancel, cancelOpening, cancelRecent, cancelNavigation,
+      open, denyGit, cancel, cancelOpening, cancelRecent, cancelNavigation,
     })
   }
 

@@ -266,13 +266,17 @@ func (q *query) beforeUnstaged(commit string, c change, staged map[string]change
 			return object{}, nil // The renamed file already owns this HEAD entry.
 		}
 	}
-	entry, err := q.git("--literal-pathspecs", "ls-tree", "-z", commit, "--", c.Path)
+	return q.commitEntry(commit, c.Path)
+}
+
+func (q *query) commitEntry(commit, path string) (object, error) {
+	entry, err := q.git("--literal-pathspecs", "ls-tree", "-z", commit, "--", path)
 	if err != nil || entry == "" {
 		return object{}, err
 	}
-	meta, _, _ := strings.Cut(entry, "\t")
+	meta, found, _ := strings.Cut(entry, "\t")
 	fields := strings.Fields(meta)
-	if len(fields) != 3 {
+	if len(fields) != 3 || found != path+"\x00" {
 		return object{}, errMetadata
 	}
 	if fields[1] != "blob" {
@@ -388,6 +392,22 @@ func (s *statusQuery) resolveComparison(commit, scope, path string) (comparison,
 		if err != nil {
 			return comparison{}, err
 		}
+	}
+
+	// The index already supplies the old side. Offering the HEAD original
+	// only requires a match at this path, even after a staged rename.
+	if single && scope == "unstaged" && unstaged.Unstaged == "M" {
+		old := objectSide("index", path, unstaged.before)
+		if commit != "" {
+			entry, err := s.commitEntry(commit, path)
+			if err != nil {
+				return comparison{}, err
+			}
+			if entry == unstaged.before {
+				old.Commit = commit
+			}
+		}
+		return comparison{Old: old, New: diffSide{Source: "worktree", Path: path}}, nil
 	}
 
 	// For a second rename the index path is known only after the full pass.
