@@ -5,9 +5,10 @@ import {
 import { computed } from 'vue'
 import { useI18n } from 'vue-i18n'
 
+import { canPause } from '../reader/reader'
 import type { CloseTabs, ReadingTab } from './tabs'
 
-const props = defineProps<{ tabs: ReadingTab[]; tab: ReadingTab; vertical?: boolean }>()
+const props = defineProps<{ tabs: ReadingTab[]; tab: ReadingTab; vertical?: boolean; trusted?: boolean }>()
 const emit = defineEmits<{
   dismiss: []
   split: [tab: ReadingTab]
@@ -20,7 +21,7 @@ const { t } = useI18n()
 const index = computed(() => props.tabs.indexOf(props.tab))
 const file = computed(() => {
   const { source } = props.tab
-  if (!source.scope && !source.version && source.content) return source
+  if (source.content && (source.scope || !source.version)) return source
 })
 </script>
 
@@ -29,10 +30,10 @@ const file = computed(() => {
     <button @click="emit('split', tab)"><Columns2 :size="17" />{{ t('workspace.openInOtherPane') }}</button>
     <template v-if="file">
       <hr>
-      <button :disabled="tab.refreshing" @click="emit('refresh', tab)">
-        <RefreshCw :size="17" />{{ t('reader.refresh') }}
+      <button :disabled="tab.refreshing || (!!file.scope && !trusted)" @click="emit('refresh', tab)">
+        <RefreshCw :size="17" />{{ t(file.scope ? 'git.diff.refresh' : 'reader.refresh') }}
       </button>
-      <button v-if="file.content && 'text' in file.content" :disabled="tab.refreshing" @click="file.paused = !file.paused">
+      <button v-if="canPause(file)" :disabled="tab.refreshing" @click="file.paused = !file.paused">
         <component :is="file.paused ? Play : Pause" :size="17" />{{ t(file.paused ? 'tabs.resume' : 'tabs.pause') }}
       </button>
       <hr>

@@ -2,12 +2,9 @@ import { computed, ref, shallowReactive, shallowRef, watch, type Ref } from 'vue
 
 import { readStatus, type Repository } from '../api/git'
 import { lastStatus, session } from '../auth/session'
-import { foreground, reportConnectionFailure } from '../connection'
+import { foreground } from '../connection'
+import { pollGit } from './refresh'
 import { addChanges, changeCount, newStatus, type ChangeCount, type WorkspaceStatus } from './status'
-
-function refreshDelay(base: number, elapsed: number) {
-  return Math.max(base, Math.min(20_000, elapsed * 50), elapsed * 2)
-}
 
 export function useWorkspaceStatus(
   selected: Ref<Repository | undefined>,
@@ -95,30 +92,11 @@ export function useWorkspaceStatus(
     })
     watch([interval, reading], ([base, busy], [oldBase, wasBusy], cleanup) => {
       if (!base || busy) return
-      const controller = new AbortController()
-      let timer: number | undefined
-      cleanup(() => {
-        controller.abort()
-        window.clearTimeout(timer)
-      })
-
-      const schedule = (allowRetry: boolean) => {
-        if (error.value && !['connection', 'unavailable', 'timeout', 'busy', 'readFailed'].includes(error.value)) return
-        // After one retry, keep polling slowly until a complete response arrives.
-        const minimum = error.value && !allowRetry ? 60_000 : base
-        timer = window.setTimeout(check, refreshDelay(minimum, elapsed))
-      }
-
-      async function check() {
-        const wasHealthy = !error.value
-        await read(controller.signal, true)
-        if (controller.signal.aborted) return
-        if (error.value === 'connection' || error.value === 'unavailable') reportConnectionFailure()
-        schedule(wasHealthy)
-      }
-
-      if (wasBusy || (oldBase && base > oldBase)) schedule(wasBusy)
-      else void check()
+      const previous = wasBusy || (oldBase && base > oldBase) ? { elapsedMs: elapsed, error: error.value } : undefined
+      cleanup(pollGit(base, previous, async signal => {
+        await read(signal, true)
+        return { elapsedMs: elapsed, error: error.value }
+      }))
     }, { flush: 'post' }) // Let a manual refresh finish discovery and start reading first.
   }
 

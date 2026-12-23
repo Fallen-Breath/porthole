@@ -102,6 +102,18 @@
   box-shadow: 0 8px 28px rgb(0 13 40 / 14%), 0 1px 4px rgb(0 13 40 / 10%);
 }
 
+.tooltip {
+  z-index: 30;
+  padding: 4px 9px;
+  border-radius: 6px;
+  border: 1px solid var(--border);
+  box-shadow: 0 2px 7px rgb(0 13 40 / 15%);
+  background: var(--surface);
+  color: var(--ink);
+  font-size: 12px;
+  pointer-events: none;
+}
+
 .site-header .home-button:disabled { opacity: 1; }
 
 .brand {

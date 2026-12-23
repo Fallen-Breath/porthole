@@ -33,7 +33,7 @@ const { t } = useI18n()
 const editing = shallowRef<Favorite>()
 const managing = ref(false)
 const recentTitle = useTemplateRef('recentTitle')
-const { openedTime, times } = useRecentTime(() => !!props.recent.items?.length)
+const { relativeTime, times } = useRecentTime(() => !!props.recent.items?.length)
 
 function edit(item: Favorite) {
   emit('cancel')
@@ -127,7 +127,7 @@ function removeRecent(path: string) {
                        @open="emit('open', $event)" @cancel="emit('cancel')">
             <template #time>
               <time :datetime="new Date(item.openedAt).toISOString()" :title="times.full.format(item.openedAt)">
-                {{ openedTime(item.openedAt) }}
+                {{ relativeTime(item.openedAt) }}
               </time>
             </template>
             <FavoriteStar :favorites="favorites" :path="item.path" />

@@ -1,5 +1,7 @@
 import { foldedRanges } from '@codemirror/language'
-import { ChangeSet, countColumn, EditorSelection, EditorState, Text, Transaction, type ChangeSpec } from '@codemirror/state'
+import {
+  ChangeSet, countColumn, EditorSelection, EditorState, Text, Transaction, type ChangeSpec, type StateEffect,
+} from '@codemirror/state'
 import { BlockType, Decoration, drawSelection, EditorView, lineNumbers, ViewPlugin, type ViewUpdate } from '@codemirror/view'
 import { diffLines, type Change } from 'diff'
 
@@ -63,6 +65,33 @@ export function snapshotScroll(initial: EditorSnapshot, wrapWidth: number) {
 export function readingCenter(view: EditorView) {
   const { left, top, height } = view.scrollDOM.getBoundingClientRect()
   return view.posAtCoords({ x: left, y: top + Math.min(height, view.contentHeight) / 2 }, false)
+}
+
+export function restoreHorizontal(view: EditorView, center: number, left: number) {
+  if (view.lineWrapping || !left) return
+  // Apply the pending vertical jump before restoring the horizontal offset.
+  view.coordsAtPos(center)
+  view.scrollDOM.scrollLeft = left
+}
+
+export function updateDocument(view: EditorView, doc: Text, effects: StateEffect<unknown>[] = []) {
+  const mapped = mapReadingPosition(view.state.doc.toString(), doc, {
+    center: readingCenter(view), selection: view.state.selection, scrollLeft: view.scrollDOM.scrollLeft,
+  })
+  if (!mapped) {
+    // A Diff's line numbers and original line endings can change independently of its displayed text.
+    if (effects.length) view.dispatch({ effects })
+    return false
+  }
+  const { changes, selection, center, scrollLeft } = mapped
+  view.dispatch({
+    changes,
+    // Explicitly setting the cursor inside a fold would open it, even for unrelated edits.
+    selection: selection.eq(view.state.selection.map(changes)) ? undefined : selection,
+    effects: [...effects, EditorView.scrollIntoView(center, { y: 'center' })],
+  })
+  restoreHorizontal(view, center, scrollLeft)
+  return true
 }
 
 export function readingPosition(view: EditorView, source: ReturnType<typeof sourceDocument>) {

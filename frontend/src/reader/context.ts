@@ -54,17 +54,17 @@ function restoreContext(lines: string[], ranges: DiffBookmark['shown']): DiffCon
   return { lines, shown }
 }
 
-// Revisiting a bookmark opens a new view. Missing lines can arrive after
-// the user has started reading, so fill them into that same page below.
+// A history visit changes the view within this tab, not the page being refreshed.
 export function restoreBookmark(page: DiffPage, saved?: DiffBookmark) {
-  if (!saved) return { page, changed: false }
+  if (!saved) return { changed: false }
   const changed = !sameSides(saved, page.content)
   const position = changed && saved.position ? { ...saved.position, side: undefined } : saved.position
   const shown = hasContext(page.content) && (saved.shown === 'all' || saved.old.id === page.content.old.id)
     ? saved.shown : undefined
-  const context = page.context && restoreContext(page.context.lines, shown)
-  const missing = shown && !context ? { ...saved, position } : undefined
-  return { page: { ...page, context, position }, changed, missing }
+  page.position = position
+  if (page.context) page.context = restoreContext(page.context.lines, shown)
+  const missing = shown && !page.context ? { ...saved, position } : undefined
+  return { changed, missing }
 }
 
 export function fillContext(page: DiffPage, text: string, request: { range: Expansion } | { bookmark: DiffBookmark }) {
@@ -103,8 +103,11 @@ export function refreshDiff(page: DiffPage, result: Comparison, text?: string) {
   if (!reusePatch(page, result)) {
     page.context = refreshContext(page, result, text)
     page.content = result
-    page.position = undefined
+    // An inactive tab has no mounted editor to map its selection. Its source
+    // coordinates still locate nearby lines, but the editor offsets are stale.
+    if (page.position) page.position = { ...page.position, editor: undefined, side: undefined }
   }
+  page.changed = false
   page.refreshError = undefined
 }
 

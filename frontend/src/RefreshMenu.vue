@@ -3,10 +3,17 @@ import { Pause, Play, RefreshCw } from '@lucide/vue'
 import { PopoverClose, PopoverPortal } from 'reka-ui'
 import { useI18n } from 'vue-i18n'
 
+import RefreshTime from './RefreshTime.vue'
 import { PopoverContent } from './overlays'
 import { autoRefresh } from './preferences'
 
-withDefaults(defineProps<{ label: string; busy?: boolean; paused?: boolean }>(), { paused: undefined })
+withDefaults(defineProps<{
+  label: string
+  busy?: boolean
+  disabled?: boolean
+  paused?: boolean
+  updated?: number
+}>(), { paused: undefined })
 const emit = defineEmits<{ refresh: []; togglePause: [] }>()
 const { t } = useI18n()
 </script>
@@ -15,13 +22,15 @@ const { t } = useI18n()
   <PopoverPortal>
     <PopoverContent class="workspace-popover refresh-menu density-aware" align="end" :side-offset="5"
                     :collision-padding="8" :aria-label="t('workspace.refreshOptions')">
-      <PopoverClose class="action" :disabled="busy" @click="emit('refresh')">
+      <PopoverClose class="action" :disabled="busy || disabled" @click="emit('refresh')">
         <RefreshCw :size="17" />{{ label }}
       </PopoverClose>
       <PopoverClose v-if="paused !== undefined" class="action" :disabled="busy" @click="emit('togglePause')">
         <component :is="paused ? Play : Pause" :size="17" />{{ t(paused ? 'reader.resume' : 'reader.pause') }}
       </PopoverClose>
-      <slot />
+      <div v-if="updated" class="px-2.5 pb-1">
+        <RefreshTime :updated="updated" />
+      </div>
       <hr>
       <label>
         {{ t('workspace.autoRefresh') }}

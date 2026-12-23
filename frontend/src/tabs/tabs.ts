@@ -56,7 +56,7 @@ export function useTabGroups(tabLimit: Ref<number>, saved?: SavedTab[][]) {
       let latest: ReadingTab | undefined
       for (const tab of tabs.value) {
         if (tab.id === id) return tab
-        if (!tab.source.scope && tab.source.paused) continue
+        if (tab.source.paused) continue
         if (tabKey(tab.source) === key && (!latest || tab.lastUsed > latest.lastUsed)) latest = tab
       }
       return latest
@@ -82,9 +82,10 @@ export function useTabGroups(tabLimit: Ref<number>, saved?: SavedTab[][]) {
 
     function show(file: ReadingPage) {
       const source = shallowReactive(file)
-      const tab = !source.scope && source.paused ? undefined : find(tabKey(source))
+      const tab = source.paused ? undefined : find(tabKey(source))
       if (tab) {
         tab.source = source
+        tab.loadError = undefined
         activate(tab)
       } else {
         tabs.value = [...tabs.value, shallowReactive({ id: Symbol(), source, pinned: false, lastUsed: ++sequence })]

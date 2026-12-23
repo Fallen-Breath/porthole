@@ -10,8 +10,8 @@ import { onBeforeUnmount, onMounted, useTemplateRef, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
 
 import {
-  indentation, jumpTo, mapReadingPosition, numberGutter, readingCenter, readingPosition, readOnly, revisit,
-  snapshotScroll, viewPosition, type InitialPosition, type sourceDocument, type ViewPosition,
+  indentation, jumpTo, numberGutter, readingPosition, readOnly, restoreHorizontal, revisit,
+  snapshotScroll, updateDocument, viewPosition, type InitialPosition, type sourceDocument, type ViewPosition,
 } from './editor'
 import type { ReadingTarget } from './reader'
 import { highlighting } from './syntax'
@@ -79,30 +79,11 @@ function navigate(target?: ReadingTarget) {
   target.arrived(viewPosition(view, props.source))
 }
 
-function restoreHorizontal(center: number, left: number) {
-  if (view.lineWrapping || !left) return
-  // Apply the pending vertical jump before restoring the horizontal offset.
-  view.coordsAtPos(center)
-  view.scrollDOM.scrollLeft = left
-}
-
 function refresh(source: typeof props.source) {
-  const mapped = mapReadingPosition(view.state.doc.toString(), source.doc, {
-    center: readingCenter(view), selection: view.state.selection, scrollLeft: view.scrollDOM.scrollLeft,
-  })
-  if (!mapped) {
+  if (!updateDocument(view, source.doc)) {
     // A change to line endings can affect the selection count without changing the editor document.
     emit('position', ...source.cursorPosition(view.state))
-    return
   }
-  const { changes, selection, center, scrollLeft } = mapped
-  view.dispatch({
-    changes,
-    // Explicitly setting the cursor inside a fold would open it, even for unrelated edits.
-    selection: selection.eq(view.state.selection.map(changes)) ? undefined : selection,
-    effects: EditorView.scrollIntoView(center, { y: 'center' }),
-  })
-  restoreHorizontal(center, scrollLeft)
 }
 
 onMounted(() => {
@@ -144,7 +125,7 @@ onMounted(() => {
     ],
   })
   if (props.viewport && !props.target?.position) revisit(view, props.viewport)
-  if (initial && !('scroll' in initial)) restoreHorizontal(initial.center, initial.scrollLeft)
+  if (initial && !('scroll' in initial)) restoreHorizontal(view, initial.center, initial.scrollLeft)
   emit('position', ...props.source.cursorPosition(view.state))
   watch(() => props.source, refresh)
   watch(() => props.target, navigate, { immediate: true })

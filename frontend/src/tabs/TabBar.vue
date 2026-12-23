@@ -42,7 +42,7 @@ const labels = computed(() => {
     const missing = !tab.source.scope && tab.source.refreshError === 'notFound'
     return {
       tab, missing, name: displayPath(parts.at(-1)!), scope, directory: displayPath(directory),
-      path: [displayPath(path), scope, !tab.source.scope && tab.source.paused && t('reader.paused')].filter(Boolean).join(' '),
+      path: [displayPath(path), scope, tab.source.paused && t('reader.paused')].filter(Boolean).join(' '),
     }
   })
 })
@@ -145,7 +145,7 @@ function drop(event: DragEvent) {
         <span>
           <span class="name">
             <bdi :class="{ 'line-through': missing }">{{ name }}</bdi>
-            <Pause v-if="!tab.source.scope && tab.source.paused" class="shrink-0" :size="13" />
+            <Pause v-if="tab.source.paused" class="shrink-0" :size="13" />
             <span v-if="scope" class="diff-scope">{{ scope }}</span>
           </span>
           <bdi v-if="directory" class="directory">{{ directory }}</bdi>

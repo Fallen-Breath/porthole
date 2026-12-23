@@ -9,7 +9,7 @@ defineProps<{ tab: ReadingTab; size: number }>()
 
 <template>
   <LoaderCircle v-if="tab.refreshing" class="animate-spin" :size="size" />
-  <TriangleAlert v-else-if="!tab.source.scope && tab.source.refreshError" class="text-(--warning)" :size="size" />
+  <TriangleAlert v-else-if="tab.source.content && tab.source.refreshError" class="text-(--warning)" :size="size" />
   <Check v-else-if="tab.refreshConfirmation" class="text-(--accent)" :size="size" />
   <component v-else :is="tab.pinned ? Pin : tab.source.scope ? FileDiff : fileIcon(tab.source.path)"
              :class="{ pin: tab.pinned }" :size="size" />

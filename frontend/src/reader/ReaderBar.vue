@@ -12,7 +12,7 @@ import { actionAnchor, formatSize, modifiedDate } from '../files/display'
 import { diffLink } from '../router/links'
 import DiffSources from './DiffSources.vue'
 import ReaderInfo from './ReaderInfo.vue'
-import { sideMode, sideSource, tabLabel, versionLabel, type ReadingPage, type SourceChoice } from './reader'
+import { canPause, sideMode, sideSource, tabLabel, versionLabel, type ReadingPage, type SourceChoice } from './reader'
 
 const props = defineProps<{
   root: string
@@ -61,20 +61,18 @@ const refreshLabel = computed(() => t(props.source.scope ? 'git.diff.refresh' : 
   <footer class="tools density-aware" :class="{ comparison: diff }">
     <slot :filename="name" />
     <span v-if="$slots.default" class="separator" aria-hidden="true" />
-    <PopoverRoot v-if="file && !file.version && file.content" :key="String(wide)">
+    <PopoverRoot v-if="source.content && !file?.version" :key="String(wide)">
       <PopoverTrigger class="toolbar-button refresh" :title="t('workspace.refreshOptions')"
                       :aria-label="t('workspace.refreshOptions')" :aria-busy="refreshing">
         <Check v-if="refreshed" class="text-(--accent)" :size="17" />
         <RefreshCw v-else :class="{ 'animate-spin': refreshing }" :size="17" />
       </PopoverTrigger>
-      <RefreshMenu :label="refreshLabel" :busy="refreshing" :paused="'text' in file.content ? !!file.paused : undefined"
+      <RefreshMenu :label="refreshLabel" :busy="refreshing" :disabled="!!diff && access !== 'trusted'"
+                   :paused="canPause(source) ? !!source.paused : undefined" :updated="source.scope ? source.updated : undefined"
                    @refresh="emit('refresh')" @toggle-pause="emit('togglePause')" />
     </PopoverRoot>
-    <button v-else class="toolbar-button refresh" :title="refreshLabel" :aria-label="refreshLabel"
-            :aria-busy="refreshing" :disabled="!diff || access !== 'trusted'"
-            :aria-disabled="refreshing || undefined" @click="emit('refresh')">
-      <Check v-if="refreshed" class="text-(--accent)" :size="17" />
-      <RefreshCw v-else :class="{ 'animate-spin': refreshing }" :size="17" />
+    <button v-else class="toolbar-button refresh" :title="refreshLabel" :aria-label="refreshLabel" disabled>
+      <RefreshCw :size="17" />
     </button>
     <ReaderInfo :wide="wide" :name="name" :directory="directory" :disabled="!source.content">
       <template v-if="diff">
@@ -113,7 +111,7 @@ const refreshLabel = computed(() => t(props.source.scope ? 'git.diff.refresh' : 
   </footer>
 
   <FileActions v-if="actions" :location="actionLocation" :version="version" :item="file?.item"
-               :size="file?.content?.size" :paused="file?.paused" can-split :position="position"
+               :size="file?.content?.size" :paused="source.paused" can-split :position="position"
                :anchor="actions.anchor" @close="actions = undefined" @split="emit('split')">
     <DiffSources v-if="diff && access === 'trusted'" :diff="diff" @open="actions = undefined; emit('open', $event)" />
   </FileActions>

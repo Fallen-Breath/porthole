@@ -13,7 +13,7 @@ import { useNotices } from '../notices'
 import DiffSources from './DiffSources.vue'
 import { expand, hasContext, samePatch } from './context'
 import { contextChanges, diffDocument, diffPath } from './diff'
-import { editorSnapshot, mapReadingPosition, readOnly, snapshotScroll } from './editor'
+import { editorSnapshot, readOnly, restoreHorizontal, snapshotScroll, updateDocument } from './editor'
 import { diffWrap, sideMode, sideSource, type DiffPage, type DiffPoint, type Expansion, type SourceChoice } from './reader'
 import { detectLanguage, highlighting } from './syntax'
 import './editor.css'
@@ -21,8 +21,9 @@ import './editor.css'
 const props = defineProps<{
   page: DiffPage
   access?: Repository['access']
+  refreshing: boolean
 }>()
-const emit = defineEmits<{ expand: [range: Expansion]; refresh: []; open: [choice: SourceChoice] }>()
+const emit = defineEmits<{ expand: [range: Expansion]; open: [choice: SourceChoice] }>()
 const { t, locale } = useI18n()
 const notices = useNotices()
 const host = useTemplateRef('host')
@@ -43,12 +44,13 @@ const summary = computed(() => {
 
 let view: EditorView | undefined
 let patch: ReturnType<typeof diffDocument>
+let syntax: ReturnType<typeof detectLanguage>
 const labels = new Compartment()
 const wrapping = new Compartment()
 const language = new Compartment()
 const destination = new Compartment()
 const content = new Compartment()
-const expandable = computed(() => hasContext(diff.value))
+const expandable = computed(() => hasContext(diff.value) && !props.refreshing)
 const full = ref(false)
 type Row = typeof patch.rows[number]
 const menu = shallowRef<{ row: Row; side: SourceChoice['side']; anchor?: DOMRect }>()
@@ -136,7 +138,7 @@ function translations() {
     patch.notes({
       expand: count => t('git.diff.expand', count),
       above: t('git.diff.above'), below: t('git.diff.below'),
-      disabled: props.access !== 'trusted', show,
+      disabled: props.access !== 'trusted' || props.refreshing, show,
     }, t('git.diff.noNewline')),
   ]
 }
@@ -164,7 +166,7 @@ function offset(point: DiffPoint) {
 
 defineExpose({ page: computed(() => props.page), snapshot, expandable, full, show, collapse })
 
-async function open(refresh = false) {
+function open(refresh = false) {
   menu.value = undefined
   const parent = host.value
   if (!parent) {
@@ -179,24 +181,21 @@ async function open(refresh = false) {
   patch = diffDocument(page.content, page.context, choose)
   selectedSide = initial?.side
   full.value = !patch.gaps.length
-  const cursor = initial && offset(initial.cursor)
-  let selection = initial?.editor?.selection ?? (cursor === undefined ? undefined : { anchor: cursor })
-  let scrollTo = initial?.editor ? snapshotScroll(initial.editor, diffWrap.value ? parent.clientWidth : 0)
-    : initial && EditorView.scrollIntoView(offset(initial.top), { y: 'start', yMargin: 0 })
-  let left = initial?.left ?? 0
-  if (refresh && view) {
-    const box = view.scrollDOM.getBoundingClientRect()
-    const position = mapReadingPosition(view.state.doc.toString(), patch.doc, {
-      selection: view.state.selection, scrollLeft: view.scrollDOM.scrollLeft,
-      center: view.posAtCoords({ x: box.left, y: box.top + Math.min(box.height, view.contentHeight) / 2 }, false),
-    })
-    selection = position?.selection ?? view.state.selection
-    scrollTo = position ? EditorView.scrollIntoView(position.center, { y: 'center' }) : view.scrollSnapshot()
-    left = position?.scrollLeft ?? 0
-  }
-  view?.destroy()
   if (patch.limitedTabs) notices.show('tabs', { message: 'reader.narrowTabs' })
-  const syntax = detectLanguage(page.path, patch.doc.line(1).text)
+  const previous = syntax
+  syntax = detectLanguage(page.path, patch.doc.line(1).text)
+  if (refresh && view) {
+    const effects = [content.reconfigure(patch.extensions), labels.reconfigure(translations()), destination.reconfigure([])]
+    if (syntax !== previous) effects.push(language.reconfigure(syntax?.support?.language ?? []))
+    updateDocument(view, patch.doc, effects)
+    if (syntax !== previous) void loadSyntax(view, syntax)
+    return
+  }
+  const cursor = initial && offset(initial.cursor)
+  const selection = initial?.editor?.selection ?? (cursor === undefined ? undefined : { anchor: cursor })
+  const scrollTo = initial?.editor ? snapshotScroll(initial.editor, diffWrap.value ? parent.clientWidth : 0)
+    : initial && EditorView.scrollIntoView(offset(initial.top), { y: 'start', yMargin: 0 })
+  view?.destroy()
   const editor: EditorView = new EditorView({
     parent, doc: patch.doc, selection, scrollTo,
     extensions: [
@@ -214,27 +213,30 @@ async function open(refresh = false) {
     ],
   })
   view = editor
-  if (left && !diffWrap.value) {
-    editor.coordsAtPos(editor.state.selection.main.head)
-    editor.scrollDOM.scrollLeft = left
-  }
-  if (!syntax || syntax.support) return
+  if (initial?.left) restoreHorizontal(editor, editor.state.selection.main.head, initial.left)
+  void loadSyntax(editor, syntax)
+}
+
+async function loadSyntax(editor: EditorView, mode: typeof syntax) {
+  if (!mode || mode.support) return
   try {
-    const support = await syntax.load()
-    if (view === editor) editor.dispatch({ effects: language.reconfigure(support.language) })
+    const support = await mode.load()
+    if (view === editor && mode === syntax) editor.dispatch({ effects: language.reconfigure(support.language) })
   } catch {
-    if (view === editor) notices.show('syntax', { message: 'reader.error.syntax' })
+    if (view === editor && mode === syntax) notices.show('syntax', { message: 'reader.error.syntax' })
   }
 }
 
 onMounted(() => open())
-watch([() => props.page, diff, () => props.page.context], ([page, result, context], [previous, old, before]) => {
+const display = [() => props.page, diff, () => props.page.context, () => props.page.position] as const
+watch(display, ([page, result, context, position], [previous, old, before]) => {
   if (page !== previous) return open()
   if (!samePatch(result, old)) return open(true)
-  if (!view || context === before) return
   // A bookmark may point inside a gap. New input while loading the missing
   // lines takes priority over both the bookmark and the original viewport.
-  if (page.position && !interaction) return open()
+  const filling = !before && context
+  if (view && position && !(filling && interaction)) return open()
+  if (!view || context === before) return
   const cursor = view.state.selection.main
   const jumped = interaction === 'jump'
   const readingAt = jumped || (interaction && !cursor.empty) ? cursor.head : undefined
@@ -273,7 +275,7 @@ watch([() => props.page, diff, () => props.page.context], ([page, result, contex
 watch(diffWrap, wrap => {
   view?.dispatch({ effects: wrapping.reconfigure(wrap ? EditorView.lineWrapping : []) })
 })
-watch([locale, () => props.access], () => {
+watch([locale, () => props.access, () => props.refreshing], () => {
   menu.value = undefined
   if (!view) return
   const scroll = view.scrollSnapshot()
@@ -308,15 +310,6 @@ onBeforeUnmount(() => {
   </header>
   <p v-if="access && access !== 'trusted'" class="access" role="status">
     {{ t(access === 'untrusted' ? 'git.error.untrusted' : 'git.error.metadata') }}
-  </p>
-  <p v-else-if="page.refreshError" class="access" role="status">
-    <template v-if="page.refreshError === 'git.diff.originalUnavailable'">
-      {{ t(page.refreshError) }}
-      <button class="retry" @click="emit('refresh')">{{ t('common.refresh') }}</button>
-    </template>
-    <template v-else>
-      {{ page.refreshError === 'git.error.gone' ? t(page.refreshError) : t('reader.stale', { reason: t(page.refreshError) }) }}
-    </template>
   </p>
   <FileActionPanel v-if="menu" :name="page.path.split('/').at(-1)!" :anchor="menu.anchor" @close="menu = undefined">
     <DiffSources :diff="diff" :row="menu.row" :side="menu.side" @open="openSource" />

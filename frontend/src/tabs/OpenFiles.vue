@@ -27,11 +27,12 @@ const rows = computed(() => props.tabs.map(tab => {
   const path = displayPath(tabPath(source, props.root))
   const start = path.lastIndexOf('/') + 1
   const missing = !source.scope && source.refreshError === 'notFound'
-  const scope = !source.scope && source.paused ? t('reader.paused') : tabLabel(source, t)
+  const scope = [tabLabel(source, t), source.paused && t('reader.paused')].filter(Boolean).join(' ')
   let modified: string | undefined
-  if (!source.scope && source.paused && source.content && 'modified' in source.content &&
-      props.tabs.some(other => other !== tab && !other.source.scope && other.source.paused && tabKey(other.source) === tabKey(source))) {
-    modified = new Date(source.content.modified).toLocaleTimeString(locale.value)
+  if (source.paused && source.content &&
+      props.tabs.some(other => other !== tab && other.source.paused && tabKey(other.source) === tabKey(source))) {
+    const time = source.scope ? source.updated : 'modified' in source.content ? source.content.modified : undefined
+    if (time !== undefined) modified = new Date(time).toLocaleTimeString(locale.value)
   }
   return {
     tab, scope, modified, missing, directory: path.slice(0, start), name: path.slice(start),

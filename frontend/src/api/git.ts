@@ -222,6 +222,7 @@ interface DiffCheckResponse {
 export async function readDiff(
   { path, root }: Pick<Repository, 'path' | 'root'>, scope: DiffScope, file: string,
   signal: AbortSignal, { contextBase, knownVersion, checkOnly }: DiffOptions = {},
+  priority: RequestPriority = 'auto',
 ) {
   try {
     // Like file reads, a large patch may keep downloading beyond the metadata timeout.
@@ -230,7 +231,7 @@ export async function readDiff(
     if (knownVersion) params.set('knownVersion', knownVersion)
     if (checkOnly) params.set('checkOnly', '1')
     const response = await fetch('/api/git/diff?' + params, {
-      cache: 'no-store', redirect: 'manual', signal,
+      cache: 'no-store', redirect: 'manual', signal, priority,
     })
     if (response.status === 410) return 'gone'
     if (!response.ok) return await readError(response)

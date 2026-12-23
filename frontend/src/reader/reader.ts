@@ -46,6 +46,10 @@ export interface DiffTarget {
 export interface DiffPage extends DiffTarget {
   order?: ReviewOrder
   content: Comparison
+  updated: number
+  elapsedMs: number
+  paused?: boolean
+  changed?: boolean
   context?: DiffContext
   position?: DiffPosition & { editor?: EditorSnapshot }
   refreshError?: string
@@ -53,6 +57,7 @@ export interface DiffPage extends DiffTarget {
 
 export interface UnloadedDiff extends DiffTarget {
   content?: never
+  paused?: never
   filter?: ReviewFilter
   bookmark?: DiffBookmark
 }
@@ -74,6 +79,10 @@ export type Expansion = 'all' | { first: number; last: number }
 
 export type DiffTab = DiffPage | UnloadedDiff
 export type ReadingPage = Source | DiffTab
+
+export function canPause(page: ReadingPage) {
+  return page.scope ? !!page.content?.version : !page.version && !!page.content && 'text' in page.content
+}
 
 export function diffTarget(page: DiffTab) {
   const { root, repositoryPath, scope, path } = page

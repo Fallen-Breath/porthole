@@ -41,14 +41,13 @@ const props = defineProps<{
   target?: ReadingTarget
   root: string
   actualFolder: string
-  access?: Repository['access']
+  gitAccess: (page?: ReadingPage) => Repository['access'] | undefined
   group: TabGroup
   otherTabs: ReadingTab[]
   wide: boolean
   current: boolean
   split: boolean
   loading: boolean
-  refreshing: boolean
   tools: HTMLElement | null
 }>()
 const emit = defineEmits<{
@@ -67,11 +66,25 @@ const emit = defineEmits<{
 }>()
 const { t } = useI18n()
 const page = computed(() => props.group.active?.source)
+const access = computed(() => props.gitAccess(page.value))
+const refreshing = computed(() => !!props.group.active?.refreshing)
 const file = computed(() => page.value?.scope ? undefined : page.value)
 const content = computed(() => file.value?.content)
 const diff = computed(() => page.value?.scope && page.value.content ? page.value : undefined)
 const refreshed = computed(() => !!props.group.active?.refreshConfirmation &&
-  !props.refreshing && !file.value?.refreshError && !diff.value?.refreshError)
+  !refreshing.value && !file.value?.refreshError && !diff.value?.refreshError)
+const refreshError = computed(() => {
+  const error = file.value?.refreshError
+  if (error) return error === 'notFound' ? t('reader.error.notFound') : t('reader.stale', { reason: t(fileError(error)) })
+  const reason = diff.value?.refreshError
+  if (!reason || access.value !== 'trusted') return
+  if (reason === 'gone') return t('git.error.gone')
+  if (reason === 'originalUnavailable' || reason === 'tooLarge') return t('git.diff.' + reason)
+  // The access warning above the reader always reflects the current permission.
+  if (reason === 'untrusted') return t('common.refreshFailed')
+  const key = reason === 'readFailed' ? 'git.error.diffFailed' : 'git.error.' + reason
+  return t('reader.stale', { reason: t(key) })
+})
 const tabBar = useTemplateRef('tabBar')
 const reader = useTemplateRef('reader')
 const comparison = useTemplateRef('comparison')
@@ -126,7 +139,7 @@ watch(() => props.group.tabs, tabs => {
         <template v-if="group.active">
           <OpenFiles v-slot="{ tab, dismiss, close }" :root="actualFolder" :tabs="group.tabs" :active="group.active" :wide="wide"
                      @select="selectTab" @close="closeTab" @limit="emit('limit', $event)">
-            <TabActions :tabs="group.tabs" :tab="tab" vertical @dismiss="dismiss"
+            <TabActions :tabs="group.tabs" :tab="tab" :trusted="gitAccess(tab.source) === 'trusted'" vertical @dismiss="dismiss"
                         @split="close(); openInOtherPane($event)" @refresh="emit('refresh', $event)"
                         @pin="group.togglePin" @move="group.move" @close="closeTab" />
           </OpenFiles>
@@ -146,8 +159,9 @@ watch(() => props.group.tabs, tabs => {
         {{ t(access === 'untrusted' ? 'git.error.untrusted' : 'git.error.metadata') }}
       </div>
       <component v-if="diff && views" :is="views.DiffView" ref="comparison" :page="diff" :access="access"
+                 :refreshing="refreshing"
                  @open="choice => emit('open', diff!, choice)"
-                 @expand="range => emit('expand', diff!, range)" @refresh="emit('refresh', group.active!)" />
+                 @expand="range => emit('expand', diff!, range)" />
       <UnsupportedView v-else-if="content && 'error' in content" :location="{ root: page.root ?? root, path: page.path }"
                        :file="content" :target="target" />
       <component v-else-if="file && content && views" :is="views.SourceView" ref="reader"
@@ -166,20 +180,21 @@ watch(() => props.group.tabs, tabs => {
           {{ t(session.state === 'expired' ? 'auth.signInAgain' : 'common.retry') }}
         </button>
       </div>
-      <div v-if="file && content && (file.paused || file.refreshError)" class="refresh-status" role="status">
-        <span v-if="file.paused" class="paused"><Pause :size="13" />{{ t('reader.paused') }}</span>
-        <template v-if="file.refreshError">
-          <span>{{ file.refreshError === 'notFound' ? t('reader.error.notFound')
-            : t('reader.stale', { reason: t(fileError(file.refreshError)) }) }}</span>
-          <button class="retry" :disabled="refreshing" @click="emit('refresh', group.active!)">{{ t('common.retry') }}</button>
+      <div v-if="page.content && (page.paused || refreshError)" class="refresh-status" role="status">
+        <span v-if="page.paused" class="paused"><Pause :size="13" />{{ t('reader.paused') }}</span>
+        <template v-if="refreshError">
+          <span>{{ refreshError }}</span>
+          <button v-if="diff?.refreshError !== 'gone'" class="retry" :disabled="refreshing" @click="emit('refresh', group.active!)">
+            {{ t(diff?.refreshError === 'originalUnavailable' ? 'common.refresh' : 'common.retry') }}
+          </button>
         </template>
-        <span v-else-if="file.changed">{{ t('reader.changed') }}</span>
+        <span v-else-if="page.changed">{{ t(page.scope ? 'git.diff.changed' : 'reader.changed') }}</span>
       </div>
 
       <Teleport v-if="current && tools" :to="tools">
         <ReaderBar :root="root" :actual-folder="actualFolder" :source="page" :wide="wide" :position="reader?.cursor"
                    :access="access" :refreshing="refreshing" :refreshed="refreshed"
-                   @refresh="emit('refresh', group.active!)" @toggle-pause="file!.paused = !file!.paused"
+                   @refresh="emit('refresh', group.active!)" @toggle-pause="page.paused = !page.paused"
                    @locate="emit('locate', $event)" @open="emit('open', diff!, $event)"
                    @split="openInOtherPane(group.active!)">
           <template v-if="diff && views" #default>
@@ -200,7 +215,8 @@ watch(() => props.group.tabs, tabs => {
     </section>
     <FileActionPanel v-if="menu" :name="tabPath(menu.tab.source, actualFolder)" :label="tabLabel(menu.tab.source, t)"
                      :anchor="menu.anchor" @close="menu = undefined">
-      <TabActions :tabs="group.tabs" :tab="menu.tab" @dismiss="menu = undefined" @split="openInOtherPane"
+      <TabActions :tabs="group.tabs" :tab="menu.tab" :trusted="gitAccess(menu.tab.source) === 'trusted'"
+                  @dismiss="menu = undefined" @split="openInOtherPane"
                   @refresh="emit('refresh', $event)"
                   @pin="group.togglePin" @move="group.move" @close="closeTab" />
     </FileActionPanel>

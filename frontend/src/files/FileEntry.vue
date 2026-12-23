@@ -113,7 +113,7 @@ function contextMenu(event: MouseEvent, part = target.value) {
               <TriangleAlert v-else :size="16" />
             </TooltipTrigger>
             <TooltipPortal>
-              <TooltipContent class="entry-issue-hint" side="bottom" :side-offset="2" :collision-padding="6"
+              <TooltipContent class="tooltip" side="bottom" :side-offset="2" :collision-padding="6"
                               @escape-key-down.prevent="hintOpen = false">
                 {{ issue }}
               </TooltipContent>
@@ -271,18 +271,6 @@ function contextMenu(event: MouseEvent, part = target.value) {
   outline-width: 2px;
   outline-offset: -2px;
   border-radius: 6px;
-}
-
-:global(.entry-issue-hint) {
-  z-index: 30;
-  padding: 4px 9px;
-  border-radius: 6px;
-  border: 1px solid var(--border);
-  box-shadow: 0 2px 7px rgb(0 13 40 / 15%);
-  background: var(--surface);
-  color: var(--ink);
-  font-size: 12px;
-  pointer-events: none;
 }
 
 /* Keep the destination name visible even after a long run of ../ components. */

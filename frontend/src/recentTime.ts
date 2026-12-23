@@ -1,29 +1,28 @@
 import { computed, ref, watchEffect } from 'vue'
 import { useI18n } from 'vue-i18n'
 
+import { foreground } from './connection'
 import { modifiedDate } from './files/display'
 
-// Share one clock across all rows in a visible history list.
-export function useRecentTime(active: () => boolean) {
+// History rows share a minute clock. A single refresh time can tick at its own second boundaries.
+export function useRecentTime(active: () => boolean, secondsSince?: () => number) {
   const { t, locale } = useI18n()
   const now = ref(Date.now())
 
   watchEffect(onCleanup => {
-    if (!active()) return
-    const tick = () => { now.value = Date.now() }
-    let timer: number | undefined
-    function sync() {
-      clearInterval(timer)
-      if (document.hidden) return
-      tick()
-      timer = window.setInterval(tick, 60_000)
+    if (!active() || !foreground.value) return
+    const start = secondsSince?.()
+    let timer: number
+    function tick() {
+      const time = Date.now()
+      now.value = time
+      const age = start === undefined ? 0 : Math.max(0, time - start)
+      let step = 60_000
+      if (start !== undefined && age < 60_000) step = age < 10_000 ? 10_000 : 1000
+      timer = window.setTimeout(tick, step - (age % step))
     }
-    sync()
-    document.addEventListener('visibilitychange', sync)
-    onCleanup(() => {
-      clearInterval(timer)
-      document.removeEventListener('visibilitychange', sync)
-    })
+    tick()
+    onCleanup(() => window.clearTimeout(timer))
   })
 
   const times = computed(() => ({
@@ -45,16 +44,18 @@ export function useRecentTime(active: () => boolean) {
     }
   })
 
-  function openedTime(openedAt: number) {
-    const minutes = Math.floor((now.value - openedAt) / 60_000)
+  function relativeTime(timestamp: number) {
+    const seconds = Math.floor((now.value - timestamp) / 1000)
+    if (secondsSince && seconds >= 10 && seconds < 60) return t('recent.time.secondsAgo', { seconds })
+    const minutes = Math.floor(seconds / 60)
     if (minutes < 1) return t('recent.time.justNow')
     if (minutes < 60) return times.value.relative.format(-minutes, 'minute')
-    if (openedAt >= calendar.value.today) return times.value.relative.format(-Math.floor(minutes / 60), 'hour')
-    const time = times.value.clock.format(openedAt)
-    if (openedAt >= calendar.value.yesterday) return t('recent.time.yesterdayAt', { time })
-    if (new Date(openedAt).getFullYear() !== calendar.value.year) return modifiedDate.value.format(openedAt)
-    return t('recent.time.dateAtTime', { date: times.value.monthDay.format(openedAt), time })
+    if (timestamp >= calendar.value.today) return times.value.relative.format(-Math.floor(minutes / 60), 'hour')
+    const time = times.value.clock.format(timestamp)
+    if (timestamp >= calendar.value.yesterday) return t('recent.time.yesterdayAt', { time })
+    if (new Date(timestamp).getFullYear() !== calendar.value.year) return modifiedDate.value.format(timestamp)
+    return t('recent.time.dateAtTime', { date: times.value.monthDay.format(timestamp), time })
   }
 
-  return { openedTime, times }
+  return { relativeTime, times }
 }

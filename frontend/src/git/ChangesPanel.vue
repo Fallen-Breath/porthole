@@ -7,10 +7,10 @@ import { computed, ref, shallowRef, useTemplateRef, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
 
 import RefreshMenu from '../RefreshMenu.vue'
+import RefreshTime from '../RefreshTime.vue'
 import type { Head, Repository, TrustStatus } from '../api/git'
 import { session } from '../auth/session'
 import { displayPath } from '../files/directory'
-import { modifiedDate } from '../files/display'
 import ChangeList from './ChangeList.vue'
 import type { ListSnapshot } from './changeRows'
 import OwnershipDialog from './OwnershipDialog.vue'
@@ -25,7 +25,7 @@ const props = defineProps<{
   initial?: { root: string; list?: ListSnapshot }
 }>()
 const emit = defineEmits<{ open: [repository: Repository, target: ChangeTarget] }>()
-const { t, locale } = useI18n()
+const { t } = useI18n()
 const {
   actualFolder, repositories, parent, select, selected, scanning, discoveryError, incomplete, refresh, refreshing,
   directories, saved, trustError, retryLookup, workspace,
@@ -142,11 +142,7 @@ function closeDialog(repo?: Repository) {
           <RefreshCw :size="17" :class="{ 'animate-spin': refreshing }" />
         </PopoverTrigger>
         <RefreshMenu :label="t(current && !choosing ? 'git.refresh' : 'git.refreshRepositories')"
-                     :busy="refreshing" @refresh="refresh">
-          <p v-if="status?.updated && !choosing" class="px-2.5 pb-1 text-[13px] text-(--muted)">
-            {{ t('git.updated', { time: new Date(status.updated).toLocaleTimeString(locale) }) }}
-          </p>
-        </RefreshMenu>
+                     :busy="refreshing" :updated="choosing ? undefined : status?.updated" @refresh="refresh" />
       </PopoverRoot>
       <button class="toolbar-button shrink-0" @click="dialog = {}">{{ t('git.directories') }}</button>
     </header>
@@ -167,8 +163,8 @@ function closeDialog(repo?: Repository) {
           <button v-if="current.access === 'trusted' && statusError === 'ownership'"
                   @click="exception = current">{{ t('git.exception.add') }}</button>
         </div>
-        <p v-if="status?.updated && stale" class="hint">
-          {{ t('git.updated', { time: modifiedDate.format(status.updated) }) }}
+        <p v-if="visible && status?.updated && stale" class="hint">
+          <RefreshTime :updated="status.updated" />
         </p>
       </template>
     </div>

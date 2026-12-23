@@ -19,7 +19,7 @@ const props = defineProps<{
 }>()
 const emit = defineEmits<{ open: [path: string, other?: boolean]; cancel: [path: string] }>()
 const { t } = useI18n()
-const { openedTime, times } = useRecentTime(() => props.visible && !!props.recent.items?.length)
+const { relativeTime, times } = useRecentTime(() => props.visible && !!props.recent.items?.length)
 
 function failure(path: string) {
   return props.failures.find(item => item.path === path)?.message
@@ -52,7 +52,7 @@ function remove(path: string) {
             </bdi>
             <small v-if="failure(item.path)" role="alert">{{ t(failure(item.path)!) }}</small>
             <time v-else :datetime="new Date(item.openedAt).toISOString()" :title="times.full.format(item.openedAt)">
-              {{ openedTime(item.openedAt) }}
+              {{ relativeTime(item.openedAt) }}
             </time>
           </span>
         </button>
