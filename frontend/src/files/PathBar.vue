@@ -8,7 +8,7 @@ import RefreshMenu from '../RefreshMenu.vue'
 import { scrollHorizontally } from '../scroll'
 import { childOf, displayPath, rootLocation, type Location } from './directory'
 
-const props = defineProps<{ location: Location; picker?: boolean; busy: boolean; tree?: boolean }>()
+const props = defineProps<{ location: Location; picker?: boolean; busy: boolean; tree?: boolean; watching?: boolean }>()
 const emit = defineEmits<{ navigate: [target: Location, action?: 'up' | 'refresh']; cancel: []; collapse: [] }>()
 const { t } = useI18n()
 const trail = useTemplateRef('trail')
@@ -85,7 +85,8 @@ watch([() => props.location.root, () => props.location.path], showCurrent, { flu
           <span v-if="busy"><X :size="17" /></span>
         </button>
       </PopoverTrigger>
-      <RefreshMenu v-if="!picker" :label="t('files.refresh')" @refresh="emit('navigate', location, 'refresh')" />
+      <RefreshMenu v-if="!picker" :label="t('files.refresh')" :watching="watching"
+                   @refresh="emit('navigate', location, 'refresh')" />
     </PopoverRoot>
     <slot />
   </div>

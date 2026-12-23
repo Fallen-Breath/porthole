@@ -12,8 +12,11 @@ withDefaults(defineProps<{
   busy?: boolean
   disabled?: boolean
   paused?: boolean
+  changeLabel?: string
+  changed?: boolean
+  watching?: boolean
   updated?: number
-}>(), { paused: undefined })
+}>(), { paused: undefined, watching: undefined })
 const emit = defineEmits<{ refresh: []; togglePause: [] }>()
 const { t } = useI18n()
 </script>
@@ -22,20 +25,27 @@ const { t } = useI18n()
   <PopoverPortal>
     <PopoverContent class="workspace-popover refresh-menu density-aware" align="end" :side-offset="5"
                     :collision-padding="8" :aria-label="t('workspace.refreshOptions')">
-      <PopoverClose class="action" :disabled="busy || disabled" @click="emit('refresh')">
-        <RefreshCw :size="17" />{{ label }}
-      </PopoverClose>
-      <div v-if="updated" class="px-2.5 pb-1">
-        <RefreshTime :updated="updated" />
+      <div class="refresh-row">
+        <PopoverClose class="action" :disabled="busy || disabled" @click="emit('refresh')">
+          <RefreshCw :size="17" />{{ label }}
+          <span v-if="watching !== undefined" class="watching" :class="{ invisible: !watching }">
+            {{ t('workspace.watching') }}
+          </span>
+        </PopoverClose>
+        <RefreshTime v-if="updated" :updated="updated" in-menu />
       </div>
       <hr>
       <label>
         {{ t('workspace.autoRefresh') }}
         <input v-model="autoRefresh" type="checkbox">
       </label>
-      <PopoverClose v-if="paused !== undefined" class="action" :disabled="busy || !autoRefresh" @click="emit('togglePause')">
-        <component :is="paused ? Play : Pause" :size="17" />{{ t(paused ? 'reader.resume' : 'reader.pause') }}
-      </PopoverClose>
+      <div v-if="paused !== undefined" class="refresh-row">
+        <PopoverClose class="action" :disabled="busy || !autoRefresh" @click="emit('togglePause')">
+          <component :is="paused ? Play : Pause" :size="17" />{{ t(paused ? 'reader.resume' : 'reader.pause') }}
+        </PopoverClose>
+        <!-- Keep the switch in place if a change arrives while the menu is open. -->
+        <span v-if="changeLabel" class="change" :class="{ invisible: !changed }">{{ changeLabel }}</span>
+      </div>
     </PopoverContent>
   </PopoverPortal>
 </template>
@@ -47,6 +57,33 @@ const { t } = useI18n()
   max-width: calc(100vw - 16px);
   overflow-y: auto;
   font-size: 14px;
+}
+
+.refresh-row { display: flex; }
+.refresh-row .action { flex: auto; }
+
+.watching {
+  margin-left: auto;
+  font-size: 13px;
+  color: var(--muted);
+}
+
+.change {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  padding-inline: 3px 10px;
+  font-size: 13px;
+  color: var(--warning);
+}
+
+.change::before {
+  content: '';
+  flex: none;
+  width: 5px;
+  height: 5px;
+  border-radius: 50%;
+  background: currentColor;
 }
 
 .action, label {

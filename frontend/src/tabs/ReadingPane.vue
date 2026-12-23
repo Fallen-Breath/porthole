@@ -1,5 +1,5 @@
 <script lang="ts">
-import { LoaderCircle, Pause } from '@lucide/vue'
+import { LoaderCircle } from '@lucide/vue'
 import { shallowRef } from 'vue'
 
 // Preload once for both panes. Undefined means loading, null means the page needs a reload.
@@ -29,7 +29,7 @@ import TextTools from '../reader/TextTools.vue'
 import UnsupportedView from '../reader/UnsupportedView.vue'
 import type { ViewPosition } from '../reader/editor'
 import {
-  fileError, tabLabel, tabPath, versionLabel, type DiffPage, type Expansion, type ReadingPage,
+  fileError, pausedChange, tabLabel, tabPath, versionLabel, type DiffPage, type Expansion, type ReadingPage,
   type ReadingTarget, type SourceChoice,
 } from '../reader/reader'
 import OpenFiles from './OpenFiles.vue'
@@ -188,16 +188,13 @@ watch(() => props.group.tabs, tabs => {
           {{ t(session.state === 'expired' ? 'auth.signInAgain' : 'common.retry') }}
         </button>
       </div>
-      <div v-if="page.content && (page.paused || refreshError)" class="refresh-status" role="status">
-        <span v-if="page.paused" class="paused"><Pause :size="13" />{{ t('reader.paused') }}</span>
-        <template v-if="refreshError">
-          <span>{{ refreshError }}</span>
-          <button v-if="page.refreshError !== 'gone'" class="retry" :disabled="refreshing" @click="emit('refresh', group.active!)">
-            {{ t(diff?.refreshError === 'originalUnavailable' ? 'common.refresh' : 'common.retry') }}
-          </button>
-        </template>
-        <span v-else-if="page.changed">{{ t(page.scope || page.version ? 'git.diff.changed' : 'reader.changed') }}</span>
+      <div v-if="page.content && refreshError" class="refresh-status" role="status">
+        <span>{{ refreshError }}</span>
+        <button v-if="page.refreshError !== 'gone'" class="retry" :disabled="refreshing" @click="emit('refresh', group.active!)">
+          {{ t(diff?.refreshError === 'originalUnavailable' ? 'common.refresh' : 'common.retry') }}
+        </button>
       </div>
+      <span v-else-if="page.paused" class="sr-only" role="status">{{ t('reader.paused') }} {{ pausedChange(page, t) }}</span>
 
       <Teleport v-if="current && tools" :to="tools">
         <ReaderBar :root="root" :actual-folder="actualFolder" :source="page" :wide="wide" :position="activeReader?.cursor"
@@ -269,14 +266,6 @@ watch(() => props.group.tabs, tabs => {
   border-top: 1px solid var(--border);
   font-size: 13px;
   color: var(--warning);
-}
-
-.paused {
-  display: inline-flex;
-  align-items: center;
-  gap: 5px;
-  flex: none;
-  color: var(--muted);
 }
 
 .pane-content {

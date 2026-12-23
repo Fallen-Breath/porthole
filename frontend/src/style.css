@@ -143,6 +143,12 @@ button:focus-visible {
   outline-offset: 2px;
 }
 
+/* Menu items can sit flush against the edge of a scrollable list. */
+.workspace-popover button:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: -2px;
+}
+
 .toolbar-button {
   display: inline-flex;
   justify-content: center;

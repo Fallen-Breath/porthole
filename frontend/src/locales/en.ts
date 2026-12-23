@@ -147,7 +147,7 @@ export default {
       previousHunk: 'Previous change',
       nextHunk: 'Next change',
       refresh: 'Refresh diff',
-      refreshIndex: 'Refresh file from index',
+      refreshIndex: 'Refresh from index',
       originalUnavailable: 'Original version unavailable',
       open: {
         head: 'Open file at HEAD',
@@ -157,7 +157,7 @@ export default {
       version: 'Version',
       line: 'Line {line}',
       updated: 'The diff has changed',
-      changed: 'New version available',
+      changed: 'New version',
       invalidLink: 'Invalid diff link',
       above: 'Expand lines above',
       below: 'Expand lines below',
@@ -285,6 +285,7 @@ export default {
 
   workspace: {
     refreshOptions: 'Refresh options',
+    watching: 'Watching',
     autoRefresh: 'Global auto-refresh',
     reading: 'Read',
     resumeReading: 'Resume reading',
@@ -409,8 +410,8 @@ export default {
     source: 'Source code',
     wrap: 'Word wrap',
     refresh: 'Refresh file',
-    pause: 'Pause this tab',
-    resume: 'Resume this tab',
+    pause: 'Pause tab',
+    resume: 'Resume tab',
     paused: 'Paused',
     changed: 'File changed',
     pausesEnded: 'Reloading the page ended all pauses',

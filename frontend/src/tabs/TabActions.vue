@@ -78,9 +78,8 @@ button {
 
 button svg { color: var(--muted); }
 hr { margin: 5px 10px; border-color: var(--border); }
-button:focus-visible { outline-offset: -2px; }
 
 @media (hover: hover) {
-  button:enabled:hover { color: var(--accent); background: var(--soft); }
+  .open-files button:enabled:hover { color: var(--accent); background: var(--soft); }
 }
 </style>

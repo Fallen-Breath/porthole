@@ -44,6 +44,7 @@ import { usePaneLayout } from './tabs/layout'
 import { useReadingPanes } from './tabs/panes'
 import { useTabRefresh } from './tabs/refresh'
 import { tabKey, tabsForReload, type CloseTabs, type ReadingTab, type SavedTab } from './tabs/tabs'
+import { isWatching } from './updates'
 import { saveOnHide, type WorkspaceSnapshot } from './workspaceStorage'
 
 const props = defineProps<{ initial: Directory; recent: FileHistory; arrival?: Arrival; saved?: WorkspaceSnapshot }>()
@@ -844,6 +845,7 @@ function followButton(event: MouseEvent, selector: string) {
         <div class="side-content">
           <div class="file-panel" :class="{ concealed: sidebar !== 'files' }">
             <PathBar :key="wide ? 'sidebar' : 'page'" :location="directory" :busy="reading.size > 0"
+                     :watching="isWatching({ kind: 'directory', root, path: listing.path })"
                      :tree="view === 'tree'" @collapse="fold('')" @navigate="browse" @cancel="cancel">
               <RefreshFailure v-if="listing.refreshError" :error="listing.refreshError" :root="!listing.path"
                               @retry="retryRefresh(listing.path)" />

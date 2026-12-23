@@ -193,11 +193,6 @@ bdi {
   direction: rtl;
 }
 
-a.action:focus-visible {
-  outline: 3px solid var(--accent);
-  outline-offset: 2px;
-}
-
 .manual {
   margin: 0 12px 6px;
   color: var(--muted);

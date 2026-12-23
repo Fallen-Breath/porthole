@@ -108,6 +108,18 @@ export function canPause(page: ReadingPage) {
   return page.scope ? !!page.content?.version : !page.version?.commit && !!page.content && 'text' in page.content
 }
 
+export function hasPausedChange(page: ReadingPage) {
+  return !!(page.paused && page.changed && !page.refreshError)
+}
+
+export function changeLabel(page: ReadingPage) {
+  return page.scope || page.version ? 'git.diff.changed' : 'reader.changed'
+}
+
+export function pausedChange(page: ReadingPage, t: (key: string) => string) {
+  if (hasPausedChange(page)) return t(changeLabel(page))
+}
+
 export function diffTarget(page: DiffTab) {
   const { root, repositoryPath, scope, path } = page
   const filter = page.content ? page.order?.filter : page.filter

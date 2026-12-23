@@ -285,6 +285,7 @@ export default {
 
   workspace: {
     refreshOptions: '刷新选项',
+    watching: '监听中',
     autoRefresh: '全局自动刷新',
     reading: '阅读',
     resumeReading: '继续阅读',

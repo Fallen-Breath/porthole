@@ -10,10 +10,12 @@ import FileActions from '../files/FileActions.vue'
 import { absolutePath, displayPath, relativePath } from '../files/directory'
 import { actionAnchor, formatSize, modifiedDate } from '../files/display'
 import { diffLink } from '../router/links'
+import { isWatching } from '../updates'
 import DiffSources from './DiffSources.vue'
 import ReaderInfo from './ReaderInfo.vue'
 import {
-  canPause, canRefresh, refreshLabel, sideMode, sideSource, tabLabel, versionLabel, type ReadingPage, type SourceChoice,
+  canPause, canRefresh, changeLabel, hasPausedChange, refreshLabel, sideMode, sideSource, tabLabel, versionLabel,
+  type ReadingPage, type SourceChoice,
 } from './reader'
 
 const props = defineProps<{
@@ -69,7 +71,10 @@ const actionLocation = computed(() => (diff.value || file.value?.version) && tre
         <RefreshCw v-else :class="{ 'animate-spin': refreshing }" :size="17" />
       </PopoverTrigger>
       <RefreshMenu :label="t(refreshLabel(source))" :busy="refreshing" :disabled="!!version && access !== 'trusted'"
-                   :paused="canPause(source) ? !!source.paused : undefined" :updated="source.content ? source.updated : undefined"
+                   :watching="version ? undefined : !source.paused && isWatching({ kind: 'file', ...location })"
+                   :paused="canPause(source) ? !!source.paused : undefined"
+                   :change-label="source.paused ? t(changeLabel(source)) : undefined" :changed="hasPausedChange(source)"
+                   :updated="source.content ? source.updated : undefined"
                    @refresh="emit('refresh')" @toggle-pause="emit('togglePause')" />
     </PopoverRoot>
     <button v-else class="toolbar-button refresh" :title="t(refreshLabel(source))" :aria-label="t(refreshLabel(source))" disabled>

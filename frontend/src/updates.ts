@@ -24,6 +24,14 @@ export const contentUpdatesUnavailable = computed(() =>
 )
 let reconnect: (() => void) | undefined
 
+function targetKey(target: UpdateTarget) {
+  return target.kind === 'trust' ? 'trust' : JSON.stringify([target.kind, target.root, target.path])
+}
+
+export function isWatching(target: UpdateTarget) {
+  return entries.get(targetKey(target))?.confirmation?.type === 'ready'
+}
+
 export function retryUpdates() {
   reconnect?.()
 }
@@ -85,10 +93,10 @@ export function watchTarget(target: UpdateTarget, check: (event: Update, signal:
     },
   }
 
-  const key = target.kind === 'trust' ? 'trust' : JSON.stringify([target.kind, target.root, target.path])
+  const key = targetKey(target)
   let entry = entries.get(key)
   if (!entry) {
-    entry = { target, observers: new Set() }
+    entry = shallowReactive<Entry>({ target, observers: new Set() })
     entries.set(key, entry)
   }
   entry.observers.add(observer)

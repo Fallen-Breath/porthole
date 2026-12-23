@@ -4,6 +4,7 @@ import {
   DialogClose, DialogOverlay, DialogPortal, DialogRoot, DialogTitle,
   PopoverPortal, PopoverRoot,
 } from 'reka-ui'
+import { useTemplateRef } from 'vue'
 import { useI18n } from 'vue-i18n'
 
 import type { DirectoryEntry } from '../api/directory'
@@ -18,6 +19,22 @@ const rect = props.anchor
 const reference = rect && matchMedia('(min-width: 360px) and (min-height: 400px)').matches
   ? { getBoundingClientRect: () => rect } : undefined
 const previousFocus = document.activeElement
+const panel = useTemplateRef('panel')
+
+function focusContextMenu(event: Event) {
+  // Right clicks anchor at a point. Keyboard openings use the trigger's bounds
+  // and should keep Reka's default focus on the first action.
+  if (rect?.width !== 0 || rect.height !== 0) return
+  event.preventDefault()
+  panel.value?.focus({ preventScroll: true })
+}
+
+// Keep Enter on the highlighted action. A stationary pointer must not override Tab.
+function followPointer(event: PointerEvent) {
+  if (event.pointerType !== 'mouse' || (!event.movementX && !event.movementY)) return
+  const action = (event.target as Element).closest<HTMLElement>('button:enabled, a[href]')
+  action?.focus({ preventScroll: true })
+}
 
 // The virtual list and reader open this panel without a PopoverTrigger.
 function restoreFocus(event: Event) {
@@ -33,15 +50,15 @@ function restoreFocus(event: Event) {
     <PopoverPortal>
       <PopoverContent as-child :aria-label="[displayPath(name), label].filter(Boolean).join(' ')" :reference="reference"
                       align="start" :side-offset="2" :collision-padding="8" sticky="always" prioritize-position
-                      @close-auto-focus="restoreFocus">
-        <div class="actions action-popover density-aware"><slot /></div>
+                      @open-auto-focus="focusContextMenu" @close-auto-focus="restoreFocus">
+        <div ref="panel" class="actions action-popover density-aware" @pointermove="followPointer"><slot /></div>
       </PopoverContent>
     </PopoverPortal>
   </PopoverRoot>
   <DialogRoot v-else open @update:open="emit('close')">
     <DialogPortal>
       <DialogOverlay class="dialog-overlay" />
-      <DialogContent class="dialog actions" :aria-describedby="undefined">
+      <DialogContent class="dialog actions" :aria-describedby="undefined" @open-auto-focus="focusContextMenu">
         <header>
           <component :is="fileIcon(item ?? name)" :size="20" class="shrink-0 text-(--accent)" />
           <DialogTitle class="flex min-w-0 flex-1 items-center gap-2">
@@ -50,7 +67,7 @@ function restoreFocus(event: Event) {
           </DialogTitle>
           <DialogClose class="toolbar-button" :aria-label="t('common.close')"><X :size="19" /></DialogClose>
         </header>
-        <div class="action-list"><slot /></div>
+        <div ref="panel" class="action-list" tabindex="-1" @pointermove="followPointer"><slot /></div>
       </DialogContent>
     </DialogPortal>
   </DialogRoot>
@@ -64,6 +81,7 @@ function restoreFocus(event: Event) {
 .action-list, .action-popover {
   overflow-y: auto;
   overscroll-behavior: contain;
+  outline: none;
 }
 
 .action-popover {
@@ -115,8 +133,12 @@ bdi {
   font-size: 15px;
 }
 
-.actions :deep(.action:enabled:hover), .actions :deep(a.action:hover) {
+:is(.action-list, .action-popover) :deep(:is(button, a):focus:is(:hover, :focus-visible)) {
+  color: var(--accent);
   background: var(--soft);
+  /* Forced colors replace the background, but keep the outline. */
+  outline: 2px solid transparent;
+  outline-offset: -2px;
 }
 
 .action-popover :deep(.action) {

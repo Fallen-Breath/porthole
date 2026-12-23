@@ -8,7 +8,7 @@ import FileActionPanel from '../files/FileActionPanel.vue'
 import { displayPath } from '../files/directory'
 import { actionAnchor } from '../files/display'
 import { PopoverContent } from '../overlays'
-import { tabLabel, tabPath } from '../reader/reader'
+import { pausedChange, tabLabel, tabPath } from '../reader/reader'
 import TabIcon from './TabIcon.vue'
 import TabSettings from './TabSettings.vue'
 import { tabKey, type ReadingTab } from './tabs'
@@ -28,6 +28,7 @@ const rows = computed(() => props.tabs.map(tab => {
   const start = path.lastIndexOf('/') + 1
   const missing = !source.scope && source.refreshError === 'notFound'
   const scope = [tabLabel(source, t), source.paused && t('reader.paused')].filter(Boolean).join(' ')
+  const change = pausedChange(source, t)
   let modified: string | undefined
   if (source.paused && source.content &&
       props.tabs.some(other => other !== tab && other.source.paused && tabKey(other.source) === tabKey(source))) {
@@ -35,8 +36,8 @@ const rows = computed(() => props.tabs.map(tab => {
     if (time !== undefined) modified = new Date(time).toLocaleTimeString(locale.value)
   }
   return {
-    tab, scope, modified, missing, directory: path.slice(0, start), name: path.slice(start),
-    path: [path, scope, modified].filter(Boolean).join(' '),
+    tab, scope, change, modified, missing, directory: path.slice(0, start), name: path.slice(start),
+    path: [path, scope, change, modified].filter(Boolean).join(' '),
   }
 }))
 const list = useTemplateRef('list')
@@ -154,7 +155,7 @@ function escape(event: KeyboardEvent) {
           </button>
         </header>
         <ul v-show="!inline && !editing" ref="list">
-          <li v-for="({ tab, path, directory, name, scope, modified, missing }, index) in rows" :key="tab.id"
+          <li v-for="({ tab, path, directory, name, scope, change, modified, missing }, index) in rows" :key="tab.id"
               :class="{ current: tab === active, managing: menu?.tab === tab }"
               @contextmenu.prevent="manage(tab, $event)" @keydown="keydown($event, tab, index)">
             <button class="item" :aria-current="tab === active || undefined"
@@ -162,8 +163,14 @@ function escape(event: KeyboardEvent) {
                     :aria-description="tab.pinned ? t('tabs.pinned') : undefined" :aria-busy="tab.refreshing"
                     @click="toggle(false); emit('select', tab)">
               <TabIcon :tab="tab" :size="17" />
-              <bdi><span class="directory">{{ directory }}</span><span :class="{ 'line-through': missing }">{{ name }}</span></bdi>
-              <span v-if="scope" class="scope">{{ scope }}<time v-if="modified">{{ modified }}</time></span>
+              <span class="description">
+                <bdi><span class="directory">{{ directory }}</span><span :class="{ 'line-through': missing }">{{ name }}</span></bdi>
+                <span v-if="scope" class="scope">
+                  <span>{{ scope }}</span>
+                  <time v-if="modified">{{ modified }}</time>
+                  <span v-if="change" class="text-(--warning)">{{ change }}</span>
+                </span>
+              </span>
             </button>
             <button class="toolbar-button" :aria-label="t('tabs.actions') + ' ' + path"
                     :title="t('tabs.actions')" @click="manage(tab, $event)">
@@ -259,14 +266,22 @@ li {
 }
 
 .item svg { flex: none; }
-.item .scope { flex: none; font-size: 12px; }
-.scope time { display: block; font-variant-numeric: tabular-nums; }
+
+.description, .scope {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  column-gap: 8px;
+}
+
+.description { min-width: 0; flex: 1; text-align: left; }
+.scope { font-size: 12px; }
+.scope time { font-variant-numeric: tabular-nums; }
 
 .item bdi {
-  flex: 1;
+  flex: auto;
   font-weight: 450;
   line-height: 1.42;
-  text-align: left;
   white-space: pre-wrap;
   overflow-wrap: anywhere;
   color: var(--ink);
@@ -281,7 +296,6 @@ li {
   background: var(--selected);
 }
 
-.open-files button:focus-visible { outline-offset: -2px; }
 li.managing:not(.current) { background: var(--soft); }
 
 @media (hover: hover) {

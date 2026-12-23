@@ -66,7 +66,6 @@ header {
 }
 
 h2 { flex: 1; font-weight: 650; }
-button:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; }
 .apply { font-weight: 600; }
 .apply:enabled { color: var(--accent); }
 

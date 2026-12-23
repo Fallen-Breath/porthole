@@ -1,10 +1,10 @@
 <script setup lang="ts">
-import { Pause, X } from '@lucide/vue'
+import { X } from '@lucide/vue'
 import { computed, nextTick, onMounted, onUnmounted, ref, useTemplateRef, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
 
 import { displayPath } from '../files/directory'
-import { tabLabel, tabPath } from '../reader/reader'
+import { pausedChange, tabLabel, tabPath } from '../reader/reader'
 import { scrollHorizontally } from '../scroll'
 import TabIcon from './TabIcon.vue'
 import type { ReadingTab } from './tabs'
@@ -39,10 +39,11 @@ const labels = computed(() => {
     }
     const directory = depth ? parts.slice(-1 - depth, -1).join('/') || '.' : ''
     const scope = tabLabel(tab.source, t)
+    const change = pausedChange(tab.source, t)
     const missing = !tab.source.scope && tab.source.refreshError === 'notFound'
     return {
-      tab, missing, name: displayPath(parts.at(-1)!), scope, directory: displayPath(directory),
-      path: [displayPath(path), scope, tab.source.paused && t('reader.paused')].filter(Boolean).join(' '),
+      tab, missing, name: displayPath(parts.at(-1)!), scope, change, directory: displayPath(directory),
+      path: [displayPath(path), scope, tab.source.paused && t('reader.paused'), change].filter(Boolean).join(' '),
     }
   })
 })
@@ -134,7 +135,7 @@ function drop(event: DragEvent) {
 <template>
   <nav ref="bar" class="tab-bar" :aria-label="t('tabs.title')" @wheel="scrollHorizontally"
        @dragover="dragOver" @drop="drop" @dragend="endDrag">
-    <div v-for="({ tab, name, directory, scope, path, missing }, index) in labels" :key="tab.id"
+    <div v-for="({ tab, name, directory, scope, change, path, missing }, index) in labels" :key="tab.id"
          class="tab" :class="{ active: tab === active, before: insertion === index, after: insertion === index + 1 }"
          @mousedown.right.prevent @contextmenu.prevent="emit('menu', tab, $event)" @keydown="keydown($event, index)">
       <button class="select" :aria-current="tab === active || undefined" :tabindex="tab === active ? 0 : -1"
@@ -145,7 +146,10 @@ function drop(event: DragEvent) {
         <span>
           <span class="name">
             <bdi :class="{ 'line-through': missing }">{{ name }}</bdi>
-            <Pause v-if="tab.source.paused" class="shrink-0" :size="13" />
+            <svg v-if="tab.source.paused" width="16" height="16" aria-hidden="true">
+              <path d="M2 4v8 M7 4v8" stroke="var(--muted)" stroke-width="2" stroke-linecap="round" />
+              <circle v-if="change" cx="13.5" cy="3.5" r="2.5" fill="var(--warning)" />
+            </svg>
             <span v-if="scope" class="diff-scope">{{ scope }}</span>
           </span>
           <bdi v-if="directory" class="directory">{{ directory }}</bdi>
@@ -245,7 +249,7 @@ bdi {
 
 /* Use the pane width so stacked panes show the same layout despite different tools. */
 @container pane (width < 440px) {
-  .tab:not(.active), .select svg:not(.pin) { display: none; }
+  .tab:not(.active), .select > svg:not(.pin) { display: none; }
   .tab.active { flex: 1; min-width: 0; max-width: none; }
   .select { flex: 1; }
   .select:not(:has(.pin)) { padding-left: 16px; }
@@ -261,7 +265,7 @@ bdi {
 
 /* The list still has a close button when the pane tools leave little room. */
 @container (width < 110px) {
-  .close, .select svg { display: none; }
+  .close, .select > svg { display: none; }
   .select { padding-inline: 16px 4px; }
 }
 
