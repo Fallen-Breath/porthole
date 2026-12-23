@@ -324,6 +324,7 @@ export function useReadingPanes(
       const response = await readDiff(repo, scope, path, signal, { knownVersion: previous?.version })
       if (!active()) return
       if (typeof response === 'string') return fail(response, 'git.error.diffFailed')
+      if ('gone' in response) return fail('gone', 'git.error.diffFailed')
       const result = 'same' in response ? previous : response.content
       if (!result) return fail('unavailable', 'git.error.diffFailed')
       pending.value = undefined
@@ -346,16 +347,16 @@ export function useReadingPanes(
 
     onLoginDismissed(() => { pending.value = undefined })
 
-    // Abort and restart a same-target opening around an explicit refresh. Neither
-    // a late patch nor a late "gone" may supersede the user's newer read.
-    function refreshingGitTab() {
+    // Restart a same-target opening after a manual refresh. A late read must
+    // not overwrite the refresh result, even when it only changed the error.
+    function refreshingTab() {
       const request = pending.value
-      if (!request?.scope && !request?.version) return false
+      if (!request) return false
       const tab = 'page' in request ? group.active : group.find(tabKey(request))
       return !!tab?.refreshing
     }
 
-    watch([pending, () => session.state, refreshingGitTab], async ([request, state, refreshing], _, onCleanup) => {
+    watch([pending, () => session.state, refreshingTab], async ([request, state, refreshing], _, onCleanup) => {
       if (!request) return
       if (refreshing) {
         if ('page' in request) cancel()
@@ -375,23 +376,16 @@ export function useReadingPanes(
         const tab = group.find(key)
         const previous = tab && !tab.source.scope ? tab.source : undefined
         const cached = previous?.content
-        const alreadyRefreshing = tab?.refreshing
-        const reuse = (from === 'files' || from === 'recent') && !previous?.changed && !alreadyRefreshing
+        const reuse = (from === 'files' || from === 'recent') && !previous?.changed
         const etag = reuse && cached && 'etag' in cached ? cached.etag : undefined
         const location = from === 'conflict' || from === 'diff' ? request.location : { root: request.root ?? root, path }
         const result = await readFile(location, signal, etag)
-        // If a later refresh is reading the same tab, let it supply the new contents.
-        if (!signal.aborted && !alreadyRefreshing && tab?.refreshing) {
-          await waitForIdle(() => !!tab.refreshing, signal)
-        }
         if (signal.aborted || pending.value !== request) return
         if (result === 'unauthenticated') return session.expire()
 
         pending.value = undefined
         const destination = group.find(key)?.source
-        const newer = !alreadyRefreshing && previous === destination && previous?.content !== cached
-          ? previous?.content : undefined
-        const content = newer ?? (result === 'notModified' ? cached! : result)
+        const content = result === 'notModified' ? cached! : result
         if (typeof content !== 'string') {
           if (from === 'resume') return group.restore({ root: request.root, path, content })
           const position = 'error' in content || destination?.scope ? undefined : destination?.position

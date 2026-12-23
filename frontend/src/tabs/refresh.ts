@@ -70,6 +70,7 @@ async function updateDiff(page: DiffPage, signal: AbortSignal, automatic: boolea
   if (signal.aborted) return
   if (typeof result === 'string') return result
   page.elapsedMs = result.elapsedMs
+  if ('gone' in result) return 'gone'
   if ('same' in result && !result.same) {
     page.changed = true
     page.refreshError = undefined

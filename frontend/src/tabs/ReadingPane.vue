@@ -24,6 +24,7 @@ import FileActionPanel from '../files/FileActionPanel.vue'
 import { actionAnchor } from '../files/display'
 import type { DiffEntry } from '../git/reviewOrder'
 import ReaderBar from '../reader/ReaderBar.vue'
+import type SourceView from '../reader/SourceView.vue'
 import TextTools from '../reader/TextTools.vue'
 import UnsupportedView from '../reader/UnsupportedView.vue'
 import type { ViewPosition } from '../reader/editor'
@@ -89,8 +90,12 @@ const refreshError = computed(() => {
   return t('reader.stale', { reason: t(key) })
 })
 const tabBar = useTemplateRef('tabBar')
-const reader = useTemplateRef('reader')
+const reader = useTemplateRef<InstanceType<typeof SourceView>>('reader')
 const comparison = useTemplateRef('comparison')
+// The previous reader may still be mounted while the new toolbar is rendering.
+const activeReader = computed(() => {
+  if (content.value && 'text' in content.value && reader.value?.tabId === props.group.active?.id) return reader.value
+})
 defineExpose({
   index: props.index,
   position(id?: symbol) {
@@ -162,7 +167,7 @@ watch(() => props.group.tabs, tabs => {
         {{ t(access === 'untrusted' ? 'git.error.untrusted' : 'git.error.metadata') }}
       </div>
       <component v-if="diff && views" :is="views.DiffView" ref="comparison" :page="diff" :access="access"
-                 :refreshing="refreshing"
+                 :tab-id="group.active!.id" :refreshing="refreshing"
                  @open="choice => emit('open', diff!, choice)"
                  @expand="range => emit('expand', diff!, range)" />
       <UnsupportedView v-else-if="content && 'error' in content" :location="{ root: page.root ?? root, path: page.path }"
@@ -195,7 +200,7 @@ watch(() => props.group.tabs, tabs => {
       </div>
 
       <Teleport v-if="current && tools" :to="tools">
-        <ReaderBar :root="root" :actual-folder="actualFolder" :source="page" :wide="wide" :position="reader?.cursor"
+        <ReaderBar :root="root" :actual-folder="actualFolder" :source="page" :wide="wide" :position="activeReader?.cursor"
                    :access="access" :refreshing="refreshing" :refreshed="refreshed"
                    @refresh="emit('refresh', group.active!)" @toggle-pause="page.paused = !page.paused"
                    @locate="emit('locate', $event)" @open="emit('open', diff!, $event)"
@@ -204,14 +209,14 @@ watch(() => props.group.tabs, tabs => {
             <component :is="views.DiffTools" :page="diff" :reader="comparison" :access="access"
                        @review="entry => emit('review', diff!, entry)" />
           </template>
-          <template v-else-if="reader" #default="{ filename }">
-            <TextTools :wide="wide" :reader="reader" :name="filename" />
+          <template v-else-if="activeReader" #default="{ filename }">
+            <TextTools :wide="wide" :reader="activeReader" :name="filename" />
           </template>
-          <template v-if="reader" #info>
-            <dt>{{ t('reader.info.languageMode') }}</dt><dd>{{ reader.language }}</dd>
-            <dt>{{ t('reader.info.encoding') }}</dt><dd>{{ reader.encoding }}</dd>
-            <dt>{{ t('reader.info.lineEnding') }}</dt><dd>{{ reader.lineEnding || t('reader.info.noLineEnding') }}</dd>
-            <dt>{{ t('reader.info.lineCount') }}</dt><dd>{{ reader.lineCount }}</dd>
+          <template v-if="activeReader" #info>
+            <dt>{{ t('reader.info.languageMode') }}</dt><dd>{{ activeReader.language }}</dd>
+            <dt>{{ t('reader.info.encoding') }}</dt><dd>{{ activeReader.encoding }}</dd>
+            <dt>{{ t('reader.info.lineEnding') }}</dt><dd>{{ activeReader.lineEnding || t('reader.info.noLineEnding') }}</dd>
+            <dt>{{ t('reader.info.lineCount') }}</dt><dd>{{ activeReader.lineCount }}</dd>
           </template>
         </ReaderBar>
       </Teleport>

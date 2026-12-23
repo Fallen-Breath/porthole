@@ -19,6 +19,7 @@ import { detectLanguage, highlighting } from './syntax'
 import './editor.css'
 
 const props = defineProps<{
+  tabId: symbol
   page: DiffPage
   access?: Repository['access']
   refreshing: boolean
@@ -164,7 +165,7 @@ function offset(point: DiffPoint) {
   return row.from + Math.min(row.text.length, point.column)
 }
 
-defineExpose({ page: computed(() => props.page), snapshot, expandable, full, show, collapse })
+defineExpose({ tabId: props.tabId, page: computed(() => props.page), snapshot, expandable, full, show, collapse })
 
 function open(refresh = false) {
   menu.value = undefined

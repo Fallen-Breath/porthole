@@ -168,7 +168,7 @@ export function useRepositories(
     rescan()
   }
 
-  const interested = computed(() => visible.value || selected.value?.access === 'trusted' || reading.value.size > 0)
+  const interested = computed(() => visible.value || !!selected.value || reading.value.size > 0)
   watch(interested, (needed, _, cleanup) => {
     if (needed) cleanup(watchTarget({ kind: 'trust' }, async () => { recheck.value++ }))
   }, { immediate: true })

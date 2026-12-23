@@ -183,17 +183,24 @@ func (q *query) readObject(v diffSide) ([]byte, error) {
 	return q.readBlob(v.ID)
 }
 
+func (s *statusQuery) inSubmodule(path string) bool {
+	for _, root := range s.excluded {
+		if strings.HasPrefix(path, root+"/") {
+			return true
+		}
+	}
+	return false
+}
+
 func (s *statusQuery) readWorktree(c *comparison) ([]byte, error) {
 	v := &c.New
-	for _, root := range s.excluded {
-		if strings.HasPrefix(v.Path, root+"/") {
-			// A new gitlink replaces the parent's old files. Conversely, a
-			// checkout left behind at an old gitlink hides the new files.
-			if c.Old.Path == v.Path && c.Old.Mode != "" {
-				return nil, nil
-			}
-			return nil, errMetadata
+	if s.inSubmodule(v.Path) {
+		// A new gitlink replaces the parent's old files. Conversely, a
+		// checkout left behind at an old gitlink hides the new files.
+		if c.Old.Path == v.Path && c.Old.Mode != "" {
+			return nil, nil
 		}
+		return nil, errMetadata
 	}
 	// A new file at the path of a staged deletion still participates in
 	// the combined comparison.
@@ -274,35 +281,47 @@ func (q *query) beforeUnstaged(commit string, c change, staged map[string]change
 	return object{fields[0], fields[2]}, nil
 }
 
+type worktreePath uint8
+
+const (
+	notFile worktreePath = iota
+	singleFile
+	nestedPath
+)
+
 // A literal Git pathspec still matches descendants if the target has
-// become a directory. Check each component before asking Git about a file.
-func (q *query) canQueryFile(path string) (bool, error) {
+// become a directory. Stop at a nested checkout until the parent index
+// and commit have established which submodules must be excluded.
+func (q *query) checkPath(path string, checkRepositories bool) (worktreePath, error) {
 	dir := q.tree.root
 	for {
 		name, rest, more := strings.Cut(path, "/")
 		if name == ".git" {
-			return false, errGone
+			return notFile, errGone
 		}
 		dir = filepath.Join(dir, name)
 		info, err := os.Lstat(dir)
 		if errors.Is(err, fs.ErrNotExist) || errors.Is(err, syscall.ENOTDIR) {
-			return false, nil
+			return notFile, nil
 		}
 		if err != nil {
-			return false, err
+			return notFile, err
 		}
 		if !more {
-			return !info.IsDir(), nil
+			if info.IsDir() {
+				return notFile, nil
+			}
+			return singleFile, nil
 		}
 		if !info.IsDir() {
-			return false, nil
+			return notFile, nil
 		}
-		// A checkout can outlive its gitlink. Let the parent records
-		// determine which tracked paths to exclude before scanning.
-		if _, err := os.Lstat(filepath.Join(dir, ".git")); err == nil {
-			return false, nil
-		} else if !errors.Is(err, fs.ErrNotExist) {
-			return false, err
+		if checkRepositories {
+			if _, err := os.Lstat(filepath.Join(dir, ".git")); err == nil {
+				return nestedPath, nil
+			} else if !errors.Is(err, fs.ErrNotExist) {
+				return notFile, err
+			}
 		}
 		path = rest
 	}
@@ -343,19 +362,28 @@ func (s *statusQuery) singleModification(path string) (change, bool, error) {
 
 func (s *statusQuery) resolveComparison(commit, scope, path string) (comparison, error) {
 	var staged, unstaged change
-	var file bool
+	var file worktreePath
 	var err error
 	if scope != "staged" {
-		file, err = s.canQueryFile(path)
+		file, err = s.checkPath(path, true)
 		if err != nil {
 			return comparison{}, err
 		}
 	}
 	if scope == "untracked" {
+		if file == nestedPath {
+			head, err := s.readHead()
+			if err != nil {
+				return comparison{}, err
+			}
+			if err := s.staged(head.Commit, func(change) error { return nil }); err != nil {
+				return comparison{}, err
+			}
+		}
 		return s.untrackedComparison(path, file)
 	}
 	single := scope == "staged"
-	if file {
+	if file == singleFile {
 		unstaged, single, err = s.singleModification(path)
 		if err != nil {
 			return comparison{}, err
@@ -460,9 +488,19 @@ func (s *statusQuery) resolveComparison(commit, scope, path string) (comparison,
 	return result, nil
 }
 
-func (s *statusQuery) untrackedComparison(path string, file bool) (comparison, error) {
+func (s *statusQuery) untrackedComparison(path string, file worktreePath) (comparison, error) {
+	if file == nestedPath {
+		if s.inSubmodule(path) {
+			return comparison{}, errGone
+		}
+		var err error
+		file, err = s.checkPath(path, false)
+		if err != nil {
+			return comparison{}, err
+		}
+	}
 	found := false
-	if file {
+	if file == singleFile {
 		err := s.untracked(path, func(c change) error {
 			if c.Path == path {
 				found = true

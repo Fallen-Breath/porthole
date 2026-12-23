@@ -117,7 +117,7 @@ export function useNavigation(
     return true
   }
 
-  function record(target: Destination, from?: Origin['panel']) {
+  function record(target: Destination, tab?: symbol, from?: Origin['panel']) {
     // A wide sidebar can change without adding a visit. Reuse a step only
     // if it leads to the panel the reader actually came from.
     let origin = displayed && bookmarks.get(displayed.step)?.origin
@@ -128,13 +128,13 @@ export function useNavigation(
     for (let i = step; i <= last; i++) bookmarks.delete(i)
     last = step
     displayed = { ...target, step }
-    bookmarks.set(step, target.kind === 'directory' || target.kind === 'changes' ? {} : { origin })
+    bookmarks.set(step, target.kind === 'directory' || target.kind === 'changes' ? {} : { origin, tab })
     write(displayed)
   }
 
-  function restored(visit: Visit) {
+  function restored(visit: Visit, tab?: symbol) {
     displayed = visit
-    if (!bookmarks.has(visit.step)) bookmarks.set(visit.step, {})
+    bookmarks.set(visit.step, { ...bookmarks.get(visit.step), tab })
   }
 
   function returnTo(origin: number) {

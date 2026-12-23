@@ -33,6 +33,7 @@ export const session = reactive({
   },
   expire() {
     if (session.pending) return
+    if (session.notice === 'signOutUnknown') return completeLogout()
     stopChecking()
     session.notice = undefined
     session.state = 'expired'

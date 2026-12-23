@@ -56,6 +56,10 @@ const emptyMessage = computed(() => {
 })
 const rowHeight = computed(() => compactDensity.value ? 36 : 54)
 
+watch(model, ({ indices }) => {
+  if (actions.value && !indices.has(actions.value.location.path)) actions.value = undefined
+})
+
 watch(() => root.value.listing.incomplete && !!root.value.listing.entries.length, (incomplete, _, onCleanup) => {
   if (incomplete) {
     notices.show('incomplete', { message: 'files.status.incomplete' })

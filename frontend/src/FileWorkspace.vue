@@ -327,7 +327,7 @@ saveOnHide(() => {
     repository: repo ? { root: repo.root, path: repo.path, list: changesPanel.value?.snapshot() } : saved?.repository,
     hadPausedTabs: panes.some(pane => pane.group.tabs.some(({ source }) => source.paused)),
     tabs: panes.map(pane => tabsForReload(pane.group.tabs.map(({ source, id, pinned, lastUsed }): SavedTab => {
-      if (source.scope) return { ...diffTarget(source), pinned, lastUsed, bookmark: bookmarkDiff(pane.index, source) }
+      if (source.scope) return { ...diffTarget(source), pinned, lastUsed, bookmark: bookmarkDiff(pane.index, id, source) }
       return { ...fileTarget(source), pinned, lastUsed, position: positionOf(pane, id, source.position) }
     }))),
     active: current.value.index, reading: page.value !== 'browser' && !!source.value,
@@ -336,9 +336,10 @@ saveOnHide(() => {
   }
 })
 
-function bookmarkDiff(pane: number, diff: DiffTab): DiffBookmark | undefined {
+function bookmarkDiff(pane: number, id: symbol | undefined, stored?: ReadingPage): DiffBookmark | undefined {
   const reader = readers.value?.find(item => item?.index === pane)?.comparison()
-  return diff.content ? bookmark(diff, reader?.page === diff ? reader.snapshot() : undefined) : diff.bookmark
+  if (reader && reader.tabId === id) return bookmark(reader.page, reader.snapshot())
+  if (stored?.scope) return stored.content ? bookmark(stored) : stored.bookmark
 }
 
 // Take the position from the visit being left, even if focus has since moved to the other pane.
@@ -352,18 +353,15 @@ function remember(beforeJump?: ViewPosition) {
     return
   }
   const { pane } = previous
-  const key = tabKey(previous)
   // Closing a tab removes it from the group before its reader unmounts.
   const group = panes[pane]!.group
-  const tab = group.find(key, bookmark.tab)
-  const file = tab?.source
+  const id = bookmark.tab
+  const file = group.tabs.find(item => item.id === id)?.source
   if (previous.kind === 'diff') {
-    if (!file?.scope || (bookmark.tab && bookmark.tab !== tab?.id)) return
-    const position = bookmarkDiff(pane, file)
+    const position = bookmarkDiff(pane, id, file)
     if (position) bookmark.diff = position
     return
   }
-  const id = bookmark.tab ?? tab?.id
   const position = beforeJump && pane === current.value.index && id === group.active?.id ? beforeJump
     : positionOf(panes[pane]!, id, file?.scope ? undefined : file?.position)
   if (position) bookmark.position = position
@@ -394,8 +392,7 @@ function leavePage() {
 }
 
 function recordDiff(pane: number, diff: DiffTab, id: symbol, from?: 'files' | 'changes' | 'recent') {
-  navigation.record({ kind: 'diff', pane, ...diffTarget(diff) }, from)
-  navigation.current!.tab = id
+  navigation.record({ kind: 'diff', pane, ...diffTarget(diff) }, id, from)
 }
 
 type SourceJump = { pane: number; tab: symbol; line?: number; diff: DiffPage; bookmark: DiffBookmark }
@@ -440,12 +437,11 @@ function showFile({ from, link, visit, jump }: {
         if (link) return
       }
       if (background) return
-      if (visit) navigation.restored(visit)
+      if (visit) navigation.restored(visit, id)
       else {
         if (jump) recordOrigin(jump)
-        navigation.record({ kind: 'file', pane, root, version, path, position }, from)
+        navigation.record({ kind: 'file', pane, root, version, path, position }, id, from)
       }
-      navigation.current!.tab = id
     },
   }
   destinations[pane] = next
@@ -458,8 +454,7 @@ function jumped(before: ViewPosition, position: ViewPosition) {
   current.value.cancelOpening()
   activate(current.value)
   remember(before)
-  navigation.record({ kind: 'file', pane: current.value.index, ...fileTarget(file), position })
-  navigation.current!.tab = current.value.group.active!.id
+  navigation.record({ kind: 'file', pane: current.value.index, ...fileTarget(file), position }, current.value.group.active!.id)
 }
 
 function recordDirectory(path = directory.value.path) {
@@ -626,7 +621,8 @@ function openSource(pane: Pane, diff: DiffPage, { side, line, blob }: SourceChoi
   // A rename can leave an unrelated new file at the old path.
   const location = { root: diff.root, path: diff.content.new.path }
   const local = !blob && relativePath(git.actualFolder.value, absolutePath(location))
-  const jump = { pane: pane.index, tab: pane.group.active!.id, line, diff, bookmark: bookmarkDiff(pane.index, diff)! }
+  const tab = pane.group.active!.id
+  const jump = { pane: pane.index, tab, line, diff, bookmark: bookmarkDiff(pane.index, tab, diff)! }
   const { path, commit } = diff.content[side]
   const lines = side === 'old' ? diff.context?.lines : undefined
   function choose(retrying = false) {
@@ -702,9 +698,8 @@ function compareFile(pane: Pane, file: ReadingPage) {
 
 function closeTab(pane: Pane, tab: ReadingTab, mode: CloseTabs) {
   const previous = source.value
-  if (previous?.scope && previous === tab.source && mode !== 'others') remember()
   close(pane, tab, mode)
-  if (source.value === previous) return
+  if (source.value === previous) return remember()
   cancelArrival()
   pane.cancelOpening()
   if (source.value) showFile()
@@ -736,8 +731,7 @@ function restore(visit: Visit, retrying = false) {
         tab: navigation.destination?.tab, bookmark: navigation.destination?.diff, filter: visit.filter,
         opened() {
           page.value = 'source'
-          navigation.restored(visit)
-          navigation.current!.tab = pane.group.active!.id
+          navigation.restored(visit, pane.group.active!.id)
         },
       })
       return

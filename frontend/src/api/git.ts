@@ -221,6 +221,10 @@ interface DiffCheckResponse {
   elapsedMs: number
 }
 
+interface DiffGoneResponse {
+  elapsedMs: number
+}
+
 export async function readDiff(
   { path, root }: Pick<Repository, 'path' | 'root'>, scope: DiffScope, file: string,
   signal: AbortSignal, { contextBase, knownVersion, checkOnly }: DiffOptions = {},
@@ -235,7 +239,10 @@ export async function readDiff(
     const response = await fetch('/api/git/diff?' + params, {
       cache: 'no-store', redirect: 'manual', signal, priority,
     })
-    if (response.status === 410) return 'gone'
+    if (response.status === 410) {
+      const { elapsedMs }: DiffGoneResponse = await response.json()
+      return { gone: true, elapsedMs }
+    }
     if (!response.ok) return await readError(response)
     const result: DiffResponse | DiffCheckResponse = await response.json()
     if ('same' in result) {

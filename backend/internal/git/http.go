@@ -233,6 +233,10 @@ type diffCheckResponse struct {
 	ElapsedMS int64 `json:"elapsedMs"`
 }
 
+type diffGoneResponse struct {
+	ElapsedMS int64 `json:"elapsedMs"`
+}
+
 func (s *service) diff(w http.ResponseWriter, r *http.Request) {
 	params, err := url.ParseQuery(r.URL.RawQuery)
 	path, root := params.Get("path"), params.Get("root")
@@ -271,7 +275,10 @@ func (s *service) diff(w http.ResponseWriter, r *http.Request) {
 		sent = true
 		return nil
 	}, s.diffSlots, s.slots)
-	if !sent {
+	if errors.Is(err, errGone) {
+		// The page keeps polling the original scope even when the change disappears.
+		response.WriteJSON(w, r, http.StatusGone, diffGoneResponse{ElapsedMS: time.Since(start).Milliseconds()})
+	} else if !sent {
 		writeReadError(w, r, err)
 	}
 }
@@ -340,8 +347,6 @@ func writeReadError(w http.ResponseWriter, r *http.Request, err error) {
 	switch {
 	case errors.Is(err, errUnsupported), errors.Is(err, files.ErrTooLarge):
 		response.WriteJSON(w, r, http.StatusUnprocessableEntity, "unsupported")
-	case errors.Is(err, errGone):
-		w.WriteHeader(http.StatusGone)
 	case errors.Is(err, errUntrusted):
 		w.WriteHeader(http.StatusForbidden)
 	case errors.Is(err, errChanged):
