@@ -77,7 +77,7 @@ func run() error {
 	protected.HandleFunc("GET /api/directory", files.ListDirectory(cfg.DefaultDirectory))
 	protected.HandleFunc("GET /api/file", files.ReadFile)
 	protected.HandleFunc("GET /api/download", files.Download)
-	protected.HandleFunc("POST /api/search/files", search.FindFiles())
+	search.Register(protected)
 	notifications := new(updates.Handler)
 	protected.Handle("GET /api/updates", notifications)
 	if err := locations.Register(protected, db); err != nil {

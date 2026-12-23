@@ -61,24 +61,6 @@ func (rg *ripgrep) find(ctx context.Context) (string, error) {
 	return program, nil
 }
 
-func (req fileSearchRequest) arguments() []string {
-	args := []string{"--no-config", "--files", "--null", "--threads=1", "--hidden"}
-	if req.UseGitignore {
-		args = append(args, "--no-require-git", "--no-ignore-parent", "--no-ignore-global",
-			"--no-ignore-exclude", "--no-ignore-dot")
-	} else {
-		args = append(args, "--no-ignore")
-	}
-	// A negated rule in .gitignore can override --no-hidden. Exclusion
-	// globs take precedence even for paths explicitly included there.
-	if req.IncludeHidden {
-		args = append(args, "-g", "!.git")
-	} else {
-		args = append(args, "-g", "!.*")
-	}
-	return append(args, "--", ".")
-}
-
 // Ignore-file diagnostics can accompany a successful exit. Drain stderr
 // without retaining paths or arbitrary amounts of diagnostic text.
 type warnings bool
@@ -88,72 +70,103 @@ func (w *warnings) Write(p []byte) (int, error) {
 	return len(p), nil
 }
 
-func (rg *ripgrep) searchFiles(ctx context.Context, req fileSearchRequest) (fileSearchResult, error) {
-	var result fileSearchResult
+func (rg *ripgrep) prepare(ctx context.Context, root string) (string, error) {
 	program, err := rg.find(ctx)
 	if err != nil {
-		return result, err
+		return "", err
 	}
 	// Distinguish a missing or unreadable root from a skipped subtree.
-	root, err := os.OpenFile(req.Root, os.O_RDONLY|unix.O_DIRECTORY, 0)
+	dir, err := os.OpenFile(root, os.O_RDONLY|unix.O_DIRECTORY, 0)
 	if err != nil {
-		return result, err
+		return "", err
 	}
-	root.Close()
+	dir.Close()
+	return program, nil
+}
 
-	cmd := command(ctx, program, req.Root, req.arguments()...)
+// Consume stdout before Wait. On cancellation close the pipe even if the
+// consumer is waiting for more data or the child is blocked writing.
+func run(ctx context.Context, cmd *exec.Cmd, consume func(io.Reader) error) (bool, error) {
 	var warned warnings
 	cmd.Stderr = &warned
 	out, err := cmd.StdoutPipe()
 	if err != nil {
-		return result, err
+		return false, err
 	}
 	cmd.Cancel = func() error {
 		out.Close()
 		return cmd.Process.Kill()
 	}
 	if err := cmd.Start(); err != nil {
-		return result, err
+		return false, err
 	}
-
-	pattern := newFilePattern(req.Query)
-	var best fileHeap
-	result.End = "complete"
-	reader := bufio.NewReader(out)
-	for ctx.Err() == nil {
-		record, err := reader.ReadString(0)
-		if err != nil {
-			if err != io.EOF || record != "" {
-				result.End = "incomplete"
-			}
-			break
-		}
-		path := strings.TrimPrefix(record[:len(record)-1], "./")
-		if !utf8.ValidString(path) {
-			result.End = "incomplete"
-			continue
-		}
-		if m, ok := pattern.match(path); ok {
-			best.consider(m)
-			result.Matched++
-		}
-	}
+	readErr := consume(out)
 	out.Close()
 	err = cmd.Wait()
 	switch {
 	case ctx.Err() != nil:
-		if result.Matched == 0 || ctx.Err() != context.DeadlineExceeded {
-			return result, ctx.Err()
+		return false, ctx.Err()
+	case readErr != nil:
+		return false, readErr
+	case err == nil || cmd.ProcessState.ExitCode() == 1:
+		return bool(warned), nil
+	case cmd.ProcessState.ExitCode() == 2:
+		// A skipped subtree or an unreadable file can accompany valid results.
+		return true, nil
+	default:
+		return false, err
+	}
+}
+
+func enumerate(ctx context.Context, program string, scope searchScope, visit func(string) error) (bool, error) {
+	args := scope.appendArgs([]string{"--no-config", "--files", "--null", "--threads=1"})
+	incomplete := false
+	warned, err := run(ctx, command(ctx, program, scope.Root, args...), func(out io.Reader) error {
+		reader := bufio.NewReader(out)
+		for ctx.Err() == nil {
+			record, err := reader.ReadString(0)
+			if err != nil {
+				incomplete = incomplete || err != io.EOF || record != ""
+				break
+			}
+			path := strings.TrimPrefix(record[:len(record)-1], "./")
+			if !utf8.ValidString(path) {
+				incomplete = true
+				continue
+			}
+			if err := visit(path); err != nil {
+				return err
+			}
 		}
+		return nil
+	})
+	return warned || incomplete, err
+}
+
+func (rg *ripgrep) searchFiles(ctx context.Context, req fileSearchRequest) (fileSearchResult, error) {
+	var result fileSearchResult
+	program, err := rg.prepare(ctx, req.Root)
+	if err != nil {
+		return result, err
+	}
+	pattern := newFilePattern(req.Query)
+	var best fileHeap
+	incomplete, err := enumerate(ctx, program, req.searchScope, func(path string) error {
+		if m, ok := pattern.match(path); ok {
+			best.consider(m)
+			result.Matched++
+		}
+		return nil
+	})
+	switch {
+	case errors.Is(err, context.DeadlineExceeded) && result.Matched != 0:
 		result.End = "timeout"
-	case err != nil && cmd.ProcessState.ExitCode() != 1:
-		// Exit 1 means an empty enumeration. Exit 2 can still yield files.
-		if cmd.ProcessState.ExitCode() != 2 {
-			return result, err
-		}
+	case err != nil:
+		return result, err
+	case incomplete:
 		result.End = "incomplete"
-	case bool(warned):
-		result.End = "incomplete"
+	default:
+		result.End = "complete"
 	}
 	result.Paths = best.paths()
 	return result, nil

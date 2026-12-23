@@ -5,10 +5,8 @@ import "container/heap"
 const maxPaths = 200
 
 type fileSearchRequest struct {
-	Root          string `json:"root"`
-	Query         string `json:"query"`
-	UseGitignore  bool   `json:"useGitignore"`
-	IncludeHidden bool   `json:"includeHidden"`
+	searchScope
+	Query string `json:"query"`
 }
 
 type fileSearchResult struct {

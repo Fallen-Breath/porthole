@@ -1,10 +1,14 @@
+import type { ContentSearchRequest } from './contentSearch'
 import { fileErrors } from './directory'
 
-export interface FileSearchRequest {
+export interface SearchScope {
   root: string
-  query: string
   useGitignore?: boolean
   includeHidden?: boolean
+}
+
+export interface FileSearchRequest extends SearchScope {
+  query: string
 }
 
 export interface FileSearchResult {
@@ -14,22 +18,31 @@ export interface FileSearchResult {
   end: 'complete' | 'incomplete' | 'timeout'
 }
 
-const searchErrors = [...fileErrors, 'rgMissing', 'rgVersion', 'busy', 'timeout'] as const
-export type FileSearchError = (typeof searchErrors)[number] | 'unauthenticated' | 'unavailable' | 'connection'
+export const searchErrors = [...fileErrors, 'rgMissing', 'rgVersion', 'busy', 'timeout'] as const
+export type SearchError = (typeof searchErrors)[number] | 'unauthenticated' | 'unavailable' | 'connection'
+export type FileSearchError = SearchError
+
+export function postSearch(
+  mode: 'files' | 'content',
+  request: FileSearchRequest | ContentSearchRequest,
+  signal: AbortSignal,
+) {
+  return fetch('/api/search/' + mode, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json', 'X-Porthole-Request': '1' },
+    body: JSON.stringify(request),
+    redirect: 'manual',
+    cache: 'no-store',
+    signal,
+  })
+}
 
 export async function searchFiles(
   request: FileSearchRequest,
   signal: AbortSignal,
 ): Promise<FileSearchResult | FileSearchError> {
   try {
-    const response = await fetch('/api/search/files', {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json', 'X-Porthole-Request': '1' },
-      body: JSON.stringify(request),
-      redirect: 'manual',
-      cache: 'no-store',
-      signal,
-    })
+    const response = await postSearch('files', request, signal)
     if (response.status === 401) return 'unauthenticated'
     if (!response.headers.get('Content-Type')?.startsWith('application/json')) return 'unavailable'
     if (!response.ok) {
