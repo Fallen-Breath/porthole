@@ -1,6 +1,7 @@
 package main
 
 import (
+	"cmp"
 	"errors"
 	"flag"
 	"fmt"
@@ -29,9 +30,10 @@ func parsePaths() (paths, error) {
 		return paths{}, err
 	}
 	dir := filepath.Dir(executable)
+	dataDir := cmp.Or(os.Getenv("PORTHOLE_DATA_DIR"), filepath.Join(dir, "data"))
 	var p paths
 	flag.StringVar(&p.configFile, "config", filepath.Join(dir, "porthole.yml"), "YAML configuration file")
-	flag.StringVar(&p.dataDir, "data-dir", filepath.Join(dir, "data"), "instance data directory")
+	flag.StringVar(&p.dataDir, "data-dir", dataDir, "instance data directory")
 	flag.StringVar(&p.webDir, "web-dir", filepath.Join(dir, "web"), "static files directory")
 	flag.Parse()
 	if flag.NArg() != 0 {
