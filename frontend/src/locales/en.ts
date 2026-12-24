@@ -177,6 +177,7 @@ export default {
     invalidPath: 'Invalid search path',
     invalidPattern: 'Invalid regex',
     invalidGlob: 'Invalid file pattern',
+    requestTooLarge: 'Search request too large',
     rgMissing: 'ripgrep not found on the server',
     rgVersion: 'Search requires ripgrep 14 or later',
     busy: 'Search busy',
@@ -410,6 +411,7 @@ export default {
       noFolders: 'No subfolders',
       noMatchingFolders: 'No matching folders',
       incomplete: 'Items with unreadable names were skipped',
+      interrupted: 'Folder read interrupted. Some items may be missing.',
       noneShown: 'Could not read item names',
     },
     link: {

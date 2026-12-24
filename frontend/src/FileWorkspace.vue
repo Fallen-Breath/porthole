@@ -397,9 +397,9 @@ function recordOrigin(pane: number, { tab, diff, bookmark }: DiffOrigin) {
 
 // A sidebar visit or a change of pane focus can leave a different tab
 // visible from the one in history. Save its position before leaving it.
-function rememberBeforeSearch(tab: ReadingTab | undefined) {
-  remember()
-  if (!navigation.displayed || !readingVisible.value) return
+function rememberBeforeJump(tab: ReadingTab | undefined, before?: ViewPosition) {
+  remember(before)
+  if (!readingVisible.value || (!before && !navigation.displayed)) return
   if (!tab?.source.content || navigation.current?.tab === tab.id) return
   const pane = current.value
   const { id, source } = tab
@@ -407,7 +407,7 @@ function rememberBeforeSearch(tab: ReadingTab | undefined) {
     recordDiff(pane.index, source, id)
     navigation.current!.diff = bookmarkDiff(pane.index, id, source)
   } else {
-    const position = positionOf(pane, id, source.position)
+    const position = before ?? positionOf(pane, id, source.position)
     navigation.record({ kind: 'file', pane: pane.index, ...fileTarget(source), position }, id)
   }
 }
@@ -457,8 +457,9 @@ function jumped(before: ViewPosition, position: ViewPosition) {
   cancelArrival()
   current.value.cancelOpening()
   activate(current.value)
-  remember(before)
-  navigation.record({ kind: 'file', pane: current.value.index, ...fileTarget(file), position }, current.value.group.active!.id)
+  const tab = current.value.group.active!
+  rememberBeforeJump(tab, before)
+  navigation.record({ kind: 'file', pane: current.value.index, ...fileTarget(file), position }, tab.id)
 }
 
 function recordDirectory(path = directory.value.path) {
@@ -489,7 +490,7 @@ function showPanel(name: 'changes' | 'search') {
 function visitPanel(name: 'changes' | 'search') {
   leavePage()
   if (navigation.displayed?.kind !== name) {
-    if (name === 'search') rememberBeforeSearch(current.value.group.active)
+    if (name === 'search') rememberBeforeJump(current.value.group.active)
     else remember()
     navigation.record({ kind: name })
   }
@@ -542,8 +543,11 @@ function fold(path: string) {
 function back(file = source.value) {
   if (page.value === 'recent') return files()
   const from = navigation.current?.origin
-  if (from?.step !== undefined) navigation.returnTo(from.step)
-  else if (from?.panel === 'changes') changes()
+  if (from?.step !== undefined) {
+    if (navigation.returnTo(from.step)) return
+    if (from.panel === 'files') return files()
+  }
+  if (from?.panel === 'changes') changes()
   else if (from?.panel === 'search') visitPanel('search')
   else if (from?.panel === 'recent') showRecent()
   else if (localFile(file)) {
@@ -613,7 +617,7 @@ function openResult({ path, position }: SearchTarget) {
       from: 'search', path, retrying, retry: () => choose(true),
       opened(foreground) {
         props.recent.recordOpen(path)
-        if (foreground) rememberBeforeSearch(previous)
+        if (foreground) rememberBeforeJump(previous)
         showFile({ from: 'search', jump: { pane: pane.index, foreground, position } })
       },
     })

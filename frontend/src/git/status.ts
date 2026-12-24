@@ -10,6 +10,7 @@ export interface WorkspaceStatus {
   conflicts: Change[]
   modules: Change[]
   incomplete: boolean
+  streaming?: boolean
   updated?: number
 }
 

@@ -63,15 +63,17 @@ export function useWorkspaceStatus(
         addChanges(next, batch.changes)
         // Only the first read publishes batches. A refresh keeps the whole previous result.
         if (firstRead) {
-          status.value = { ...next }
+          status.value = { ...next, streaming: true }
           error.value = ''
         }
       }
     }, automatic ? 'low' : 'auto')
-    if (signal.aborted) return
-    if (typeof result !== 'string') elapsed = result.elapsedMs ?? 0
+    if (!signal.aborted && typeof result !== 'string') elapsed = result.elapsedMs ?? 0
     const end = typeof result === 'string' ? result : result.end
-    if (!next || (end !== 'complete' && end !== 'incomplete')) {
+    if (signal.aborted || !next || (end !== 'complete' && end !== 'incomplete')) {
+      // Keep the rows already shown, but stop following this scan even if it never sent an end marker.
+      if (next && status.value?.files === next.files) status.value = next
+      if (signal.aborted) return
       if (end === 'unauthenticated' && automatic) return session.expire()
       if (end !== 'unauthenticated') error.value = end
       failed(end)

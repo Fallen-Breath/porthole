@@ -177,6 +177,7 @@ export default {
     invalidPath: '搜索路径无效',
     invalidPattern: '正则表达式无效',
     invalidGlob: '路径匹配模式无效',
+    requestTooLarge: '搜索条件过长',
     rgMissing: '服务器上找不到 ripgrep',
     rgVersion: '搜索需要 ripgrep 14 或更新版本',
     busy: '搜索繁忙，请稍后重试',
@@ -410,6 +411,7 @@ export default {
       noFolders: '没有子目录',
       noMatchingFolders: '没有匹配的目录',
       incomplete: '部分条目因名称不可读而未显示',
+      interrupted: '目录读取中断，结果不完整',
       noneShown: '无法读取条目名称',
     },
     link: {

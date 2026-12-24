@@ -12,7 +12,7 @@ import FileActions from './FileActions.vue'
 import FileEntry from './FileEntry.vue'
 import { absolutePath, displayPath, isFolder, type Directory, type Location } from './directory'
 import { matchingFolders, showHidden, view, visibleEntries } from './listing'
-import { fileRows, type FileRow, type Part } from './rows'
+import { fileRows, listingWarning, type FileRow, type Part } from './rows'
 
 const props = defineProps<{
   directory: Directory
@@ -50,8 +50,10 @@ const model = computed(() => {
 const selected = computed(() => props.cursor || (props.folderPrefix && model.value.rows[0]?.path) || '')
 const active = computed(() => model.value.indices.get(selected.value) ?? -1)
 const filtered = computed(() => !selecting.value && root.value.listing.entries.length && !model.value.rows.length)
+const itemCount = computed(() => (folders.value ?? root.value.listing.entries).length)
+const warning = computed(() => listingWarning(root.value.listing, itemCount.value))
 const emptyMessage = computed(() => {
-  if (root.value.listing.incomplete && !folders.value?.length) return 'files.status.noneShown'
+  if (warning.value && !folders.value?.length) return 'files.status.' + warning.value
   if (props.folderPrefix) return 'files.status.noMatchingFolders'
   return selecting.value ? 'files.status.noFolders' : 'files.status.emptyFolder'
 })
@@ -61,9 +63,9 @@ watch(model, ({ indices }) => {
   if (actions.value && !indices.has(actions.value.location.path)) actions.value = undefined
 })
 
-watch(() => root.value.listing.incomplete && !!root.value.listing.entries.length, (incomplete, _, onCleanup) => {
-  if (incomplete) {
-    notices.show('incomplete', { message: 'files.status.incomplete' })
+watch(() => itemCount.value ? warning.value : undefined, (issue, _, onCleanup) => {
+  if (issue) {
+    notices.show('incomplete', { message: 'files.status.' + issue })
     onCleanup(() => notices.close('incomplete'))
   }
 }, { immediate: true })

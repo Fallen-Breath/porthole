@@ -208,7 +208,7 @@ function closeDialog(repo?: Repository) {
       <ChangeList v-if="current" ref="list" :key="current.root" class="content" :class="{ concealed: choosing }"
                   :initial="initial?.root === current.root ? initial?.list : undefined"
                   :repository="current" :folder="actualFolder" :status="status" :clean="clean"
-                  :loading="reading && !status?.updated" @open="(repo, target) => emit('open', repo, target)">
+                  @open="(repo, target) => emit('open', repo, target)">
         <template v-if="summary" #count="{ matches }">
           <template v-if="matches !== undefined && summary.count">
             <span v-if="summary.partial" class="block">{{ t('git.matched', matches) }}</span>
@@ -228,7 +228,7 @@ function closeDialog(repo?: Repository) {
           <span v-else-if="head && !head.commit" class="status">{{ t('git.unborn') }}</span>
         </div>
         <p v-if="reading && !status" class="hint" role="status">{{ t('git.loading') }}</p>
-        <p v-else-if="status?.incomplete && (!reading || status.updated)" class="hint" role="status">
+        <p v-else-if="status?.incomplete && !status.streaming" class="hint" role="status">
           {{ t('git.partial') }}
         </p>
       </ChangeList>

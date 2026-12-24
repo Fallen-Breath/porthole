@@ -75,6 +75,10 @@ export function useFileBrowser(initial: Directory, visible: Readonly<Ref<boolean
     }
 
     if (action === 'refresh' || action === 'locate') {
+      // A lookup can re-read an expanded parent. Missing children in a partial read aren't deletions.
+      if (next.listing.readError && branches.has(path)) {
+        return failed({ target: next, action, error: next.listing.readError })
+      }
       replaceBranch(next)
       if (action === 'locate') followPath(next)
       return
@@ -172,6 +176,7 @@ export function useFileBrowser(initial: Directory, visible: Readonly<Ref<boolean
         continue
       }
       if ('error' in result) return markStale(path, result.error)
+      if (result.readError) return markStale(path, result.readError)
       return replaceBranch({ root: target.root, path, listing: result })
     }
   }
@@ -343,6 +348,7 @@ export function useFileBrowser(initial: Directory, visible: Readonly<Ref<boolean
       if (file && item?.link) break
       if (!item || item.error || (file ? item.info?.kind !== 'file' : !isFolder(item))) {
         if (!folder || folder !== fresh) return readBranch(path)
+        if (!item && folder.listing.readError) return locateFailed(path, 'files.error.' + folder.listing.readError)
         if (item?.link && item.error === 'notFound') return locateFailed(child, 'files.link.missing')
         if (item?.error) return locateFailed(child, 'files.error.' + item.error)
         return locateFailed(child, item && !file ? 'files.error.notDirectory' : 'files.locateFailed')

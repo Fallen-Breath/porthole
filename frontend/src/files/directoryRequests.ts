@@ -84,6 +84,7 @@ export function useDirectoryRequests(
       if (typeof result === 'string') return failed({ target: task.target, action, error: result })
       const target = result.root ? rootLocation(result.root) : task.target
       if ('error' in result) return failed({ target, action, error: result.error })
+      if (action === 'refresh' && result.readError) return failed({ target, action, error: result.readError })
       loaded({ root: target.root, path: target.path, listing: result }, action)
     } catch (error) {
       if (!signal.aborted) throw error

@@ -38,6 +38,8 @@ export interface DirectoryListing {
   root?: string // The server chose the start or simplified a root containing "." or "..".
   entries: DirectoryEntry[]
   incomplete: boolean
+  // An interrupted listing can omit valid names. Skipping non-UTF-8 names alone leaves this unset.
+  readError?: FileError
 }
 
 interface DirectoryFailure {
@@ -66,6 +68,7 @@ export async function readDirectory(
     }
     const listing: DirectoryListing = await response.json()
     if (!Array.isArray(listing?.entries) || typeof listing.incomplete !== 'boolean') return 'unavailable'
+    if (listing.readError !== undefined && !fileErrors.includes(listing.readError)) return 'unavailable'
     if ((!request || listing.root !== undefined) && !listing.root?.startsWith('/')) return 'unavailable'
     return listing
   } catch (cause) {

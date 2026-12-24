@@ -91,7 +91,8 @@ function go(action: 'input' | 'open') {
 function navigate(target: Location, action?: 'up' | 'refresh') {
   previewParent.value = ''
   draft.value = absolutePath(target)
-  read(target, target.root ? action : 'initial')
+  if (!target.root) return read(target, 'initial')
+  read(target, action === 'refresh' && !directory.value ? 'navigate' : action)
 }
 
 function stop() {

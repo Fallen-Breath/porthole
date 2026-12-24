@@ -140,7 +140,12 @@ export function useNavigation(
   }
 
   function returnTo(origin: number) {
-    router.go(origin - step)
+    // Browsers can evict old entries. Without the Navigation API, length also counts forward entries.
+    const distance = step - origin
+    const available = window.navigation?.currentEntry?.index ?? window.history.length - 1
+    if (distance > available) return false
+    router.go(-distance)
+    return true
   }
 
   return {

@@ -28,6 +28,7 @@ type directoryListing struct {
 	Root       string           `json:"root,omitzero"`
 	Entries    []directoryEntry `json:"entries"`
 	Incomplete bool             `json:"incomplete"`
+	ReadError  string           `json:"readError,omitzero"`
 	metadata   fileMetadata
 }
 
@@ -107,6 +108,7 @@ func readDirectory(ctx context.Context, req fileRequest) (directoryListing, erro
 				return listing, err
 			}
 			listing.Incomplete = true
+			listing.ReadError = fileError(err)
 			break
 		}
 	}

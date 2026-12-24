@@ -37,7 +37,7 @@ const issue = computed(() => {
   if (missing.value) return t('files.link.missing')
   if (item.value.error) return t('files.error.' + item.value.error)
   const status = props.row.status
-  if (status === 'incomplete' || status === 'noneShown') return t('files.status.' + status)
+  if (status === 'incomplete' || status === 'noneShown' || status === 'interrupted') return t('files.status.' + status)
 })
 const hintOpen = ref(false)
 

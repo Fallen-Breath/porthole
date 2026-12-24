@@ -47,7 +47,11 @@ func handler[T searchRequest](
 		req := defaults
 		body := http.MaxBytesReader(w, r.Body, 64<<10)
 		if err := json.UnmarshalRead(body, &req, json.RejectUnknownMembers(true)); err != nil {
-			w.WriteHeader(http.StatusBadRequest)
+			if _, ok := errors.AsType[*http.MaxBytesError](err); ok {
+				response.WriteJSON(w, r, http.StatusRequestEntityTooLarge, "requestTooLarge")
+			} else {
+				w.WriteHeader(http.StatusBadRequest)
+			}
 			return
 		}
 		if err := req.validate(); err != nil {

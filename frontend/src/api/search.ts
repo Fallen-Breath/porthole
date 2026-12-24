@@ -31,7 +31,7 @@ export interface FileSearchResult {
   elapsedMs: number
 }
 
-export const searchErrors = [...fileErrors, 'rgMissing', 'rgVersion', 'busy', 'timeout'] as const
+export const searchErrors = [...fileErrors, 'rgMissing', 'rgVersion', 'busy', 'timeout', 'requestTooLarge'] as const
 export type SearchError = (typeof searchErrors)[number] | 'unauthenticated' | 'unavailable' | 'connection'
 export type FileSearchError = SearchError
 

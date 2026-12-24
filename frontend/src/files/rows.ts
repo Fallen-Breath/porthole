@@ -1,4 +1,4 @@
-import type { DirectoryEntry } from '../api/directory'
+import type { DirectoryEntry, DirectoryListing } from '../api/directory'
 import { childOf, type Directory } from './directory'
 import { compactChild, visibleEntries } from './listing'
 
@@ -15,7 +15,13 @@ export interface FileRow extends Part {
   position: number
   siblings: number
   expanded: boolean
-  status?: 'onlyHidden' | 'noneShown' | 'emptyFolder' | 'incomplete'
+  status?: 'onlyHidden' | 'noneShown' | 'emptyFolder' | 'incomplete' | 'interrupted'
+}
+
+export function listingWarning(listing: DirectoryListing, count: number) {
+  if (!listing.incomplete) return
+  if (listing.readError) return 'interrupted'
+  return count ? 'incomplete' : 'noneShown'
 }
 
 export function fileRows(root: Directory, branches?: ReadonlyMap<string, Directory>, folders?: DirectoryEntry[], reveal = '') {
@@ -27,9 +33,9 @@ export function fileRows(root: Directory, branches?: ReadonlyMap<string, Directo
     const keep = reveal.startsWith(prefix) ? reveal.slice(prefix.length).split('/')[0] : undefined
     const items = folders ?? visibleEntries(directory.listing.entries, false, keep)
     if (parent >= 0) {
-      const { entries, incomplete } = directory.listing
-      if (incomplete) rows[parent]!.status = items.length ? 'incomplete' : 'noneShown'
-      else if (!items.length) rows[parent]!.status = entries.length ? 'onlyHidden' : 'emptyFolder'
+      const warning = listingWarning(directory.listing, items.length)
+      if (warning) rows[parent]!.status = warning
+      else if (!items.length) rows[parent]!.status = directory.listing.entries.length ? 'onlyHidden' : 'emptyFolder'
     }
     for (const [i, item] of items.entries()) {
       const index = rows.length

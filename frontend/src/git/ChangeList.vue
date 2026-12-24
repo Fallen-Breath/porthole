@@ -23,7 +23,6 @@ const props = defineProps<{
   folder: string
   status?: WorkspaceStatus
   clean: boolean
-  loading: boolean
   initial?: ListSnapshot
 }>()
 const emit = defineEmits<{ open: [repository: Repository, target: ChangeTarget] }>()
@@ -143,9 +142,10 @@ watch([grouped, query, prefix], () => { order = undefined })
 watch(() => props.status, (next, previous) => {
   // Another click uses the order the list now shows.
   order = undefined
+  // Batches from the same query share the files map, even when an automatic retry supplied the first batch.
   if (!next || next.files !== previous?.files) return scans.clear()
   for (const append of scans) append(next)
-  if (next.updated) scans.clear()
+  if (!next.streaming) scans.clear()
 })
 
 function reviewOrder() {
@@ -159,7 +159,7 @@ function reviewOrder() {
     review.append(next, current && !collapsed.value.size ? rows.value : undefined)
   }
   append(status)
-  if (props.loading) scans.add(append)
+  if (status.streaming) scans.add(append)
   order = review.order
   return order
 }
@@ -251,8 +251,8 @@ function keydown(event: KeyboardEvent) {
       </label>
     </div>
     <p v-if="clean" class="message">{{ t('git.clean') }}</p>
-    <p v-else-if="status && filtered && !rows.length && (loading || !status.incomplete)" class="message" role="status">
-      {{ t(loading ? 'git.loading' : 'git.noMatches') }}
+    <p v-else-if="status && filtered && !rows.length && (status.streaming || !status.incomplete)" class="message" role="status">
+      {{ t(status.streaming ? 'git.loading' : 'git.noMatches') }}
     </p>
     <div v-if="rows.length" ref="tree" role="tree" tabindex="0" class="tree" :aria-label="t('git.changes')"
          :aria-activedescendant="active >= 0 ? id + '-' + active : undefined"
