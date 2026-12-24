@@ -41,8 +41,11 @@ const current = computed(() => {
   return rootLocation(previewParent.value || (draft.value.startsWith('/') ? draft.value : props.root ?? ''))
 })
 const previewReady = computed(() => !!directory.value && previewParent.value === loadedPath.value)
-const prefix = computed(() => previewReady.value
-  ? draft.value.slice(draft.value.lastIndexOf('/') + 1) : '')
+const prefix = computed<string>((previous = '') => {
+  // Ending the preview must not reveal sibling folders while the target is loading.
+  if (pending.value) return previous
+  return previewReady.value ? draft.value.slice(draft.value.lastIndexOf('/') + 1) : ''
+})
 
 // Changing just the last segment leaves the timer or in-flight read alone.
 watch(previewParent, (parent, _, onCleanup) => {
