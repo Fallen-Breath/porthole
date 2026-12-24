@@ -25,15 +25,13 @@ const { t } = useI18n()
   <PopoverPortal>
     <PopoverContent class="workspace-popover refresh-menu density-aware" align="end" :side-offset="5"
                     :collision-padding="8" :aria-label="t('workspace.refreshOptions')">
-      <div class="refresh-row">
-        <PopoverClose class="action" :disabled="busy || disabled" @click="emit('refresh')">
-          <RefreshCw :size="17" />{{ label }}
-          <span v-if="watching !== undefined" class="watching" :class="{ invisible: !watching }">
-            {{ t('workspace.watching') }}
-          </span>
-        </PopoverClose>
+      <PopoverClose class="action" :disabled="busy || disabled" @click="emit('refresh')">
+        <RefreshCw :size="17" />{{ label }}
+        <span v-if="watching !== undefined" class="watching" :class="{ invisible: !watching }">
+          {{ t('workspace.watching') }}
+        </span>
         <RefreshTime v-if="updated" :updated="updated" in-menu />
-      </div>
+      </PopoverClose>
       <hr>
       <label>
         {{ t('workspace.autoRefresh') }}

@@ -16,7 +16,7 @@ const open = ref(false)
 <template>
   <TooltipProvider :delay-duration="300" disable-hoverable-content disable-closing-trigger>
     <TooltipRoot v-model:open="open">
-      <TooltipTrigger class="refresh-time" :class="{ 'in-menu': inMenu }" :aria-label="label" @click="open = true">
+      <TooltipTrigger class="refresh-time" :as-child="inMenu" :aria-label="label" @click="!inMenu && (open = true)">
         <time :datetime="new Date(updated).toISOString()">{{ inMenu ? time : label }}</time>
       </TooltipTrigger>
       <TooltipPortal>
@@ -31,21 +31,22 @@ const open = ref(false)
 
 <style scoped>
 .refresh-time {
-  min-height: 24px;
   color: var(--muted);
   font-size: 13px;
   font-variant-numeric: tabular-nums;
+}
+
+button.refresh-time {
+  min-height: 24px;
   text-align: left;
 }
 
-.refresh-time.in-menu {
-  padding-inline: 10px;
-  border-radius: 8px;
+time.refresh-time {
+  margin-left: auto;
   text-align: right;
 }
 
 @media (hover: hover) {
-  .refresh-time:hover { color: var(--accent); }
-  .refresh-time.in-menu:hover { background: var(--soft); }
+  button.refresh-time:hover { color: var(--accent); }
 }
 </style>
