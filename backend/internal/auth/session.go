@@ -127,7 +127,7 @@ func (s *sessions) revoke(token string) error {
 		}
 	}
 	if removed, _ := result.RowsAffected(); removed != 0 {
-		slog.Info("Logout successful")
+		slog.Info("User logged out")
 	}
 	return nil
 }

@@ -219,7 +219,7 @@ func (q *query) addSafeDirectory() error {
 	if err := runCommand(cmd, "config"); err != nil {
 		return err
 	}
-	slog.Info("Added Git safe.directory", "path", root)
+	slog.Info("Added safe.directory to global Git config", "path", root)
 	return nil
 }
 

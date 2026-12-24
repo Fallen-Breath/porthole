@@ -204,7 +204,7 @@ func (s *service) grant(ctx context.Context, req trustRequest) ([]trustPath, err
 	}
 	slices.SortFunc(next, func(a, b trustedDirectory) int { return strings.Compare(a.Path, b.Path) })
 	if s.publish(next) {
-		slog.Info("Git trust updated", "path", target.Path, "scope", target.Scope)
+		slog.Info("User updated Git trust rule", "path", target.Path, "scope", target.Scope)
 	}
 	return nil, nil
 }
@@ -217,7 +217,7 @@ func (s *service) revoke(path string) error {
 	}
 	next := slices.DeleteFunc(slices.Clone(s.trusted), func(dir trustedDirectory) bool { return dir.Path == path })
 	if s.publish(next) {
-		slog.Info("Git trust revoked", "path", path)
+		slog.Info("User removed Git trust rule", "path", path)
 	}
 	return nil
 }

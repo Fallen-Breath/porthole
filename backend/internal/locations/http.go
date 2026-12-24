@@ -67,9 +67,9 @@ func validPath(path string) bool {
 	return filepath.IsAbs(path) && utf8.ValidString(path) && !strings.ContainsRune(path, 0)
 }
 
-func storageError(w http.ResponseWriter, r *http.Request, err error) {
+func storageError(w http.ResponseWriter, r *http.Request, message string, err error) {
 	if r.Context().Err() == nil {
-		slog.Error("Location storage failed", "method", r.Method, "path", r.URL.Path, "error", err)
+		slog.Error(message, "method", r.Method, "endpoint", r.URL.Path, "error", err)
 	}
 	w.WriteHeader(http.StatusServiceUnavailable)
 }
@@ -89,7 +89,11 @@ func (h handler) favorites(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if err != nil {
-		storageError(w, r, err)
+		if change == nil {
+			storageError(w, r, "Failed to read favorites", err)
+		} else {
+			storageError(w, r, "Failed to update favorites", err)
+		}
 		return
 	}
 	response.WriteJSON(w, r, http.StatusOK, list)
@@ -102,7 +106,7 @@ func (h handler) recentDirectories(w http.ResponseWriter, r *http.Request) {
 	}
 	list, err := readRecentDirectories(r.Context(), h.db)
 	if err != nil {
-		storageError(w, r, err)
+		storageError(w, r, "Failed to read recent directories", err)
 		return
 	}
 	response.WriteJSON(w, r, http.StatusOK, list)
@@ -121,7 +125,7 @@ func (h handler) recentFiles(w http.ResponseWriter, r *http.Request) {
 	}
 	list, err := readRecentFiles(r.Context(), h.db, root)
 	if err != nil {
-		storageError(w, r, err)
+		storageError(w, r, "Failed to read recent files", err)
 		return
 	}
 	response.WriteJSON(w, r, http.StatusOK, list)
@@ -134,7 +138,14 @@ func (h handler) changeRecent(w http.ResponseWriter, r *http.Request, root strin
 	}
 	opened, err := change.apply(r.Context(), h.db)
 	if err != nil {
-		storageError(w, r, err)
+		switch {
+		case root != "":
+			storageError(w, r, "Failed to update recent files", err)
+		case change.Action == "clear":
+			storageError(w, r, "Failed to clear recent directories and files", err)
+		default:
+			storageError(w, r, "Failed to update recent directories", err)
+		}
 		return
 	}
 	if opened != nil {

@@ -74,7 +74,7 @@ func (s *service) discover(w http.ResponseWriter, r *http.Request) {
 	result, err := discover(r.Context(), req.Root, req.Folders, req.Worktree, s.directories())
 	if err != nil {
 		if !errors.Is(err, errMetadata) {
-			logQueryError(r, err)
+			logGitError(r, "Git repository discovery", req.Root, err)
 		}
 		w.WriteHeader(http.StatusServiceUnavailable)
 		return
@@ -147,7 +147,7 @@ func (s *service) changeTrust(w http.ResponseWriter, r *http.Request) {
 		w.WriteHeader(http.StatusUnprocessableEntity)
 	case err != nil:
 		if r.Context().Err() == nil {
-			slog.Error("Git trust update failed", "action", req.Action, "error", err)
+			slog.Error("Failed to update Git trust rule", "action", req.Action, "path", req.Path, "error", err)
 		}
 		w.WriteHeader(http.StatusServiceUnavailable)
 	case req.Action == "preview":
@@ -203,7 +203,7 @@ func (s *service) status(w http.ResponseWriter, r *http.Request) {
 	}, s.slots)
 	if stream != nil {
 		if err != nil {
-			logQueryError(r, err)
+			logGitError(r, "Git status query", root, err)
 		}
 		end := "complete"
 		switch {
@@ -219,7 +219,7 @@ func (s *service) status(w http.ResponseWriter, r *http.Request) {
 			end = "incomplete"
 		}
 		elapsed := time.Since(start)
-		slog.Debug("Git status completed", "end", end, "duration", elapsed)
+		slog.Debug("Git status query ended", "root", root, "end", end, "duration", elapsed)
 		// The query has already released its slot and cancellation handler.
 		http.NewResponseController(w).SetWriteDeadline(time.Now().Add(15 * time.Second))
 		if err := stream.Send(statusBatch{End: end, ElapsedMS: elapsed.Milliseconds()}); err != nil {
@@ -228,7 +228,7 @@ func (s *service) status(w http.ResponseWriter, r *http.Request) {
 		stream.Close()
 		return
 	}
-	writeReadError(w, r, err)
+	writeReadError(w, r, "Git status query", root, err)
 }
 
 func validFileQuery(params url.Values) bool {
@@ -282,7 +282,7 @@ func (s *service) diff(w http.ResponseWriter, r *http.Request) {
 		defer response.InterruptWritesOnCancel(w, q.ctx)()
 		elapsed := time.Since(start).Milliseconds()
 		same := req.knownVersion != "" && result.Version == req.knownVersion
-		logging.Trace("Git diff checked", "scope", scope, "same", same, "checkOnly", req.checkOnly)
+		logging.Trace("Git diff checked", "root", root, "file", file, "scope", scope, "same", same, "checkOnly", req.checkOnly)
 		if same || req.checkOnly {
 			response.WriteJSON(w, r, http.StatusOK, diffCheckResponse{Same: same, ElapsedMS: elapsed})
 		} else {
@@ -295,7 +295,7 @@ func (s *service) diff(w http.ResponseWriter, r *http.Request) {
 		// The page keeps polling the original scope even when the change disappears.
 		response.WriteJSON(w, r, http.StatusGone, diffGoneResponse{ElapsedMS: time.Since(start).Milliseconds()})
 	} else if !sent {
-		writeReadError(w, r, err)
+		writeReadError(w, r, "Git diff query", root, err)
 	}
 }
 
@@ -319,7 +319,7 @@ func (s *service) index(w http.ResponseWriter, r *http.Request) {
 		return err
 	}, s.slots)
 	if err != nil {
-		writeReadError(w, r, err)
+		writeReadError(w, r, "Git index query", params.Get("root"), err)
 		return
 	}
 	response.WriteJSON(w, r, http.StatusOK, indexResponse{ID: id, ElapsedMS: time.Since(start).Milliseconds()})
@@ -353,33 +353,33 @@ func (s *service) blob(w http.ResponseWriter, r *http.Request) {
 		return nil
 	}, s.diffSlots, s.slots)
 	if !sent {
-		writeReadError(w, r, err)
+		writeReadError(w, r, "Git blob query", root, err)
 	}
 }
 
 var errUnsupported = errors.New("cannot preview Git object")
 
-func logQueryError(r *http.Request, err error) {
+func logGitError(r *http.Request, operation, root string, err error) {
 	if r.Context().Err() != nil {
 		return
 	}
 	var networkError *net.OpError
 	switch {
 	case errors.Is(err, context.DeadlineExceeded):
-		slog.Warn("Git query timed out", "path", r.URL.Path)
+		slog.Warn(operation+" timed out", "endpoint", r.URL.Path, "root", root)
 	case errors.Is(err, errGitMissing), errors.Is(err, errGitVersion):
-		slog.Warn("Git unavailable", "error", err)
+		slog.Warn("Git unavailable", "endpoint", r.URL.Path, "root", root, "error", err)
 	case errors.Is(err, errUntrusted), errors.Is(err, errChanged), errors.Is(err, errBusy),
 		errors.Is(err, errOwnership), errors.Is(err, errUnsupported), errors.Is(err, errWildcard),
 		files.IsExpectedError(err), errors.As(err, &networkError):
-		slog.Debug("Git query stopped", "path", r.URL.Path, "error", err)
+		slog.Debug(operation+" stopped", "endpoint", r.URL.Path, "root", root, "error", err)
 	default:
-		slog.Error("Git query failed", "path", r.URL.Path, "error", err)
+		slog.Error(operation+" failed", "endpoint", r.URL.Path, "root", root, "error", err)
 	}
 }
 
-func writeReadError(w http.ResponseWriter, r *http.Request, err error) {
-	logQueryError(r, err)
+func writeReadError(w http.ResponseWriter, r *http.Request, operation, root string, err error) {
+	logGitError(r, operation, root, err)
 	switch {
 	case errors.Is(err, errUnsupported), errors.Is(err, files.ErrTooLarge):
 		response.WriteJSON(w, r, http.StatusUnprocessableEntity, "unsupported")
@@ -418,7 +418,7 @@ func (s *service) addSafeDirectory(w http.ResponseWriter, r *http.Request) {
 	}
 	err := s.run(r.Context(), req.Path, req.Root, configTimeout, (*query).addSafeDirectory, s.configSlot)
 	if err != nil {
-		logQueryError(r, err)
+		logGitError(r, "Global Git safe.directory update", req.Root, err)
 	}
 	switch {
 	case err == nil:

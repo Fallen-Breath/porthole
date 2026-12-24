@@ -50,8 +50,8 @@ func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	if err != nil {
 		return
 	}
-	slog.Debug("WebSocket connected")
-	defer slog.Debug("WebSocket disconnected")
+	slog.Debug("WebSocket client connected")
+	defer slog.Debug("WebSocket client disconnected")
 	defer conn.CloseNow()
 	conn.SetReadLimit(4 << 20)
 
@@ -80,7 +80,7 @@ func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			// Confirm each list before sending changes indexed into it.
 			reply.Type = "ready"
 			reply.Errors = subs.replace(ctx, targets)
-			slog.Debug("Subscriptions updated", "targets", len(subs.items), "rejected", len(reply.Errors))
+			slog.Debug("WebSocket subscriptions updated", "accepted", len(subs.items), "rejected", len(reply.Errors))
 		case event, ok := <-subs.events:
 			if !ok {
 				subs.close()
@@ -107,7 +107,7 @@ func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 				continue
 			}
 			reply.Type = "changed"
-			logging.Trace("Changes detected", "targets", len(reply.Indices))
+			logging.Trace("Changes detected in subscribed targets", "targets", len(reply.Indices))
 		}
 		if !send(ctx, conn, reply) {
 			return
@@ -152,7 +152,7 @@ func readRequests(ctx context.Context, conn *websocket.Conn, requests chan<- []u
 func send(ctx context.Context, conn *websocket.Conn, reply message) bool {
 	data, err := json.Marshal(reply)
 	if err != nil {
-		slog.Error("Failed to encode update", "error", err)
+		slog.Error("Failed to encode WebSocket message", "type", reply.Type, "error", err)
 		return false
 	}
 	if ctx.Err() != nil {

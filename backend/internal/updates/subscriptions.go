@@ -154,9 +154,9 @@ func (s *subscriptions) syncWatches() {
 	err := s.updateWatches(want)
 	// Reconciliation retries unavailable watches on every periodic check.
 	if err != nil && !s.degraded {
-		slog.Warn("File watcher unavailable", "fallback", "polling", "error", err)
+		slog.Warn("File watching degraded", "fallback", "polling", "error", err)
 	} else if err == nil && s.degraded {
-		slog.Debug("File watches restored")
+		slog.Debug("File watching restored")
 	}
 	s.degraded = err != nil
 }
@@ -176,7 +176,7 @@ func (s *subscriptions) updateWatches(want map[string]bool) error {
 		} else if err := s.watcher.Remove(dir); err == nil {
 			logging.Trace("Removed directory watch", "path", dir)
 		} else {
-			logging.Trace("Directory unwatch failed", "path", dir, "error", err)
+			logging.Trace("Failed to remove directory watch", "path", dir, "error", err)
 		}
 	}
 	var firstErr error

@@ -138,7 +138,7 @@ func (h *Handler) login(w http.ResponseWriter, r *http.Request) {
 
 	token, err := h.sessions.create(r.Context(), req.Password, h.config.SessionDuration)
 	if errors.Is(err, errInvalidPassword) {
-		slog.Debug("Incorrect login password")
+		slog.Debug("User login rejected", "reason", "incorrectPassword")
 		w.WriteHeader(http.StatusUnauthorized)
 		return
 	}
@@ -149,7 +149,7 @@ func (h *Handler) login(w http.ResponseWriter, r *http.Request) {
 		w.WriteHeader(http.StatusServiceUnavailable)
 		return
 	}
-	slog.Info("Login successful")
+	slog.Info("User logged in")
 	h.setCookie(w, token)
 	w.WriteHeader(http.StatusNoContent)
 }

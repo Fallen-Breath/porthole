@@ -118,7 +118,7 @@ func (results *contentResults) flush() error {
 	if results.buffered == 0 {
 		return nil
 	}
-	logging.Trace("Search result batch", "lines", results.buffered)
+	logging.Trace("Content search result batch", "lines", results.buffered)
 	err := results.send(results.batch)
 	results.batch = contentSearchBatch{}
 	results.buffered = 0
@@ -159,7 +159,7 @@ func (req contentSearchRequest) scan(parent context.Context, program string, res
 	if err != nil {
 		return "", err
 	}
-	logging.Trace("Content search started", "regex", req.Regex, "checkPaths", checkPaths)
+	logging.Trace("Content search started", "root", req.Root, "subdir", req.Subdir, "regex", req.Regex, "checkPaths", checkPaths)
 	ctx, cancel := context.WithCancel(parent)
 	var workers sync.WaitGroup
 	defer func() {

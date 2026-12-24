@@ -54,7 +54,11 @@ func listDirectory(w http.ResponseWriter, r *http.Request, defaultDirectory stri
 	if listing.Root == "" {
 		listing.Root = initialRoot
 	}
-	slog.Debug("Directory read", "entries", len(listing.Entries), "incomplete", listing.Incomplete)
+	path := query.Get("root")
+	if subdir := query.Get("path"); subdir != "" {
+		path = strings.TrimSuffix(path, "/") + "/" + subdir
+	}
+	slog.Debug("Directory read", "path", path, "entries", len(listing.Entries), "incomplete", listing.Incomplete)
 	response.WriteJSON(w, r, http.StatusOK, listing)
 }
 
@@ -118,9 +122,9 @@ func Download(w http.ResponseWriter, r *http.Request) {
 	// A growing file must still finish downloading at its initial length.
 	if _, err := io.CopyN(w, file.File, file.metadata.size); err != nil {
 		if _, ok := errors.AsType[*fs.PathError](err); ok {
-			slog.Error("Download read failed", "error", err)
+			slog.Error("Failed to read file for download", "path", file.Name(), "error", err)
 		} else {
-			slog.Debug("Download interrupted", "error", err)
+			slog.Debug("Download interrupted", "path", file.Name(), "error", err)
 		}
 		panic(http.ErrAbortHandler)
 	}
@@ -144,7 +148,7 @@ func writeFileError(w http.ResponseWriter, r *http.Request, err error, failure f
 		status = http.StatusUnprocessableEntity
 	default:
 		if r.Context().Err() == nil {
-			slog.Error("File access failed", "path", r.URL.Path, "error", err)
+			slog.Error("File access failed", "endpoint", r.URL.Path, "error", err)
 		}
 		status = http.StatusInternalServerError
 	}
