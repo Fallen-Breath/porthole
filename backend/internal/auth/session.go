@@ -6,7 +6,6 @@ import (
 	"crypto/sha256"
 	"database/sql"
 	"errors"
-	"log/slog"
 	"sync"
 	"time"
 )
@@ -112,22 +111,20 @@ func (s *sessions) end(ctx context.Context) {
 	delete(s.active, ctx)
 }
 
-func (s *sessions) revoke(token string) error {
+func (s *sessions) revoke(token string) (bool, error) {
 	digest := sessionDigest(token)
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	// Finish revocation even if the client disconnects before receiving the response.
 	result, err := s.db.Exec("DELETE FROM sessions WHERE digest = ?", digest[:])
 	if err != nil {
-		return err
+		return false, err
 	}
 	for _, req := range s.active {
 		if req.digest == digest {
 			req.cancel()
 		}
 	}
-	if removed, _ := result.RowsAffected(); removed != 0 {
-		slog.Info("User logged out")
-	}
-	return nil
+	removed, _ := result.RowsAffected()
+	return removed != 0, nil
 }

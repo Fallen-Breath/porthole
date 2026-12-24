@@ -50,8 +50,9 @@ func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	if err != nil {
 		return
 	}
-	slog.Debug("WebSocket client connected")
-	defer slog.Debug("WebSocket client disconnected")
+	client := logging.Client(r.Context())
+	slog.Debug("WebSocket client connected", client)
+	defer slog.Debug("WebSocket client disconnected", client)
 	defer conn.CloseNow()
 	conn.SetReadLimit(4 << 20)
 

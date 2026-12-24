@@ -172,14 +172,14 @@ func TestRevokeOverlappingTrust(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := s.revoke(parent); err != nil {
+	if err := s.revoke(t.Context(), parent); err != nil {
 		t.Fatal(err)
 	}
 	checkAccess(t, s, root, "trusted")
 	if q.ctx.Err() != nil {
 		t.Fatal("query cancelled while the worktree itself was still trusted")
 	}
-	if err := s.revoke(root); err != nil {
+	if err := s.revoke(t.Context(), root); err != nil {
 		t.Fatal(err)
 	}
 	select {

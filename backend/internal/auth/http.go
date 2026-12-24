@@ -11,6 +11,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/Fallen-Breath/porthole/backend/internal/logging"
 	"github.com/Fallen-Breath/porthole/backend/internal/response"
 )
 
@@ -138,7 +139,7 @@ func (h *Handler) login(w http.ResponseWriter, r *http.Request) {
 
 	token, err := h.sessions.create(r.Context(), req.Password, h.config.SessionDuration)
 	if errors.Is(err, errInvalidPassword) {
-		slog.Debug("User login rejected", "reason", "incorrectPassword")
+		slog.Debug("User login rejected", logging.Client(r.Context()), "reason", "incorrectPassword")
 		w.WriteHeader(http.StatusUnauthorized)
 		return
 	}
@@ -149,17 +150,21 @@ func (h *Handler) login(w http.ResponseWriter, r *http.Request) {
 		w.WriteHeader(http.StatusServiceUnavailable)
 		return
 	}
-	slog.Info("User logged in")
+	slog.Info("User logged in", logging.Client(r.Context()))
 	h.setCookie(w, token)
 	w.WriteHeader(http.StatusNoContent)
 }
 
 func (h *Handler) logout(w http.ResponseWriter, r *http.Request) {
 	if cookie, err := r.Cookie(h.cookieName()); err == nil {
-		if err := h.sessions.revoke(cookie.Value); err != nil {
+		removed, err := h.sessions.revoke(cookie.Value)
+		if err != nil {
 			slog.Error("Failed to revoke session", "error", err)
 			w.WriteHeader(http.StatusServiceUnavailable)
 			return
+		}
+		if removed {
+			slog.Info("User logged out", logging.Client(r.Context()))
 		}
 	}
 	h.setCookie(w, "")

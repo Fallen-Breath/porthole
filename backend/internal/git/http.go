@@ -136,7 +136,7 @@ func (s *service) changeTrust(w http.ResponseWriter, r *http.Request) {
 	var preview []trustPath
 	var err error
 	if req.Action == "remove" {
-		err = s.revoke(req.Path)
+		err = s.revoke(r.Context(), req.Path)
 	} else {
 		preview, err = s.grant(r.Context(), req)
 	}

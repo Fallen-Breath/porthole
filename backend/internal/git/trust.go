@@ -9,6 +9,8 @@ import (
 	"slices"
 	"strings"
 	"sync"
+
+	"github.com/Fallen-Breath/porthole/backend/internal/logging"
 )
 
 type trustedDirectory struct {
@@ -204,12 +206,12 @@ func (s *service) grant(ctx context.Context, req trustRequest) ([]trustPath, err
 	}
 	slices.SortFunc(next, func(a, b trustedDirectory) int { return strings.Compare(a.Path, b.Path) })
 	if s.publish(next) {
-		slog.Info("User updated Git trust rule", "path", target.Path, "scope", target.Scope)
+		slog.Info("User updated Git trust rule", logging.Client(ctx), "path", target.Path, "scope", target.Scope)
 	}
 	return nil, nil
 }
 
-func (s *service) revoke(path string) error {
+func (s *service) revoke(ctx context.Context, path string) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	if _, err := s.db.Exec("DELETE FROM trusted_directories WHERE path = ?", path); err != nil {
@@ -217,7 +219,7 @@ func (s *service) revoke(path string) error {
 	}
 	next := slices.DeleteFunc(slices.Clone(s.trusted), func(dir trustedDirectory) bool { return dir.Path == path })
 	if s.publish(next) {
-		slog.Info("User removed Git trust rule", "path", path)
+		slog.Info("User removed Git trust rule", logging.Client(ctx), "path", path)
 	}
 	return nil
 }

@@ -5,7 +5,16 @@ import (
 	"log/slog"
 	"net/http"
 	"time"
+
+	"github.com/Fallen-Breath/porthole/backend/internal/request"
 )
+
+func Client(ctx context.Context) slog.Attr {
+	if ip := request.ClientIP(ctx); ip != "" {
+		return slog.String("client", ip)
+	}
+	return slog.Attr{}
+}
 
 func Requests(next http.Handler) http.Handler {
 	if !slog.Default().Enabled(context.Background(), slog.LevelDebug) {
@@ -21,7 +30,7 @@ func Requests(next http.Handler) http.Handler {
 			if out.status != 0 {
 				status = slog.Int("status", out.status)
 			}
-			slog.Debug(message, "method", r.Method, "path", r.URL.EscapedPath(), status, "duration", time.Since(start))
+			slog.Debug(message, Client(r.Context()), "method", r.Method, "path", r.URL.EscapedPath(), status, "duration", time.Since(start))
 		}()
 		next.ServeHTTP(out, r)
 		message = "HTTP request"
