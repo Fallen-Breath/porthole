@@ -5,7 +5,7 @@ import { test } from 'node:test'
 import { EditorSelection, EditorState, type TransactionSpec } from '@codemirror/state'
 import type { EditorView } from '@codemirror/view'
 
-import { jumpTo, mapReadingPosition, sourceDocument } from '../editor.ts'
+import { jumpTo, jumpToMatch, mapReadingPosition, sourceDocument } from '../editor.ts'
 
 test('an insertion above and a comment after the selection preserve the reading line and selected text', () => {
   const before = 'func read() {\n  return value\n}'
@@ -22,8 +22,8 @@ test('an insertion above and a comment after the selection preserve the reading 
   assert.equal(updated.sliceString(from, to), 'value')
 })
 
-test('jump and cursor position use one-based code point columns', () => {
-  const source = sourceDocument('\uFEFF甲😀X\r\n\te\u0301Y\n')
+function editor(text: string) {
+  const source = sourceDocument(text)
   let state = EditorState.create({ doc: source.doc })
   const view = {
     get state() { return state },
@@ -31,24 +31,51 @@ test('jump and cursor position use one-based code point columns', () => {
       state = state.update(spec).state
     },
   } as EditorView
+  return { source, view }
+}
 
-  assert.deepEqual(source.cursorPosition(state), [1, 1, 0])
+test('jump and cursor position use one-based code point columns', () => {
+  const { source, view } = editor('\uFEFF甲😀X\r\n\te\u0301Y\n')
+  assert.deepEqual(source.cursorPosition(view.state), [1, 1, 0])
   assert.ok(jumpTo(view, 1, 3))
-  assert.equal(state.sliceDoc(0, state.selection.main.head), '甲😀')
-  assert.deepEqual(source.cursorPosition(state), [1, 3, 0])
+  assert.equal(view.state.sliceDoc(0, view.state.selection.main.head), '甲😀')
+  assert.deepEqual(source.cursorPosition(view.state), [1, 3, 0])
 
   assert.ok(jumpTo(view, 2, 4))
-  assert.equal(state.sliceDoc(state.selection.main.head), 'Y\n')
-  assert.deepEqual(source.cursorPosition(state), [2, 4, 0])
+  assert.equal(view.state.sliceDoc(view.state.selection.main.head), 'Y\n')
+  assert.deepEqual(source.cursorPosition(view.state), [2, 4, 0])
 
   assert.ok(jumpTo(view, 3, 1))
-  assert.equal(state.selection.main.head, source.doc.length)
-  assert.deepEqual(source.cursorPosition(state), [3, 1, 0])
+  assert.equal(view.state.selection.main.head, source.doc.length)
+  assert.deepEqual(source.cursorPosition(view.state), [3, 1, 0])
 
   assert.equal(jumpTo(view, 0, 1), false)
   assert.equal(jumpTo(view, 4, 1), false)
   assert.equal(jumpTo(view, 1, 0), false)
   assert.equal(jumpTo(view, 1, 5), false)
+})
+
+test('a search match selects code points with the cursor at the start', () => {
+  const { source, view } = editor('first\r\n甲😀Foo𠮷1 and more')
+  jumpToMatch(view, 2, 3, 5)
+  assert.equal(source.copyText(view.state), 'Foo𠮷1')
+  assert.deepEqual(source.cursorPosition(view.state), [2, 3, 5])
+
+  jumpToMatch(view, 2, 8, 0)
+  assert.deepEqual(source.cursorPosition(view.state), [2, 8, 0])
+})
+
+test('a search match respects the current line and file boundaries after edits', () => {
+  const { source, view } = editor('prefix fo\nlast')
+  jumpToMatch(view, 1, 8, 5)
+  assert.equal(source.copyText(view.state), 'fo')
+  assert.deepEqual(source.cursorPosition(view.state), [1, 8, 2])
+
+  jumpToMatch(view, 1, 15, 5)
+  assert.deepEqual(source.cursorPosition(view.state), [1, 10, 0])
+
+  jumpToMatch(view, 3, 1, 5)
+  assert.deepEqual(source.cursorPosition(view.state), [2, 5, 0])
 })
 
 test('selection direction changes the cursor but preserves the original text and count', () => {

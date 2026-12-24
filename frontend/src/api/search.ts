@@ -1,5 +1,5 @@
 import type { ContentSearchRequest } from './contentSearch'
-import { fileErrors } from './directory'
+import { fileErrors } from './directory.ts'
 
 export interface SearchScope {
   root: string

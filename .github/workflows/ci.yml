@@ -79,6 +79,53 @@ jobs:
         if: matrix.git == 'system'
         run: go test -count=1 -race -tags=integration ./internal/git/integration
 
+  test-search-integration:
+    name: Test Search Integration (rg ${{ matrix.rg }})
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        rg: ['14.0.0', latest]
+    defaults:
+      run:
+        working-directory: backend
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-go@v7
+        with:
+          go-version-file: backend/go.mod
+          cache-dependency-path: backend/go.sum
+
+      - name: Install ripgrep
+        working-directory: ${{ runner.temp }}
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          version='${{ matrix.rg }}'
+          if [[ "$version" == latest ]]; then
+            curl -fsS --retry 3 -H "Authorization: Bearer $GH_TOKEN" \
+              -o release.json https://api.github.com/repos/BurntSushi/ripgrep/releases/latest
+            version=$(jq -er .tag_name release.json)
+            sha256=$(jq -er '.tag_name as $v | .assets[]
+              | select(.name == "ripgrep-\($v)-x86_64-unknown-linux-musl.tar.gz")
+              | .digest | ltrimstr("sha256:")' release.json)
+          else
+            sha256=a18e0b611f9d9976b11ab8c3355a92c68c8bd1965b0d99366777751343e33938
+          fi
+          dist="ripgrep-$version-x86_64-unknown-linux-musl"
+          curl -fsSL --retry 3 -o rg.tar.gz "https://github.com/BurntSushi/ripgrep/releases/download/$version/$dist.tar.gz"
+          echo "$sha256  rg.tar.gz" | sha256sum -c -
+          tar -xzf rg.tar.gz "$dist/rg"
+          echo "$RUNNER_TEMP/$dist" >> "$GITHUB_PATH"
+
+      - name: Test directory search
+        run: |
+          rg --version
+          go test -count=1 -tags=integration ./internal/search/integration
+      - name: Test directory search with the race detector
+        if: matrix.rg == 'latest'
+        run: go test -count=1 -race -tags=integration ./internal/search/integration
+
   test-frontend:
     name: Test Frontend
     runs-on: ubuntu-latest
@@ -98,7 +145,7 @@ jobs:
 
   image:
     name: Build Docker Image
-    needs: [test-backend, test-git-integration, test-frontend]
+    needs: [test-backend, test-git-integration, test-search-integration, test-frontend]
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v7

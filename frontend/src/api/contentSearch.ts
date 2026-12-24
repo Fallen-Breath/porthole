@@ -1,4 +1,4 @@
-import { postSearch, searchErrors, type SearchError, type SearchHighlight, type SearchScope } from './search'
+import { postSearch, searchErrors, type SearchError, type SearchHighlight, type SearchScope } from './search.ts'
 
 export interface ContentSearchRequest extends SearchScope {
   query: string
