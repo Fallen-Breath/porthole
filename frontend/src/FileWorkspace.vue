@@ -1041,8 +1041,23 @@ function followButton(event: MouseEvent, selector: string) {
   background: linear-gradient(to right, var(--border) 1px, transparent 1px);
 }
 
-.grip:hover, .grip:focus-visible, .grip[data-state="drag"] {
+.grip::before {
+  content: '';
+  display: block;
+  height: 100%;
   background: var(--accent);
+  opacity: 0;
+  transition: opacity 100ms ease-out;
+}
+
+.grip:hover::before {
+  opacity: 1;
+  transition-delay: 300ms;
+}
+
+.grip:focus-visible::before, .grip[data-state="drag"]::before {
+  opacity: 1;
+  transition: none;
 }
 
 .reading-area {
