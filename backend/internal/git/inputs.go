@@ -8,6 +8,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"strings"
+	"time"
 
 	"github.com/Fallen-Breath/porthole/backend/internal/files"
 )
@@ -63,11 +64,13 @@ func (q *query) diffText(old, next []byte, dir string) (patch, error) {
 	out := limitedOutput{limit: maxPatchBytes}
 	var warnings gitWarnings
 	cmd.Stdout, cmd.Stderr = &out, &warnings
+	start := time.Now()
 	if q.program.diffPipes {
 		err = diffWithPipe(cmd, next)
 	} else {
 		err = diffWithFile(cmd, next, dir)
 	}
+	err = commandResult(cmd, "diff", start, err)
 	if out.overflow {
 		return patch{}, files.ErrTooLarge
 	}

@@ -6,6 +6,7 @@ import (
 	"crypto/sha256"
 	"database/sql"
 	"errors"
+	"log/slog"
 	"sync"
 	"time"
 )
@@ -116,13 +117,17 @@ func (s *sessions) revoke(token string) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	// Finish revocation even if the client disconnects before receiving the response.
-	if _, err := s.db.Exec("DELETE FROM sessions WHERE digest = ?", digest[:]); err != nil {
+	result, err := s.db.Exec("DELETE FROM sessions WHERE digest = ?", digest[:])
+	if err != nil {
 		return err
 	}
 	for _, req := range s.active {
 		if req.digest == digest {
 			req.cancel()
 		}
+	}
+	if removed, _ := result.RowsAffected(); removed != 0 {
+		slog.Info("Logout successful")
 	}
 	return nil
 }

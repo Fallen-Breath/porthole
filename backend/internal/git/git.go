@@ -5,6 +5,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"log/slog"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -12,6 +13,8 @@ import (
 	"syscall"
 	"time"
 	"unicode/utf8"
+
+	"github.com/Fallen-Breath/porthole/backend/internal/logging"
 )
 
 var (
@@ -45,7 +48,7 @@ func (s *service) findGit(ctx context.Context) (gitBinary, error) {
 	cmd := newCommand(ctx, path, "/", "--version")
 	var out metadataOutput
 	cmd.Stdout = &out
-	if err := cmd.Run(); err != nil {
+	if err := runCommand(cmd, "--version"); err != nil {
 		if ctx.Err() != nil {
 			return gitBinary{}, ctx.Err()
 		}
@@ -101,6 +104,20 @@ func newCommand(ctx context.Context, program, dir string, args ...string) *exec.
 		return err
 	}
 	return cmd
+}
+
+func runCommand(cmd *exec.Cmd, name string) error {
+	start := time.Now()
+	return commandResult(cmd, name, start, cmd.Run())
+}
+
+// Record the subcommand only. Arguments and stderr can contain repository data.
+func commandResult(cmd *exec.Cmd, name string, start time.Time, err error) error {
+	logging.Trace("Git command", "command", name, "exitCode", cmd.ProcessState.ExitCode(), "duration", time.Since(start))
+	if err != nil {
+		return fmt.Errorf("git %s: %w", name, err)
+	}
+	return nil
 }
 
 func (q *query) command(dir string, args ...string) (*exec.Cmd, error) {
@@ -168,7 +185,11 @@ func (q *query) git(args ...string) (string, error) {
 	var out metadataOutput
 	var diagnostics gitWarnings
 	cmd.Stdout, cmd.Stderr = &out, &diagnostics
-	err = cmd.Run()
+	name := args[0]
+	if strings.HasPrefix(name, "--") {
+		name = args[1] // --literal-pathspecs or --no-replace-objects
+	}
+	err = runCommand(cmd, name)
 	if !utf8.Valid(out) {
 		return "", errMetadata
 	}
@@ -195,7 +216,11 @@ func (q *query) addSafeDirectory() error {
 	}
 	// Give Git a chance to remove its global config lock on cancellation.
 	cmd.Cancel = func() error { return cmd.Process.Signal(syscall.SIGTERM) }
-	return cmd.Run()
+	if err := runCommand(cmd, "config"); err != nil {
+		return err
+	}
+	slog.Info("Added Git safe.directory", "path", root)
+	return nil
 }
 
 func exited(err error, code int) bool {

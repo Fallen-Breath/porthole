@@ -5,11 +5,14 @@ import (
 	"context"
 	"encoding/json/v2"
 	"errors"
+	"fmt"
 	"io"
 	"os/exec"
 	"strings"
 	"sync"
 	"time"
+
+	"github.com/Fallen-Breath/porthole/backend/internal/logging"
 )
 
 func (req contentSearchRequest) readContent(ctx context.Context, program string, args []string, yield func(contentHit) error) (string, error) {
@@ -31,7 +34,8 @@ func (req contentSearchRequest) readContent(ctx context.Context, program string,
 			}
 			var msg rgMessage
 			if err := json.Unmarshal(record, &msg); err != nil {
-				return err
+				// Decoder errors may quote the matching line or search term.
+				return fmt.Errorf("invalid ripgrep JSON (%T)", err)
 			}
 			switch msg.Type {
 			case "summary":
@@ -114,6 +118,7 @@ func (results *contentResults) flush() error {
 	if results.buffered == 0 {
 		return nil
 	}
+	logging.Trace("Search result batch", "lines", results.buffered)
 	err := results.send(results.batch)
 	results.batch = contentSearchBatch{}
 	results.buffered = 0
@@ -154,6 +159,7 @@ func (req contentSearchRequest) scan(parent context.Context, program string, res
 	if err != nil {
 		return "", err
 	}
+	logging.Trace("Content search started", "regex", req.Regex, "checkPaths", checkPaths)
 	ctx, cancel := context.WithCancel(parent)
 	var workers sync.WaitGroup
 	defer func() {

@@ -4,6 +4,7 @@ import (
 	"database/sql"
 	"encoding/json/v2"
 	"errors"
+	"log/slog"
 	"mime"
 	"net/http"
 	"net/url"
@@ -66,6 +67,13 @@ func validPath(path string) bool {
 	return filepath.IsAbs(path) && utf8.ValidString(path) && !strings.ContainsRune(path, 0)
 }
 
+func storageError(w http.ResponseWriter, r *http.Request, err error) {
+	if r.Context().Err() == nil {
+		slog.Error("Location storage failed", "method", r.Method, "path", r.URL.Path, "error", err)
+	}
+	w.WriteHeader(http.StatusServiceUnavailable)
+}
+
 func (h handler) favorites(w http.ResponseWriter, r *http.Request) {
 	var change *favoriteChange
 	if r.Method == http.MethodPost {
@@ -81,7 +89,7 @@ func (h handler) favorites(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if err != nil {
-		w.WriteHeader(http.StatusServiceUnavailable)
+		storageError(w, r, err)
 		return
 	}
 	response.WriteJSON(w, r, http.StatusOK, list)
@@ -94,7 +102,7 @@ func (h handler) recentDirectories(w http.ResponseWriter, r *http.Request) {
 	}
 	list, err := readRecentDirectories(r.Context(), h.db)
 	if err != nil {
-		w.WriteHeader(http.StatusServiceUnavailable)
+		storageError(w, r, err)
 		return
 	}
 	response.WriteJSON(w, r, http.StatusOK, list)
@@ -113,7 +121,7 @@ func (h handler) recentFiles(w http.ResponseWriter, r *http.Request) {
 	}
 	list, err := readRecentFiles(r.Context(), h.db, root)
 	if err != nil {
-		w.WriteHeader(http.StatusServiceUnavailable)
+		storageError(w, r, err)
 		return
 	}
 	response.WriteJSON(w, r, http.StatusOK, list)
@@ -126,7 +134,7 @@ func (h handler) changeRecent(w http.ResponseWriter, r *http.Request, root strin
 	}
 	opened, err := change.apply(r.Context(), h.db)
 	if err != nil {
-		w.WriteHeader(http.StatusServiceUnavailable)
+		storageError(w, r, err)
 		return
 	}
 	if opened != nil {

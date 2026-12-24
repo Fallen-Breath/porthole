@@ -4,6 +4,7 @@ import (
 	"context"
 	"database/sql"
 	"errors"
+	"log/slog"
 	"path/filepath"
 	"slices"
 	"strings"
@@ -202,7 +203,9 @@ func (s *service) grant(ctx context.Context, req trustRequest) ([]trustPath, err
 		return nil, err
 	}
 	slices.SortFunc(next, func(a, b trustedDirectory) int { return strings.Compare(a.Path, b.Path) })
-	s.publish(next)
+	if s.publish(next) {
+		slog.Info("Git trust updated", "path", target.Path, "scope", target.Scope)
+	}
 	return nil, nil
 }
 
@@ -212,14 +215,17 @@ func (s *service) revoke(path string) error {
 	if _, err := s.db.Exec("DELETE FROM trusted_directories WHERE path = ?", path); err != nil {
 		return err
 	}
-	s.publish(slices.DeleteFunc(slices.Clone(s.trusted), func(dir trustedDirectory) bool { return dir.Path == path }))
+	next := slices.DeleteFunc(slices.Clone(s.trusted), func(dir trustedDirectory) bool { return dir.Path == path })
+	if s.publish(next) {
+		slog.Info("Git trust revoked", "path", path)
+	}
 	return nil
 }
 
 // Called with mu held. Replacing a rule can narrow its scope just like a removal.
-func (s *service) publish(next directories) {
+func (s *service) publish(next directories) bool {
 	if slices.Equal(next, s.trusted) {
-		return
+		return false
 	}
 	s.trusted = next
 	for q := range s.active {
@@ -230,4 +236,5 @@ func (s *service) publish(next directories) {
 	for _, notify := range s.trustChanged {
 		notify()
 	}
+	return true
 }

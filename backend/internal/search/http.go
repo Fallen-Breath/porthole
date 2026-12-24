@@ -5,13 +5,16 @@ import (
 	"encoding/json/v2"
 	"errors"
 	"io/fs"
+	"log/slog"
 	"mime"
+	"net"
 	"net/http"
 	"strings"
 	"syscall"
 	"time"
 
 	"github.com/Fallen-Breath/porthole/backend/internal/files"
+	"github.com/Fallen-Breath/porthole/backend/internal/logging"
 	"github.com/Fallen-Breath/porthole/backend/internal/response"
 )
 
@@ -62,6 +65,7 @@ func handler[T searchRequest](
 		case admitted <- struct{}{}:
 			defer func() { <-admitted }()
 		default:
+			slog.Debug("Search queue full", "path", r.URL.Path)
 			response.WriteJSON(w, r, http.StatusServiceUnavailable, "busy")
 			return
 		}
@@ -92,12 +96,19 @@ func (rg *ripgrep) findFiles(ctx context.Context, w http.ResponseWriter, r *http
 		writeError(w, r, err)
 		return
 	}
-	result.ElapsedMS = time.Since(start).Milliseconds()
+	elapsed := time.Since(start)
+	result.ElapsedMS = elapsed.Milliseconds()
+	if result.End == "timeout" {
+		slog.Warn("File search timed out", "matched", result.Matched, "duration", elapsed)
+	} else {
+		slog.Debug("File search completed", "matched", result.Matched, "end", result.End, "duration", elapsed)
+	}
 	http.NewResponseController(w).SetWriteDeadline(time.Now().Add(15 * time.Second))
 	response.WriteJSON(w, r, http.StatusOK, result)
 }
 
 func (rg *ripgrep) findContent(ctx context.Context, w http.ResponseWriter, r *http.Request, req contentSearchRequest) {
+	start := time.Now()
 	program, err := rg.prepare(ctx, req.Root)
 	if err != nil {
 		writeError(w, r, err)
@@ -121,6 +132,7 @@ func (rg *ripgrep) findContent(ctx context.Context, w http.ResponseWriter, r *ht
 	switch {
 	case errors.Is(ctx.Err(), context.DeadlineExceeded):
 		end = "timeout"
+		slog.Warn("Content search timed out", "lines", results.total, "duration", time.Since(start))
 	case errors.Is(err, errResultLimit):
 		end = "limit"
 	case err != nil && stream == nil:
@@ -128,7 +140,13 @@ func (rg *ripgrep) findContent(ctx context.Context, w http.ResponseWriter, r *ht
 		return
 	case err != nil:
 		end = "readFailed"
+		if _, ok := errors.AsType[*net.OpError](err); ok {
+			slog.Debug("Search stream interrupted", "error", err)
+		} else {
+			slog.Error("Content search failed", "lines", results.total, "error", err)
+		}
 	}
+	slog.Debug("Content search completed", "lines", results.total, "end", end, "duration", time.Since(start))
 	http.NewResponseController(w).SetWriteDeadline(time.Now().Add(15 * time.Second))
 	if stream == nil {
 		stream = response.NewJSONStream(w, r)
@@ -136,6 +154,7 @@ func (rg *ripgrep) findContent(ctx context.Context, w http.ResponseWriter, r *ht
 	// Once the scan has stopped, the last confirmed rows and the end
 	// marker share a write deadline independent of the scan deadline.
 	if results.buffered != 0 {
+		logging.Trace("Search result batch", "lines", results.buffered)
 		if err := stream.Send(results.batch); err != nil {
 			panic(http.ErrAbortHandler)
 		}
@@ -155,10 +174,13 @@ func writeError(w http.ResponseWriter, r *http.Request, err error) {
 	case errors.Is(err, errInvalidGlob), errors.Is(err, syscall.E2BIG):
 		response.WriteJSON(w, r, http.StatusBadRequest, "invalidGlob")
 	case errors.Is(err, context.DeadlineExceeded):
+		slog.Warn("Search timed out", "path", r.URL.Path)
 		response.WriteJSON(w, r, http.StatusServiceUnavailable, "timeout")
 	case errors.Is(err, errMissing):
+		slog.Warn("Search unavailable", "error", err)
 		response.WriteJSON(w, r, http.StatusServiceUnavailable, "rgMissing")
 	case errors.Is(err, errVersion):
+		slog.Warn("Search unavailable", "error", err)
 		response.WriteJSON(w, r, http.StatusServiceUnavailable, "rgVersion")
 	case errors.Is(err, fs.ErrNotExist):
 		response.WriteJSON(w, r, http.StatusNotFound, "notFound")
@@ -171,6 +193,7 @@ func writeError(w http.ResponseWriter, r *http.Request, err error) {
 	case errors.Is(err, syscall.ENAMETOOLONG), errors.Is(err, errInvalidPath):
 		response.WriteJSON(w, r, http.StatusBadRequest, "invalidPath")
 	default:
+		slog.Error("Search failed", "path", r.URL.Path, "error", err)
 		response.WriteJSON(w, r, http.StatusServiceUnavailable, "readFailed")
 	}
 }

@@ -3,12 +3,15 @@ package updates
 import (
 	"context"
 	"encoding/json/v2"
+	"log/slog"
 	"net/http"
 	"strings"
 	"sync/atomic"
 	"time"
 
 	"github.com/coder/websocket"
+
+	"github.com/Fallen-Breath/porthole/backend/internal/logging"
 )
 
 type request struct {
@@ -47,6 +50,8 @@ func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	if err != nil {
 		return
 	}
+	slog.Debug("WebSocket connected")
+	defer slog.Debug("WebSocket disconnected")
 	defer conn.CloseNow()
 	conn.SetReadLimit(4 << 20)
 
@@ -75,15 +80,18 @@ func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			// Confirm each list before sending changes indexed into it.
 			reply.Type = "ready"
 			reply.Errors = subs.replace(ctx, targets)
+			slog.Debug("Subscriptions updated", "targets", len(subs.items), "rejected", len(reply.Errors))
 		case event, ok := <-subs.events:
 			if !ok {
 				subs.close()
 				continue
 			}
+			logging.Trace("Filesystem event", "path", event.Name, "op", event.Op)
 			subs.change(event)
 			continue
-		case <-subs.failed:
+		case err := <-subs.failed:
 			// Overflow can lose both changes and the removal of a watch.
+			slog.Warn("Restarting file watcher", "error", err)
 			subs.close()
 			now := time.Now()
 			for _, item := range subs.items {
@@ -99,6 +107,7 @@ func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 				continue
 			}
 			reply.Type = "changed"
+			logging.Trace("Changes detected", "targets", len(reply.Indices))
 		}
 		if !send(ctx, conn, reply) {
 			return
@@ -111,7 +120,11 @@ func readRequests(ctx context.Context, conn *websocket.Conn, requests chan<- []u
 		read, stop := context.WithTimeout(ctx, 45*time.Second)
 		kind, data, err := conn.Read(read)
 		stop()
-		if err != nil || kind != websocket.MessageText {
+		if err != nil {
+			logging.Trace("WebSocket read stopped", "closeCode", websocket.CloseStatus(err))
+			return
+		}
+		if kind != websocket.MessageText {
 			return
 		}
 		var req request
@@ -138,10 +151,18 @@ func readRequests(ctx context.Context, conn *websocket.Conn, requests chan<- []u
 
 func send(ctx context.Context, conn *websocket.Conn, reply message) bool {
 	data, err := json.Marshal(reply)
-	if err != nil || ctx.Err() != nil {
+	if err != nil {
+		slog.Error("Failed to encode update", "error", err)
+		return false
+	}
+	if ctx.Err() != nil {
 		return false
 	}
 	write, stop := context.WithTimeout(ctx, 10*time.Second)
 	defer stop()
-	return conn.Write(write, websocket.MessageText, data) == nil
+	if err := conn.Write(write, websocket.MessageText, data); err != nil {
+		slog.Debug("WebSocket write stopped", "closeCode", websocket.CloseStatus(err))
+		return false
+	}
+	return true
 }

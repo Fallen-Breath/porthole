@@ -6,13 +6,16 @@ import (
 	"encoding/json/v2"
 	"errors"
 	"io/fs"
+	"log/slog"
 	"mime"
+	"net"
 	"net/http"
 	"net/url"
 	"strings"
 	"time"
 
 	"github.com/Fallen-Breath/porthole/backend/internal/files"
+	"github.com/Fallen-Breath/porthole/backend/internal/logging"
 	"github.com/Fallen-Breath/porthole/backend/internal/response"
 )
 
@@ -70,6 +73,9 @@ func (s *service) discover(w http.ResponseWriter, r *http.Request) {
 	}
 	result, err := discover(r.Context(), req.Root, req.Folders, req.Worktree, s.directories())
 	if err != nil {
+		if !errors.Is(err, errMetadata) {
+			logQueryError(r, err)
+		}
 		w.WriteHeader(http.StatusServiceUnavailable)
 		return
 	}
@@ -140,6 +146,9 @@ func (s *service) changeTrust(w http.ResponseWriter, r *http.Request) {
 	case errors.Is(err, errMetadata):
 		w.WriteHeader(http.StatusUnprocessableEntity)
 	case err != nil:
+		if r.Context().Err() == nil {
+			slog.Error("Git trust update failed", "action", req.Action, "error", err)
+		}
 		w.WriteHeader(http.StatusServiceUnavailable)
 	case req.Action == "preview":
 		response.WriteJSON(w, r, http.StatusOK, preview)
@@ -187,11 +196,15 @@ func (s *service) status(w http.ResponseWriter, r *http.Request) {
 			return err
 		}
 		incomplete, err = q.readStatus(info.Commit, func(changes []change) error {
+			logging.Trace("Git status batch", "changes", len(changes))
 			return send(statusBatch{Changes: changes})
 		})
 		return err
 	}, s.slots)
 	if stream != nil {
+		if err != nil {
+			logQueryError(r, err)
+		}
 		end := "complete"
 		switch {
 		case errors.Is(err, errUntrusted):
@@ -205,9 +218,11 @@ func (s *service) status(w http.ResponseWriter, r *http.Request) {
 		case incomplete:
 			end = "incomplete"
 		}
+		elapsed := time.Since(start)
+		slog.Debug("Git status completed", "end", end, "duration", elapsed)
 		// The query has already released its slot and cancellation handler.
 		http.NewResponseController(w).SetWriteDeadline(time.Now().Add(15 * time.Second))
-		if err := stream.Send(statusBatch{End: end, ElapsedMS: time.Since(start).Milliseconds()}); err != nil {
+		if err := stream.Send(statusBatch{End: end, ElapsedMS: elapsed.Milliseconds()}); err != nil {
 			panic(http.ErrAbortHandler)
 		}
 		stream.Close()
@@ -267,6 +282,7 @@ func (s *service) diff(w http.ResponseWriter, r *http.Request) {
 		defer response.InterruptWritesOnCancel(w, q.ctx)()
 		elapsed := time.Since(start).Milliseconds()
 		same := req.knownVersion != "" && result.Version == req.knownVersion
+		logging.Trace("Git diff checked", "scope", scope, "same", same, "checkOnly", req.checkOnly)
 		if same || req.checkOnly {
 			response.WriteJSON(w, r, http.StatusOK, diffCheckResponse{Same: same, ElapsedMS: elapsed})
 		} else {
@@ -343,7 +359,27 @@ func (s *service) blob(w http.ResponseWriter, r *http.Request) {
 
 var errUnsupported = errors.New("cannot preview Git object")
 
+func logQueryError(r *http.Request, err error) {
+	if r.Context().Err() != nil {
+		return
+	}
+	var networkError *net.OpError
+	switch {
+	case errors.Is(err, context.DeadlineExceeded):
+		slog.Warn("Git query timed out", "path", r.URL.Path)
+	case errors.Is(err, errGitMissing), errors.Is(err, errGitVersion):
+		slog.Warn("Git unavailable", "error", err)
+	case errors.Is(err, errUntrusted), errors.Is(err, errChanged), errors.Is(err, errBusy),
+		errors.Is(err, errOwnership), errors.Is(err, errUnsupported), errors.Is(err, errWildcard),
+		files.IsExpectedError(err), errors.As(err, &networkError):
+		slog.Debug("Git query stopped", "path", r.URL.Path, "error", err)
+	default:
+		slog.Error("Git query failed", "path", r.URL.Path, "error", err)
+	}
+}
+
 func writeReadError(w http.ResponseWriter, r *http.Request, err error) {
+	logQueryError(r, err)
 	switch {
 	case errors.Is(err, errUnsupported), errors.Is(err, files.ErrTooLarge):
 		response.WriteJSON(w, r, http.StatusUnprocessableEntity, "unsupported")
@@ -381,6 +417,9 @@ func (s *service) addSafeDirectory(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	err := s.run(r.Context(), req.Path, req.Root, configTimeout, (*query).addSafeDirectory, s.configSlot)
+	if err != nil {
+		logQueryError(r, err)
+	}
 	switch {
 	case err == nil:
 		w.WriteHeader(http.StatusNoContent)

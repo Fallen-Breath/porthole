@@ -1,7 +1,10 @@
 package files
 
 import (
+	"errors"
 	"io"
+	"io/fs"
+	"log/slog"
 	"net/http"
 	"net/url"
 	"path/filepath"
@@ -9,6 +12,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/Fallen-Breath/porthole/backend/internal/logging"
 	"github.com/Fallen-Breath/porthole/backend/internal/response"
 )
 
@@ -50,6 +54,7 @@ func listDirectory(w http.ResponseWriter, r *http.Request, defaultDirectory stri
 	if listing.Root == "" {
 		listing.Root = initialRoot
 	}
+	slog.Debug("Directory read", "entries", len(listing.Entries), "incomplete", listing.Incomplete)
 	response.WriteJSON(w, r, http.StatusOK, listing)
 }
 
@@ -73,7 +78,9 @@ func ReadFile(w http.ResponseWriter, r *http.Request) {
 	defer file.Close()
 
 	tag := file.weakETag()
-	if r.Header.Get("If-None-Match") == tag {
+	unchanged := r.Header.Get("If-None-Match") == tag
+	logging.Trace("File version checked", "path", file.Name(), "size", file.metadata.size, "unchanged", unchanged)
+	if unchanged {
 		w.Header().Set("ETag", tag)
 		w.Header().Add("Vary", "Accept-Encoding")
 		w.WriteHeader(http.StatusNotModified)
@@ -110,6 +117,11 @@ func Download(w http.ResponseWriter, r *http.Request) {
 
 	// A growing file must still finish downloading at its initial length.
 	if _, err := io.CopyN(w, file.File, file.metadata.size); err != nil {
+		if _, ok := errors.AsType[*fs.PathError](err); ok {
+			slog.Error("Download read failed", "error", err)
+		} else {
+			slog.Debug("Download interrupted", "error", err)
+		}
 		panic(http.ErrAbortHandler)
 	}
 }
@@ -131,6 +143,9 @@ func writeFileError(w http.ResponseWriter, r *http.Request, err error, failure f
 	case "tooLarge", "binary", "encoding":
 		status = http.StatusUnprocessableEntity
 	default:
+		if r.Context().Err() == nil {
+			slog.Error("File access failed", "path", r.URL.Path, "error", err)
+		}
 		status = http.StatusInternalServerError
 	}
 	response.WriteJSON(w, r, status, failure)

@@ -4,6 +4,7 @@ import (
 	"errors"
 	"flag"
 	"fmt"
+	"log/slog"
 	"os"
 	"path/filepath"
 	"strings"
@@ -13,6 +14,7 @@ import (
 	"go.yaml.in/yaml/v4"
 
 	"github.com/Fallen-Breath/porthole/backend/internal/auth"
+	"github.com/Fallen-Breath/porthole/backend/internal/logging"
 )
 
 type paths struct {
@@ -54,6 +56,8 @@ type config struct {
 	Listen           string
 	InstanceName     string
 	DefaultDirectory string
+	LogLevel         slog.Level
+	LogColor         bool
 	Password         string
 	Auth             auth.Config
 }
@@ -63,6 +67,8 @@ func loadConfig(path string) (config, error) {
 		Listen           *string `yaml:"listen"`
 		InstanceName     *string `yaml:"instance_name"`
 		DefaultDirectory *string `yaml:"default_directory"`
+		LogLevel         *string `yaml:"log_level"`
+		LogColor         *string `yaml:"log_color"`
 		AuthEnabled      *string `yaml:"auth_enabled"`
 		Password         string  `yaml:"password"`
 		SessionDuration  *string `yaml:"session_duration"`
@@ -84,6 +90,14 @@ func loadConfig(path string) (config, error) {
 
 	var cfg config
 	var err error
+	cfg.LogLevel, err = setting("log_level", file.LogLevel, slog.LevelInfo, logging.ParseLevel)
+	if err != nil {
+		return config{}, err
+	}
+	cfg.LogColor, err = setting("log_color", file.LogColor, true, parseBool)
+	if err != nil {
+		return config{}, err
+	}
 	cfg.Listen, err = setting("listen", file.Listen, "127.0.0.1:8080", func(value string) (string, bool) {
 		return value, value != ""
 	})

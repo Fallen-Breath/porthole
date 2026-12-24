@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"log/slog"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -15,6 +16,8 @@ import (
 	"unicode/utf8"
 
 	"golang.org/x/sys/unix"
+
+	"github.com/Fallen-Breath/porthole/backend/internal/logging"
 )
 
 var (
@@ -58,6 +61,7 @@ func (rg *ripgrep) find(ctx context.Context) (string, error) {
 		return "", errVersion
 	}
 	rg.checkedPath.Store(&program)
+	slog.Debug("Found ripgrep", "path", program, "majorVersion", major)
 	return program, nil
 }
 
@@ -97,12 +101,14 @@ func run(ctx context.Context, cmd *exec.Cmd, consume func(io.Reader) error) (boo
 		out.Close()
 		return cmd.Process.Kill()
 	}
+	start := time.Now()
 	if err := cmd.Start(); err != nil {
 		return false, err
 	}
 	readErr := consume(out)
 	out.Close()
 	err = cmd.Wait()
+	logging.Trace("ripgrep exited", "exitCode", cmd.ProcessState.ExitCode(), "duration", time.Since(start), "warnings", bool(warned))
 	switch {
 	case ctx.Err() != nil:
 		return false, ctx.Err()

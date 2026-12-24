@@ -9,6 +9,7 @@ import (
 	"path/filepath"
 	"strings"
 	"syscall"
+	"time"
 	"unicode/utf8"
 )
 
@@ -196,8 +197,9 @@ func (s *statusQuery) records(args []string, visit func(*bufio.Scanner) error) e
 		out.Close()
 		return kill()
 	}
+	start := time.Now()
 	if err := cmd.Start(); err != nil {
-		return warnings.commandError(err)
+		return warnings.commandError(commandResult(cmd, args[0], start, err))
 	}
 	scanner := bufio.NewScanner(out)
 	scanner.Split(splitNUL)
@@ -215,9 +217,9 @@ func (s *statusQuery) records(args []string, visit func(*bufio.Scanner) error) e
 	if err != nil {
 		cmd.Cancel()
 		cmd.Wait()
-		return err
+		return commandResult(cmd, args[0], start, err)
 	}
-	if err := cmd.Wait(); err != nil {
+	if err := commandResult(cmd, args[0], start, cmd.Wait()); err != nil {
 		return warnings.commandError(err)
 	}
 	// Git can skip unreadable directories with a warning and still exit 0.

@@ -243,7 +243,7 @@ func (q *query) readBlob(id string) ([]byte, error) {
 	}
 	out := limitedOutput{data: make([]byte, 0, size), limit: int(size)}
 	cmd.Stdout = &out
-	if err := cmd.Run(); err != nil {
+	if err := runCommand(cmd, "cat-file"); err != nil {
 		return nil, err
 	}
 	if len(out.data) != int(size) {

@@ -2,12 +2,16 @@ package updates
 
 import (
 	"context"
+	"errors"
+	"io/fs"
+	"log/slog"
 	"path/filepath"
 	"time"
 
 	"github.com/fsnotify/fsnotify"
 
 	"github.com/Fallen-Breath/porthole/backend/internal/files"
+	"github.com/Fallen-Breath/porthole/backend/internal/logging"
 )
 
 const (
@@ -69,11 +73,12 @@ func (s *subscription) schedule(now time.Time) {
 }
 
 type subscriptions struct {
-	items   []*subscription
-	byName  map[string][]*subscription
-	watcher *fsnotify.Watcher
-	events  <-chan fsnotify.Event
-	failed  <-chan struct{}
+	items    []*subscription
+	byName   map[string][]*subscription
+	watcher  *fsnotify.Watcher
+	events   <-chan fsnotify.Event
+	failed   <-chan error
+	degraded bool
 
 	cursor int
 	budget int
@@ -143,12 +148,24 @@ func (s *subscriptions) syncWatches() {
 	}
 	if len(want) == 0 {
 		s.close()
+		s.degraded = false
 		return
 	}
+	err := s.updateWatches(want)
+	// Reconciliation retries unavailable watches on every periodic check.
+	if err != nil && !s.degraded {
+		slog.Warn("File watcher unavailable", "fallback", "polling", "error", err)
+	} else if err == nil && s.degraded {
+		slog.Debug("File watches restored")
+	}
+	s.degraded = err != nil
+}
+
+func (s *subscriptions) updateWatches(want map[string]bool) error {
 	if s.watcher == nil {
 		watcher, err := fsnotify.NewWatcher()
 		if err != nil {
-			return // Periodic sampling works without any kernel watches.
+			return err
 		}
 		s.watcher = watcher
 		s.events, s.failed = watcher.Events, watchFailures(watcher)
@@ -156,24 +173,34 @@ func (s *subscriptions) syncWatches() {
 	for _, dir := range s.watcher.WatchList() {
 		if want[dir] {
 			delete(want, dir)
+		} else if err := s.watcher.Remove(dir); err == nil {
+			logging.Trace("Removed directory watch", "path", dir)
 		} else {
-			s.watcher.Remove(dir)
+			logging.Trace("Directory unwatch failed", "path", dir, "error", err)
 		}
 	}
+	var firstErr error
 	for dir := range want {
 		// An unavailable watch is retried the next time we reconcile the list.
-		s.watcher.Add(dir)
+		if err := s.watcher.Add(dir); err != nil {
+			if firstErr == nil && !errors.Is(err, fs.ErrNotExist) {
+				firstErr = err
+			}
+			continue
+		}
+		logging.Trace("Added directory watch", "path", dir)
 	}
+	return firstErr
 }
 
 // On Linux, fsnotify can send a removal error while holding the lock
 // needed by WatchList and Close. Drain errors independently of both.
-func watchFailures(watcher *fsnotify.Watcher) <-chan struct{} {
-	failed := make(chan struct{}, 1)
+func watchFailures(watcher *fsnotify.Watcher) <-chan error {
+	failed := make(chan error, 1)
 	go func() {
-		for range watcher.Errors {
+		for err := range watcher.Errors {
 			select {
-			case failed <- struct{}{}:
+			case failed <- err:
 			default:
 			}
 		}

@@ -5,6 +5,7 @@ import (
 	"errors"
 	"io"
 	"io/fs"
+	"log/slog"
 	"os"
 	"path/filepath"
 	"strings"
@@ -109,6 +110,7 @@ func readDirectory(ctx context.Context, req fileRequest) (directoryListing, erro
 			}
 			listing.Incomplete = true
 			listing.ReadError = fileError(err)
+			slog.Warn("Partial directory read", "path", path, "error", err)
 			break
 		}
 	}
@@ -242,6 +244,10 @@ func readLink(fd int, name string) (string, error) {
 			return string(buf[:n]), nil
 		}
 	}
+}
+
+func IsExpectedError(err error) bool {
+	return fileError(err) != "readFailed"
 }
 
 func fileError(err error) string {

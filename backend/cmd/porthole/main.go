@@ -12,12 +12,15 @@ import (
 	"github.com/Fallen-Breath/porthole/backend/internal/files"
 	"github.com/Fallen-Breath/porthole/backend/internal/git"
 	"github.com/Fallen-Breath/porthole/backend/internal/locations"
+	"github.com/Fallen-Breath/porthole/backend/internal/logging"
 	"github.com/Fallen-Breath/porthole/backend/internal/search"
 	"github.com/Fallen-Breath/porthole/backend/internal/updates"
 	"github.com/Fallen-Breath/porthole/backend/internal/web"
 )
 
 func main() {
+	// Configuration errors are reported before we have the instance settings.
+	slog.SetDefault(logging.New(slog.LevelInfo, true))
 	if err := run(); err != nil {
 		slog.Error("Porthole failed", "error", err)
 		os.Exit(1)
@@ -33,6 +36,7 @@ func run() error {
 	if err != nil {
 		return err
 	}
+	slog.SetDefault(logging.New(cfg.LogLevel, cfg.LogColor))
 	listener, err := net.Listen("tcp", cfg.Listen)
 	if err != nil {
 		return err
@@ -68,7 +72,8 @@ func run() error {
 			return fmt.Errorf("configure instance password: %w", err)
 		}
 		if generated != "" {
-			slog.Info("Generated initial password", "password", generated)
+			// This is the only delivery of the password, even at warn or error.
+			logging.New(slog.LevelInfo, cfg.LogColor).Info("Generated initial password", "password", generated)
 		} else if cfg.Password != "" && utf8.RuneCountInString(cfg.Password) < 8 {
 			slog.Warn("The configured password is short. Consider using a longer password.")
 		}
@@ -94,5 +99,9 @@ func run() error {
 	}
 
 	slog.Info("Starting Porthole", "addr", listener.Addr(), "dataDir", dataDir, "authEnabled", cfg.Auth.Enabled)
-	return http.Serve(listener, mux)
+	server := http.Server{
+		Handler:  logging.Requests(mux),
+		ErrorLog: slog.NewLogLogger(slog.Default().Handler(), slog.LevelError),
+	}
+	return server.Serve(listener)
 }

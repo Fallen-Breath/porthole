@@ -5,6 +5,7 @@ import (
 	"database/sql"
 	"encoding/json/v2"
 	"errors"
+	"log/slog"
 	"mime"
 	"net/http"
 	"strings"
@@ -98,6 +99,9 @@ func (h *Handler) SessionState(r *http.Request) (string, error) {
 	case errors.Is(err, errInvalidSession):
 		return "unauthenticated", nil
 	default:
+		if r.Context().Err() == nil {
+			slog.Error("Failed to check session", "error", err)
+		}
 		return "", err
 	}
 }
@@ -134,13 +138,18 @@ func (h *Handler) login(w http.ResponseWriter, r *http.Request) {
 
 	token, err := h.sessions.create(r.Context(), req.Password, h.config.SessionDuration)
 	if errors.Is(err, errInvalidPassword) {
+		slog.Debug("Incorrect login password")
 		w.WriteHeader(http.StatusUnauthorized)
 		return
 	}
 	if err != nil {
+		if r.Context().Err() == nil {
+			slog.Error("Failed to create session", "error", err)
+		}
 		w.WriteHeader(http.StatusServiceUnavailable)
 		return
 	}
+	slog.Info("Login successful")
 	h.setCookie(w, token)
 	w.WriteHeader(http.StatusNoContent)
 }
@@ -148,6 +157,7 @@ func (h *Handler) login(w http.ResponseWriter, r *http.Request) {
 func (h *Handler) logout(w http.ResponseWriter, r *http.Request) {
 	if cookie, err := r.Cookie(h.cookieName()); err == nil {
 		if err := h.sessions.revoke(cookie.Value); err != nil {
+			slog.Error("Failed to revoke session", "error", err)
 			w.WriteHeader(http.StatusServiceUnavailable)
 			return
 		}
@@ -192,6 +202,9 @@ func (h *Handler) requireSession(next http.Handler) http.Handler {
 			return
 		}
 		if err != nil {
+			if r.Context().Err() == nil {
+				slog.Error("Failed to verify session", "error", err)
+			}
 			w.WriteHeader(http.StatusServiceUnavailable)
 			return
 		}
