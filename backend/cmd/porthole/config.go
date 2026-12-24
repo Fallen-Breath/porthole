@@ -6,13 +6,17 @@ import (
 	"flag"
 	"fmt"
 	"log/slog"
+	"net/http"
+	"net/netip"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"time"
 	"unicode/utf8"
 
 	"go.yaml.in/yaml/v4"
+	"golang.org/x/net/http/httpguts"
 
 	"github.com/Fallen-Breath/porthole/backend/internal/auth"
 	"github.com/Fallen-Breath/porthole/backend/internal/logging"
@@ -55,26 +59,30 @@ func parsePaths() (paths, error) {
 }
 
 type config struct {
-	Listen           string
-	InstanceName     string
-	DefaultDirectory string
-	LogLevel         slog.Level
-	LogColor         bool
-	Password         string
-	Auth             auth.Config
+	Listen               string
+	TrustedProxyIPs      []string
+	TrustedProxyIPHeader string
+	InstanceName         string
+	DefaultDirectory     string
+	LogLevel             slog.Level
+	LogColor             bool
+	Password             string
+	Auth                 auth.Config
 }
 
 func loadConfig(path string) (config, error) {
 	var file struct {
-		Listen           *string `yaml:"listen"`
-		InstanceName     *string `yaml:"instance_name"`
-		DefaultDirectory *string `yaml:"default_directory"`
-		LogLevel         *string `yaml:"log_level"`
-		LogColor         *string `yaml:"log_color"`
-		AuthEnabled      *string `yaml:"auth_enabled"`
-		Password         string  `yaml:"password"`
-		SessionDuration  *string `yaml:"session_duration"`
-		CookieSecure     *string `yaml:"cookie_secure"`
+		Listen               *string  `yaml:"listen"`
+		TrustedProxyIPs      []string `yaml:"trusted_proxy_ips"`
+		TrustedProxyIPHeader *string  `yaml:"trusted_proxy_ip_header"`
+		InstanceName         *string  `yaml:"instance_name"`
+		DefaultDirectory     *string  `yaml:"default_directory"`
+		LogLevel             *string  `yaml:"log_level"`
+		LogColor             *string  `yaml:"log_color"`
+		AuthEnabled          *string  `yaml:"auth_enabled"`
+		Password             string   `yaml:"password"`
+		SessionDuration      *string  `yaml:"session_duration"`
+		CookieSecure         *string  `yaml:"cookie_secure"`
 	}
 	if path != "" {
 		data, err := os.ReadFile(path)
@@ -105,6 +113,19 @@ func loadConfig(path string) (config, error) {
 	})
 	if err != nil {
 		return config{}, err
+	}
+	cfg.TrustedProxyIPs, err = trustedProxyIPs(file.TrustedProxyIPs)
+	if err != nil {
+		return config{}, err
+	}
+	cfg.TrustedProxyIPHeader, err = setting("trusted_proxy_ip_header", file.TrustedProxyIPHeader, "", func(value string) (string, bool) {
+		return http.CanonicalHeaderKey(value), value == "" || httpguts.ValidHeaderFieldName(value)
+	})
+	if err != nil {
+		return config{}, err
+	}
+	if (len(cfg.TrustedProxyIPs) == 0) != (cfg.TrustedProxyIPHeader == "") {
+		return config{}, errors.New("trusted_proxy_ips and trusted_proxy_ip_header must be set together")
 	}
 	cfg.InstanceName, err = setting("instance_name", file.InstanceName, "", func(value string) (string, bool) {
 		return strings.TrimSpace(value), utf8.ValidString(value)
@@ -164,6 +185,52 @@ func setting[T comparable](name string, file *string, fallback T, parse func(str
 		value = override
 	}
 	return value, nil
+}
+
+func trustedProxyIPs(file []string) ([]string, error) {
+	prefixes, err := parseProxyIPs(file)
+	if err != nil {
+		return nil, fmt.Errorf("invalid trusted_proxy_ips in the configuration file: %w", err)
+	}
+	raw, exists := os.LookupEnv("PORTHOLE_TRUSTED_PROXY_IPS")
+	if !exists {
+		return prefixes, nil
+	}
+	var values []string
+	if raw != "" {
+		values = strings.Split(raw, ",")
+	}
+	override, err := parseProxyIPs(values)
+	if err != nil {
+		return nil, fmt.Errorf("invalid PORTHOLE_TRUSTED_PROXY_IPS: %w", err)
+	}
+	if file != nil && !slices.Equal(prefixes, override) {
+		return nil, errors.New("PORTHOLE_TRUSTED_PROXY_IPS conflicts with trusted_proxy_ips in the configuration file")
+	}
+	return override, nil
+}
+
+func parseProxyIPs(values []string) ([]string, error) {
+	var prefixes []string
+	for i, value := range values {
+		value = strings.TrimSpace(value)
+		prefix, err := netip.ParsePrefix(value)
+		if err != nil {
+			addr, err := netip.ParseAddr(value)
+			if err != nil || addr.Zone() != "" {
+				return nil, fmt.Errorf("expected an IP address or CIDR at position %d", i+1)
+			}
+			prefix = netip.PrefixFrom(addr, addr.BitLen())
+		}
+		prefix = prefix.Masked()
+		// chi normalizes IPv4-mapped IPv6 addresses to IPv4 before matching.
+		if prefix.Addr().Is4In6() {
+			prefix = netip.PrefixFrom(prefix.Addr().Unmap(), prefix.Bits()-96)
+		}
+		prefixes = append(prefixes, prefix.String())
+	}
+	slices.Sort(prefixes)
+	return slices.Compact(prefixes), nil
 }
 
 func defaultDirectoryPath(directory string) (string, error) {

@@ -13,6 +13,7 @@ import (
 	"github.com/Fallen-Breath/porthole/backend/internal/git"
 	"github.com/Fallen-Breath/porthole/backend/internal/locations"
 	"github.com/Fallen-Breath/porthole/backend/internal/logging"
+	"github.com/Fallen-Breath/porthole/backend/internal/request"
 	"github.com/Fallen-Breath/porthole/backend/internal/search"
 	"github.com/Fallen-Breath/porthole/backend/internal/updates"
 	"github.com/Fallen-Breath/porthole/backend/internal/web"
@@ -100,7 +101,7 @@ func run() error {
 
 	slog.Info("Starting Porthole", "addr", listener.Addr(), "dataDir", dataDir, "authEnabled", cfg.Auth.Enabled)
 	server := http.Server{
-		Handler:  logging.Requests(mux),
+		Handler:  request.WithClientIP(logging.Requests(mux), cfg.TrustedProxyIPs, cfg.TrustedProxyIPHeader),
 		ErrorLog: slog.NewLogLogger(slog.Default().Handler(), slog.LevelError),
 	}
 	return server.Serve(listener)
