@@ -1,6 +1,8 @@
 <script setup lang="ts">
+import { X } from '@lucide/vue'
 import { useI18n } from 'vue-i18n'
 
+import { displayPath } from '../files/directory'
 import { initialPreferences, type PathFilters, type SearchPreferences } from './search'
 
 const props = defineProps<{ preferences: SearchPreferences; filters?: PathFilters }>()
@@ -19,7 +21,16 @@ function reset() {
 <template>
   <section class="scope" :aria-label="t('search.scope')">
     <div v-if="filters" class="paths" autocapitalize="off" spellcheck="false">
-      <label>
+      <!-- A single-line input strips line breaks. Keep the actual folder separate from its escaped label. -->
+      <div v-if="/[\r\n]/.test(filters.subdir)" class="subdir">
+        {{ t('search.subdir') }}
+        <div class="flex min-w-0 items-center">
+          <input readonly :value="displayPath(filters.subdir)" :aria-label="t('search.subdir')">
+          <button class="toolbar-button" :aria-label="t('search.clearSubdir')" :title="t('search.clearSubdir')"
+                  @click="filters.subdir = ''"><X :size="17" /></button>
+        </div>
+      </div>
+      <label v-else>
         {{ t('search.subdir') }}
         <input v-model="filters.subdir" autocomplete="off" :placeholder="t('search.example', { value: 'docs/images' })">
       </label>
@@ -54,7 +65,7 @@ function reset() {
   gap: 8px 12px;
   margin-bottom: 6px;
 }
-.paths label {
+.paths label, .subdir {
   display: grid;
   grid-template-columns: subgrid;
   grid-column: 1 / -1;

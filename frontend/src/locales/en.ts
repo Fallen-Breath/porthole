@@ -152,6 +152,7 @@ export default {
     scope: 'Search scope',
     reset: 'Reset',
     subdir: 'Subfolder',
+    clearSubdir: 'Clear subfolder filter',
     include: 'Include',
     exclude: 'Exclude',
     example: 'e.g. {value}',

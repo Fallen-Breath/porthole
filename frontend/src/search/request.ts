@@ -58,12 +58,14 @@ export function useSearchRequest(run: (signal: AbortSignal) => Promise<Outcome>)
     timer = window.setTimeout(start, delay)
   }
 
-  // Only a search rejected before it started can resume after sign-in.
+  // A late 401 from the old session must not reopen a dismissed prompt
+  // or expire the new session. Only the rejected search waits for sign-in.
   watch(() => session.state, state => {
+    if (state === 'expired' && status.value === 'running') stop()
     if (status.value === 'unauthenticated' && (state === 'authenticated' || state === 'disabled')) void start()
   })
   onLoginDismissed(() => {
-    if (status.value === 'unauthenticated') stop()
+    if (status.value === 'unauthenticated' || status.value === 'scheduled') stop()
   })
   onScopeDispose(reset)
   return { status, busy, showStop, reset, stop, start, schedule }

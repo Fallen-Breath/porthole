@@ -152,6 +152,7 @@ export default {
     scope: '搜索范围',
     reset: '重置',
     subdir: '子目录',
+    clearSubdir: '清空子目录条件',
     include: '包含文件',
     exclude: '排除文件',
     example: '例如 {value}',

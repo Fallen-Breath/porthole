@@ -20,7 +20,7 @@ import { useFileBrowser } from './files/browser'
 import {
   absolutePath, childOnReturn, displayPath, relativePath, type Directory, type DirectoryAction, type Location,
 } from './files/directory'
-import { showHidden, view } from './files/listing'
+import { view } from './files/listing'
 import ChangesPanel from './git/ChangesPanel.vue'
 import { useRepositories } from './git/repositories'
 import { restoreOrder, type ChangeTarget, type DiffEntry } from './git/reviewOrder'
@@ -395,15 +395,13 @@ function recordOrigin(pane: number, { tab, diff, bookmark }: DiffOrigin) {
   navigation.current!.diff = bookmark
 }
 
-// In a split view, focusing the other pane doesn't create a visit. Keep
-// its reading position when search takes the reader away from that tab.
+// A sidebar visit or a change of pane focus can leave a different tab
+// visible from the one in history. Save its position before leaving it.
 function rememberBeforeSearch(tab: ReadingTab | undefined) {
   remember()
-  const previous = navigation.displayed
+  if (!navigation.displayed || !readingVisible.value) return
+  if (!tab?.source.content || navigation.current?.tab === tab.id) return
   const pane = current.value
-  if (!readingVisible.value || !tab?.source.content || navigation.current?.tab === tab.id) return
-  if (previous?.kind !== 'file' && previous?.kind !== 'diff') return
-
   const { id, source } = tab
   if (source.scope) {
     recordDiff(pane.index, source, id)
@@ -617,7 +615,6 @@ function openResult({ path, position }: SearchTarget) {
         props.recent.recordOpen(path)
         if (foreground) rememberBeforeSearch(previous)
         showFile({ from: 'search', jump: { pane: pane.index, foreground, position } })
-        if (foreground && sidebar.value === 'search' && !showHidden.value && /(^|\/)\./.test(path)) locate(path)
       },
     })
   }

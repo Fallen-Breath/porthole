@@ -34,7 +34,8 @@ func (req contentSearchRequest) fileTypes() bool {
 	}
 	for _, pattern := range req.Include {
 		pattern = strings.TrimPrefix(pattern, "**/")
-		if !strings.HasPrefix(pattern, "*") || len(pattern) == 1 ||
+		// Unlike --type-add, -g drops unescaped trailing spaces.
+		if !strings.HasPrefix(pattern, "*") || len(pattern) == 1 || strings.HasSuffix(pattern, " ") ||
 			strings.ContainsAny(pattern[1:], `/*?[]{}\:`) {
 			return false
 		}
