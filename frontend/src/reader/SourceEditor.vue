@@ -10,7 +10,7 @@ import { onBeforeUnmount, onMounted, useTemplateRef, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
 
 import {
-  indentation, jumpTo, numberGutter, readingPosition, readOnly, restoreHorizontal, revisit,
+  indentation, jumpTo, jumpToMatch, numberGutter, readingPosition, readOnly, restoreHorizontal, revisit,
   snapshotScroll, updateDocument, viewPosition, type InitialPosition, type sourceDocument, type ViewPosition,
 } from './editor'
 import type { ReadingTarget } from './reader'
@@ -74,6 +74,7 @@ function navigate(target?: ReadingTarget) {
   const position = target.position
   if (position) {
     if ('top' in position) revisit(view, position)
+    else if (position.length !== undefined) jumpToMatch(view, position.line, position.column, position.length)
     else if (!jump(position.line, position.column)) return target.arrived()
   }
   target.arrived(viewPosition(view, props.source))

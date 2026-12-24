@@ -2,6 +2,7 @@ import { computed, onScopeDispose, reactive, shallowRef, watch } from 'vue'
 
 import { searchContent, type ContentFile, type ContentSearchBatch } from '../api/contentSearch'
 import { searchFiles, type FileSearchResult } from '../api/search'
+import type { SourcePosition } from '../reader/reader'
 import { useSearchRequest } from './request'
 
 export type SearchMode = 'content' | 'files'
@@ -9,6 +10,7 @@ type MatchOption = 'caseSensitive' | 'wholeWord' | 'regex'
 export type SearchPreferences = { useGitignore: boolean; includeHidden: boolean }
 export type PathFilters = { subdir: string; include: string; exclude: string }
 export type SearchSelection = { path: string; line?: number }
+export type SearchTarget = { path: string; position?: SourcePosition }
 
 interface FileQuery {
   query: string

@@ -9,8 +9,10 @@ import type { EditorSnapshot, ReadingPosition, ViewPosition } from './editor'
 export const wrap = preference('porthole.reader.wrap', [true, false], true)
 export const diffWrap = preference('porthole.diff.wrap', [true, false], true)
 
+export type SourcePosition = { line: number; column: number; length?: number }
+
 export interface ReadingTarget {
-  position?: { line: number; column: number } | ViewPosition
+  position?: SourcePosition | ViewPosition
   arrived: (position?: ViewPosition) => void
 }
 

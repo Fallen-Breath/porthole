@@ -4,9 +4,12 @@ import { computed, nextTick, reactive, ref, useTemplateRef } from 'vue'
 import { useI18n } from 'vue-i18n'
 
 import SearchView from './SearchView.vue'
-import { initialPreferences, useContentSearch, useFileSearch, type SearchMode, type SearchSnapshot } from './search'
+import {
+  initialPreferences, useContentSearch, useFileSearch, type SearchMode, type SearchSnapshot, type SearchTarget,
+} from './search'
 
 const props = defineProps<{ root: string; initial?: SearchSnapshot }>()
+const emit = defineEmits<{ open: [target: SearchTarget] }>()
 const { t } = useI18n()
 const modes = { content: TextSearch, files: FolderTree }
 const mode = ref<SearchMode>(props.initial?.mode ?? 'content')
@@ -59,8 +62,10 @@ defineExpose({ focus, snapshot })
     </div>
     <!-- Each list keeps its own viewport height when the other mode has different controls. -->
     <div class="views">
-      <SearchView ref="contentView" :search="content" :expanded="expanded.content" :inert="mode !== 'content'" />
-      <SearchView ref="fileView" :search="files" :expanded="expanded.files" :inert="mode !== 'files'" />
+      <SearchView ref="contentView" :search="content" :expanded="expanded.content" :inert="mode !== 'content'"
+                  @open="emit('open', $event)" />
+      <SearchView ref="fileView" :search="files" :expanded="expanded.files" :inert="mode !== 'files'"
+                  @open="emit('open', $event)" />
     </div>
   </div>
 </template>

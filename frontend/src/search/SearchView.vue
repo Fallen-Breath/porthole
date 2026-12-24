@@ -3,14 +3,16 @@ import { CaseSensitive, Regex, Search, WholeWord, X } from '@lucide/vue'
 import { computed, useTemplateRef } from 'vue'
 import { useI18n } from 'vue-i18n'
 
+import type { ContentLine } from '../api/contentSearch'
 import ScopeForm from './ScopeForm.vue'
 import SearchResults from './SearchResults.vue'
-import type { useContentSearch, useFileSearch } from './search'
+import { fileTarget, type SearchTarget, type useContentSearch, type useFileSearch } from './search'
 
 const props = defineProps<{
   search: ReturnType<typeof useContentSearch> | ReturnType<typeof useFileSearch>
   expanded: boolean
 }>()
+const emit = defineEmits<{ open: [target: SearchTarget] }>()
 const { t } = useI18n()
 const options = { caseSensitive: CaseSensitive, wholeWord: WholeWord, regex: Regex }
 const field = useTemplateRef('field')
@@ -75,6 +77,13 @@ function focusResults(event: KeyboardEvent) {
   results.value.focus()
 }
 
+function open(path: string, hit?: ContentLine) {
+  const position = hit
+    ? { line: hit.line, column: hit.column ?? 1, length: hit.length }
+    : fileTarget(props.search.input.query).position
+  emit('open', { path, position })
+}
+
 function focus(select: boolean) {
   if (!select && props.search.input.query) return
   field.value?.focus()
@@ -124,9 +133,10 @@ defineExpose({ focus })
     </div>
     <div class="body">
       <SearchResults v-if="search.mode === 'content' && search.result.value" ref="results"
-                     v-model="search.input.selected" :content="search.result.value" />
+                     v-model="search.input.selected" :content="search.result.value" @open="open" />
       <SearchResults v-else-if="search.mode === 'files' && search.result.value?.files.length" ref="results"
-                     v-model="search.input.selected" :files="search.result.value.files" :class="{ stale: waiting }" :inert="waiting" />
+                     v-model="search.input.selected" :files="search.result.value.files" :class="{ stale: waiting }"
+                     :inert="waiting" @open="open" />
     </div>
   </div>
 </template>

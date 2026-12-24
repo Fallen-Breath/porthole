@@ -269,11 +269,22 @@ function columnOffset(doc: Text, number: number, column: number, clamp = false) 
   if (clamp || current === column) return anchor
 }
 
+function reveal(view: EditorView, start: number, end = start) {
+  // Keep the cursor (and copied location links) at the start of the match.
+  view.dispatch({ selection: { anchor: end, head: start }, effects: EditorView.scrollIntoView(start, { y: 'center' }) })
+}
+
 export function jumpTo(view: EditorView, number: number, column: number) {
-  const anchor = columnOffset(view.state.doc, number, column)
-  if (anchor === undefined) return false
-  view.dispatch({ selection: { anchor }, effects: EditorView.scrollIntoView(anchor, { y: 'center' }) })
+  const offset = columnOffset(view.state.doc, number, column)
+  if (offset === undefined) return false
+  reveal(view, offset)
   return true
+}
+
+export function jumpToMatch(view: EditorView, line: number, column: number, length: number) {
+  const { doc } = view.state
+  const offset = (col: number) => columnOffset(doc, line, col, true) ?? doc.length
+  reveal(view, offset(column), offset(column + length))
 }
 
 export type ViewPosition = { line: number; column: number; top: number; left: number }

@@ -22,7 +22,7 @@ export const tabLimit = preference('porthole.reader.tabLimit', saved => {
 
 type OpenAction = { opened: (foreground: boolean) => void; retry: () => void; resolved?: () => boolean }
 type OpenFile = Pick<Source, 'path' | 'root' | 'scope' | 'item'> & { version?: never; retrying?: boolean } & (
-  | { from: 'files' | 'recent' | 'tab' } & OpenAction
+  | { from: 'files' | 'recent' | 'search' | 'tab' } & OpenAction
   | { from: 'conflict' | 'diff'; location: Location } & OpenAction
   | { from: 'resume' }
   | { from: 'navigation'; tab?: symbol; opened: () => void }

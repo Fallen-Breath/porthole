@@ -20,7 +20,7 @@ import { useFileBrowser } from './files/browser'
 import {
   absolutePath, childOnReturn, displayPath, relativePath, type Directory, type DirectoryAction, type Location,
 } from './files/directory'
-import { view } from './files/listing'
+import { showHidden, view } from './files/listing'
 import ChangesPanel from './git/ChangesPanel.vue'
 import { useRepositories } from './git/repositories'
 import { restoreOrder, type ChangeTarget, type DiffEntry } from './git/reviewOrder'
@@ -39,7 +39,7 @@ import type { FileLink } from './router/links'
 import { useNavigation, type Arrival, type Sidebar, type Visit } from './router/navigation'
 import RecentFiles from './reader/RecentFiles.vue'
 import SearchPanel from './search/SearchPanel.vue'
-import type { SearchMode } from './search/search'
+import type { SearchMode, SearchTarget } from './search/search'
 import PaneLayout from './tabs/PaneLayout.vue'
 import ReadingPane from './tabs/ReadingPane.vue'
 import { usePaneLayout } from './tabs/layout'
@@ -382,9 +382,9 @@ function recordDiff(pane: number, diff: DiffTab, id: symbol, from?: Sidebar | 'r
   navigation.record({ kind: 'diff', pane, ...diffTarget(diff) }, id, from)
 }
 
-type SourceJump = { pane: number; tab: symbol; line?: number; diff: DiffPage; bookmark: DiffBookmark }
+type DiffOrigin = { tab: symbol; diff: DiffPage; bookmark: DiffBookmark }
 
-function recordOrigin({ pane, tab, diff, bookmark }: SourceJump) {
+function recordOrigin(pane: number, { tab, diff, bookmark }: DiffOrigin) {
   // Focusing another pane doesn't add a visit. Back must still return to
   // the Diff that was visible there when the jump began.
   const previous = navigation.displayed
@@ -395,24 +395,43 @@ function recordOrigin({ pane, tab, diff, bookmark }: SourceJump) {
   navigation.current!.diff = bookmark
 }
 
+// In a split view, focusing the other pane doesn't create a visit. Keep
+// its reading position when search takes the reader away from that tab.
+function rememberBeforeSearch(tab: ReadingTab | undefined) {
+  remember()
+  const previous = navigation.displayed
+  const pane = current.value
+  if (!readingVisible.value || !tab?.source.content || navigation.current?.tab === tab.id) return
+  if (previous?.kind !== 'file' && previous?.kind !== 'diff') return
+
+  const { id, source } = tab
+  if (source.scope) {
+    recordDiff(pane.index, source, id)
+    navigation.current!.diff = bookmarkDiff(pane.index, id, source)
+  } else {
+    const position = positionOf(pane, id, source.position)
+    navigation.record({ kind: 'file', pane: pane.index, ...fileTarget(source), position }, id)
+  }
+}
+
 function showFile({ from, link, visit, jump }: {
   from?: Sidebar | 'recent'
   link?: FileLink & { pane: number }
   visit?: FileVisit
-  jump?: SourceJump
+  jump?: { pane: number; foreground: boolean; position?: ReadingTarget['position']; origin?: DiffOrigin }
 } = {}) {
   const target = visit ?? link ?? jump
   const pane = target?.pane ?? current.value.index
   // A jump can finish after focus moved. Position that pane without
   // changing the active visit or the other pane's destination.
-  const background = jump && pane !== current.value.index
+  const background = jump && !jump.foreground
   if (!background && !split.value && pane !== current.value.index) return
   if (!target) remember()
   if (!background) page.value = 'source'
   const { source: file, id } = panes[pane]!.group.active!
   if (file.scope) return recordDiff(pane, file, id, from)
   const { path, root, version } = fileTarget(file)
-  const coordinates = jump?.line ? { line: jump.line, column: 1 } : link?.position
+  const coordinates = jump?.position ?? link?.position
   const next: EditorTarget = {
     file,
     position: visit ? navigation.destination?.position ?? visit.position : coordinates,
@@ -423,10 +442,10 @@ function showFile({ from, link, visit, jump }: {
         if (file.content && 'text' in file.content) notices.show('position', { message: 'reader.jump.outOfRange', path: displayPath(path) })
         if (link) return
       }
-      if (background) return
+      if (background || (jump && pane !== current.value.index)) return
       if (visit) navigation.restored(visit, id)
       else {
-        if (jump) recordOrigin(jump)
+        if (jump?.origin) recordOrigin(pane, jump.origin)
         navigation.record({ kind: 'file', pane, root, version, path, position }, id, from)
       }
     },
@@ -472,7 +491,8 @@ function showPanel(name: 'changes' | 'search') {
 function visitPanel(name: 'changes' | 'search') {
   leavePage()
   if (navigation.displayed?.kind !== name) {
-    remember()
+    if (name === 'search') rememberBeforeSearch(current.value.group.active)
+    else remember()
     navigation.record({ kind: name })
   }
   showPanel(name)
@@ -585,6 +605,25 @@ function openRecent(path: string, aside = false) {
   openPath(aside ? other(current.value) : current.value, path, 'recent')
 }
 
+function openResult({ path, position }: SearchTarget) {
+  const pane = current.value
+  function choose(retrying = false) {
+    cancelArrival()
+    activate(pane)
+    const previous = pane.group.active
+    pane.open({
+      from: 'search', path, retrying, retry: () => choose(true),
+      opened(foreground) {
+        props.recent.recordOpen(path)
+        if (foreground) rememberBeforeSearch(previous)
+        showFile({ from: 'search', jump: { pane: pane.index, foreground, position } })
+        if (foreground && sidebar.value === 'search' && !showHidden.value && /(^|\/)\./.test(path)) locate(path)
+      },
+    })
+  }
+  choose()
+}
+
 function openChange(repository: Repository, target: ChangeTarget) {
   const { path, scope } = target
   const pane = current.value
@@ -637,7 +676,8 @@ function openSource(pane: Pane, diff: DiffPage, { side, line, blob }: SourceChoi
   const location = { root: diff.root, path: diff.content.new.path }
   const local = !blob && relativePath(git.actualFolder.value, absolutePath(location))
   const tab = pane.group.active!.id
-  const jump = { pane: pane.index, tab, line, diff, bookmark: bookmarkDiff(pane.index, tab, diff)! }
+  const origin = { tab, diff, bookmark: bookmarkDiff(pane.index, tab, diff)! }
+  const position = line ? { line, column: 1 } : undefined
   const { path, commit } = diff.content[side]
   const lines = side === 'old' ? diff.context?.lines : undefined
   function choose(retrying = false) {
@@ -645,9 +685,9 @@ function openSource(pane: Pane, diff: DiffPage, { side, line, blob }: SourceChoi
     activate(pane)
     const action = {
       from: 'diff' as const, retrying, retry: () => choose(true), resolved: () => pane.group.active?.source !== diff,
-      opened() {
+      opened(foreground: boolean) {
         if (local) props.recent.recordOpen(local)
-        showFile({ jump })
+        showFile({ jump: { pane: pane.index, foreground, position, origin } })
       },
     }
     if (blob) {
@@ -894,7 +934,8 @@ function followButton(event: MouseEvent, selector: string) {
                            @navigate="browse" @collapse="fold" @retry-refresh="retryRefresh" @open="openFile"
                            @search="search('content', $event)" />
           </div>
-          <SearchPanel ref="searchPanel" :class="{ concealed: sidebar !== 'search' }" :root="root" :initial="saved?.search" />
+          <SearchPanel ref="searchPanel" :class="{ concealed: sidebar !== 'search' }" :root="root"
+                       :initial="saved?.search" @open="openResult" />
           <ChangesPanel ref="changesPanel" :class="{ concealed: sidebar !== 'changes' }" :git="git"
                         :initial="saved?.repository" :visible="changesVisible" @open="openChange" />
         </div>

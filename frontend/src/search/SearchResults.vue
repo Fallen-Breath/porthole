@@ -12,6 +12,7 @@ import { compactDensity } from '../preferences'
 import type { ContentResults, SearchSelection } from './search'
 
 const props = defineProps<{ files?: FileCandidate[]; content?: ContentResults }>()
+const emit = defineEmits<{ open: [path: string, hit?: ContentLine] }>()
 const selected = defineModel<SearchSelection>()
 const { t } = useI18n()
 const id = useId()
@@ -120,7 +121,7 @@ function choose(row: Row) {
   nextTick(() => viewport.value?.focus({ preventScroll: true }))
   if (row.count !== undefined) {
     if (!collapsed.value.delete(row.path)) collapsed.value.add(row.path)
-  }
+  } else emit('open', row.path, row.hit)
 }
 
 function move(index: number) {
