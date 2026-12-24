@@ -11,6 +11,7 @@ const visitSchemaVersion = 1
 type Destination =
   | { kind: 'directory'; path: string }
   | { kind: 'changes' }
+  | { kind: 'search' }
   | { kind: 'file'; pane: number; position?: ViewPosition } & Pick<Source, 'root' | 'path' | 'version'>
   | { kind: 'diff'; pane: number; filter?: ReviewFilter } & DiffTarget
 
@@ -67,7 +68,8 @@ export function useAddress(open: (address: Arrival | undefined, delta: number) =
   }
 }
 
-type Origin = { panel: 'files' | 'changes' | 'recent'; step?: number }
+export type Sidebar = 'files' | 'search' | 'changes'
+type Origin = { panel: Sidebar | 'recent'; step?: number }
 
 type Bookmark = {
   // A visit can refer to a specific live tab. Symbols drop out of the reload snapshot.
@@ -122,13 +124,13 @@ export function useNavigation(
     // if it leads to the panel the reader actually came from.
     let origin = displayed && bookmarks.get(displayed.step)?.origin
     if (displayed?.kind === 'directory') origin = { panel: 'files', step: displayed.step }
-    if (displayed?.kind === 'changes') origin = { panel: 'changes', step: displayed.step }
+    if (displayed?.kind === 'changes' || displayed?.kind === 'search') origin = { panel: displayed.kind, step: displayed.step }
     if (from && origin?.panel !== from) origin = { panel: from }
     step++
     for (let i = step; i <= last; i++) bookmarks.delete(i)
     last = step
     displayed = { ...target, step }
-    bookmarks.set(step, target.kind === 'directory' || target.kind === 'changes' ? {} : { origin, tab })
+    bookmarks.set(step, target.kind === 'file' || target.kind === 'diff' ? { origin, tab } : {})
     write(displayed)
   }
 

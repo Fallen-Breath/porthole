@@ -1,4 +1,4 @@
-import { postSearch, searchErrors, type SearchError, type SearchScope } from './search'
+import { postSearch, searchErrors, type SearchError, type SearchHighlight, type SearchScope } from './search'
 
 export interface ContentSearchRequest extends SearchScope {
   query: string
@@ -9,12 +9,6 @@ export interface ContentSearchRequest extends SearchScope {
   caseSensitive?: boolean
   wholeWord?: boolean
   regex?: boolean
-}
-
-export interface ContentHighlight {
-  // Half-open UTF-16 offsets within the preview.
-  start: number
-  end: number
 }
 
 export interface ContentLine {
@@ -28,7 +22,7 @@ export interface ContentLine {
   preview: string
   previewColumn: number
   clippedEnd?: boolean
-  highlights: ContentHighlight[]
+  highlights: SearchHighlight[]
 }
 
 export interface ContentFile {

@@ -168,6 +168,6 @@ func (rg *ripgrep) searchFiles(ctx context.Context, req fileSearchRequest) (file
 	default:
 		result.End = "complete"
 	}
-	result.Paths = best.paths()
+	result.Files = best.candidates(pattern)
 	return result, nil
 }

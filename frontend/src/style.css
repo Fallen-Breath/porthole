@@ -163,6 +163,30 @@ button:focus-visible {
   font-weight: 500;
 }
 
+.cancel-indicator {
+  position: absolute;
+  display: grid;
+  place-items: center;
+  inset: 0;
+  margin: auto;
+  width: calc(var(--control-size) - 10px);
+  aspect-ratio: 1;
+  background: var(--soft);
+  color: var(--accent);
+  border-radius: 50%;
+}
+
+.cancel-indicator::after {
+  content: '';
+  position: absolute;
+  inset: 0;
+  border: 2px solid transparent;
+  border-top-color: currentColor;
+  border-right-color: currentColor;
+  border-radius: inherit;
+  animation: spin 1s linear infinite;
+}
+
 .git-mark {
   flex: none;
   font: 650 13px/1.4 ui-monospace, monospace;

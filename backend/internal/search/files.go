@@ -10,9 +10,15 @@ type fileSearchRequest struct {
 }
 
 type fileSearchResult struct {
-	Paths   []string `json:"paths"`
-	Matched int      `json:"matched"`
-	End     string   `json:"end"`
+	Files     []fileCandidate `json:"files"`
+	Matched   int             `json:"matched"`
+	End       string          `json:"end"`
+	ElapsedMS int64           `json:"elapsedMs"`
+}
+
+type fileCandidate struct {
+	Path       string      `json:"path"`
+	Highlights []highlight `json:"highlights"`
 }
 
 // Keep the worst retained match at the root. A better path can appear
@@ -40,10 +46,11 @@ func (h *fileHeap) consider(m fileMatch) {
 	}
 }
 
-func (h *fileHeap) paths() []string {
-	paths := make([]string, len(*h))
-	for i := len(paths) - 1; i >= 0; i-- {
-		paths[i] = heap.Pop(h).(fileMatch).path
+func (h *fileHeap) candidates(pattern filePattern) []fileCandidate {
+	files := make([]fileCandidate, len(*h))
+	for i := len(files) - 1; i >= 0; i-- {
+		m := heap.Pop(h).(fileMatch)
+		files[i] = fileCandidate{Path: m.path, Highlights: pattern.highlights(m)}
 	}
-	return paths
+	return files
 }

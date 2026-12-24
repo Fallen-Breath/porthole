@@ -184,7 +184,7 @@ func (line *contentLine) setPreview(text string, anchor, column int, spans []rgR
 		if characterStart(text, span.Start) != span.Start || characterStart(text, stop) != stop {
 			continue
 		}
-		line.Highlights = append(line.Highlights, contentHighlight{
+		line.Highlights = append(line.Highlights, highlight{
 			Start: positions[span.Start-start],
 			End:   positions[stop-start],
 		})

@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { FolderOpen, TriangleAlert } from '@lucide/vue'
+import { FolderOpen, TextSearch, TriangleAlert } from '@lucide/vue'
 import { defaultRangeExtractor, useVirtualizer, type Range } from '@tanstack/vue-virtual'
 import { TooltipProvider } from 'reka-ui'
 import { computed, nextTick, shallowRef, useId, useTemplateRef, watch } from 'vue'
@@ -11,7 +11,7 @@ import { compactDensity } from '../preferences'
 import FileActions from './FileActions.vue'
 import FileEntry from './FileEntry.vue'
 import { absolutePath, displayPath, isFolder, type Directory, type Location } from './directory'
-import { matchingFolders, showHidden, visibleEntries } from './listing'
+import { matchingFolders, showHidden, view, visibleEntries } from './listing'
 import { fileRows, type FileRow, type Part } from './rows'
 
 const props = defineProps<{
@@ -31,20 +31,21 @@ const emit = defineEmits<{
   retryRefresh: [path: string]
   moveCursor: [path: string, source?: 'focus']
   open: [path: string, item: DirectoryEntry, other?: boolean]
+  search: [path: string]
 }>()
 const { t } = useI18n()
 const notices = useNotices()
 const viewport = useTemplateRef('viewport')
 const id = useId()
 const actions = shallowRef<{ location: Location; item: DirectoryEntry; anchor?: DOMRect }>()
-const root = computed(() => props.branches?.get('') ?? props.directory)
-const tree = computed(() => !!props.branches)
+const tree = computed(() => !!props.branches && view.value === 'tree')
+const root = computed(() => tree.value ? props.branches!.get('')! : props.directory)
 const reveal = computed(() => showHidden.value ? '' : props.revealedPath || (tree.value ? props.directory.path : ''))
 const selecting = computed(() => props.folderPrefix !== undefined)
 const folders = computed(() => selecting.value ? visibleEntries(root.value.listing.entries, true) : undefined)
 const model = computed(() => {
   const items = folders.value && props.folderPrefix ? matchingFolders(folders.value, props.folderPrefix) : folders.value
-  return fileRows(root.value, props.branches, items, reveal.value)
+  return fileRows(root.value, tree.value ? props.branches : undefined, items, reveal.value)
 })
 const selected = computed(() => props.cursor || (props.folderPrefix && model.value.rows[0]?.path) || '')
 const active = computed(() => model.value.indices.get(selected.value) ?? -1)
@@ -164,6 +165,17 @@ function showActions(part: Part, anchor?: DOMRect) {
   actions.value = { item: part.item, location: { root: props.directory.root, path: part.path }, anchor }
 }
 
+const searchableFolder = computed(() => {
+  if (!actions.value || !isFolder(actions.value.item) || actions.value.item.error) return false
+  // The browser can enter directory links, but neither search follows them.
+  let parent = ''
+  for (const name of actions.value.location.path.split('/')) {
+    if (name === '.git' || props.branches?.get(parent)?.listing.entries.find(item => item.name === name)?.link) return false
+    parent = parent ? parent + '/' + name : name
+  }
+  return true
+})
+
 function enter(row: FileRow) {
   if (!selecting.value && row.item.info?.kind === 'file' && !row.item.error) {
     viewport.value?.focus({ preventScroll: true })
@@ -233,7 +245,11 @@ function keydown(event: KeyboardEvent) {
 <template>
   <div class="directory-list">
     <FileActions v-if="actions" :key="actions.location.path" v-bind="actions" :can-split="canSplit" :mark="actionMark"
-                 @split="emit('open', actions.location.path, actions.item, true)" @close="actions = undefined" />
+                 @split="emit('open', actions.location.path, actions.item, true)" @close="actions = undefined">
+      <button v-if="searchableFolder" class="action" @click="emit('search', actions.location.path); actions = undefined">
+        <TextSearch :size="17" />{{ t('search.inFolder') }}
+      </button>
+    </FileActions>
     <div v-if="filtered" class="empty" role="status">
       {{ t('files.status.onlyHidden') }}
       <button class="toolbar-button" @click="showHidden = true">{{ t('files.options.showHidden') }}</button>

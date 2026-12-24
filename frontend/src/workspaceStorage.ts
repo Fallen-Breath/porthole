@@ -2,7 +2,8 @@ import { onScopeDispose } from 'vue'
 
 import type { BrowserSnapshot } from './files/browser'
 import type { ListSnapshot } from './git/changeRows'
-import type { NavigationSnapshot } from './router/navigation'
+import type { NavigationSnapshot, Sidebar } from './router/navigation'
+import type { SearchSnapshot } from './search/search'
 import type { Direction } from './tabs/layout'
 import type { SavedTab } from './tabs/tabs'
 
@@ -12,7 +13,8 @@ const schemaVersion = 2
 export interface WorkspaceSnapshot {
   root: string
   browser: BrowserSnapshot
-  sidebar: 'files' | 'changes'
+  sidebar: Sidebar
+  search?: SearchSnapshot
   repository?: { path: string; root: string; list?: ListSnapshot }
   navigation: NavigationSnapshot
   tabs: SavedTab[][]

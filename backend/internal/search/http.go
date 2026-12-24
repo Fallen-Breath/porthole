@@ -82,11 +82,13 @@ func (req fileSearchRequest) validate() error {
 }
 
 func (rg *ripgrep) findFiles(ctx context.Context, w http.ResponseWriter, r *http.Request, req fileSearchRequest) {
+	start := time.Now()
 	result, err := rg.searchFiles(ctx, req)
 	if err != nil {
 		writeError(w, r, err)
 		return
 	}
+	result.ElapsedMS = time.Since(start).Milliseconds()
 	http.NewResponseController(w).SetWriteDeadline(time.Now().Add(15 * time.Second))
 	response.WriteJSON(w, r, http.StatusOK, result)
 }

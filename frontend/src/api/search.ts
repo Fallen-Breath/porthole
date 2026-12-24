@@ -11,11 +11,24 @@ export interface FileSearchRequest extends SearchScope {
   query: string
 }
 
+// Half-open UTF-16 offsets in the relative path or the content preview.
+export interface SearchHighlight {
+  start: number
+  end: number
+}
+
+export interface FileCandidate {
+  path: string
+  highlights: SearchHighlight[]
+}
+
 export interface FileSearchResult {
-  paths: string[]
+  files: FileCandidate[]
   // Counts all matches found so far, including those outside the first 200.
   matched: number
   end: 'complete' | 'incomplete' | 'timeout'
+  // Server search time excludes waiting for a slot and writing the response.
+  elapsedMs: number
 }
 
 export const searchErrors = [...fileErrors, 'rgMissing', 'rgVersion', 'busy', 'timeout'] as const
@@ -50,7 +63,8 @@ export async function searchFiles(
       return searchErrors.includes(error) ? error : 'unavailable'
     }
     const result: FileSearchResult = await response.json()
-    if (!Array.isArray(result?.paths) || !Number.isSafeInteger(result.matched) || result.matched < result.paths.length ||
+    if (!Array.isArray(result?.files) || !Number.isSafeInteger(result.matched) || result.matched < result.files.length ||
+      !Number.isSafeInteger(result.elapsedMs) || result.elapsedMs < 0 ||
       !['complete', 'incomplete', 'timeout'].includes(result.end)) return 'unavailable'
     return result
   } catch (error) {

@@ -82,7 +82,7 @@ watch([() => props.location.root, () => props.location.path], showCurrent, { flu
                 :aria-label="refreshLabel" :aria-haspopup="hasMenu ? 'dialog' : undefined"
                 :aria-expanded="hasMenu ? refreshOpen : undefined">
           <RefreshCw :size="17" />
-          <span v-if="busy"><X :size="17" /></span>
+          <span v-if="busy" class="cancel-indicator"><X :size="17" /></span>
         </button>
       </PopoverTrigger>
       <RefreshMenu v-if="!picker" :label="t('files.refresh')" :watching="watching"
@@ -150,28 +150,7 @@ nav span {
   position: relative;
 }
 
-.busy span {
-  position: absolute;
-  display: grid;
-  place-items: center;
-  inset: 0;
-  margin: auto;
-  width: calc(var(--control-size) - 10px);
-  aspect-ratio: 1;
-  background: var(--soft);
-  color: var(--accent);
-  border-radius: 50%;
+.busy .cancel-indicator {
   animation: show-wait 60ms 100ms backwards;
-}
-
-.busy span::after {
-  content: '';
-  position: absolute;
-  inset: 0;
-  border: 2px solid transparent;
-  border-top-color: currentColor;
-  border-right-color: currentColor;
-  border-radius: inherit;
-  animation: spin 1s linear infinite;
 }
 </style>

@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { ArrowLeft, BookOpen, Files, GitBranch, History, LoaderCircle, PanelLeft, X } from '@lucide/vue'
+import { ArrowLeft, BookOpen, Files, GitBranch, History, LoaderCircle, PanelLeft, Search, X } from '@lucide/vue'
 import {
   PopoverPortal, PopoverRoot, PopoverTrigger, SplitterGroup, SplitterPanel, SplitterResizeHandle,
 } from 'reka-ui'
@@ -36,8 +36,10 @@ import {
   type Expansion, type ReadingPage, type ReadingTarget, type Source, type SourceChoice,
 } from './reader/reader'
 import type { FileLink } from './router/links'
-import { useNavigation, type Arrival, type Visit } from './router/navigation'
+import { useNavigation, type Arrival, type Sidebar, type Visit } from './router/navigation'
 import RecentFiles from './reader/RecentFiles.vue'
+import SearchPanel from './search/SearchPanel.vue'
+import type { SearchMode } from './search/search'
 import PaneLayout from './tabs/PaneLayout.vue'
 import ReadingPane from './tabs/ReadingPane.vue'
 import { usePaneLayout } from './tabs/layout'
@@ -61,7 +63,8 @@ const panel = useTemplateRef('panel')
 const list = useTemplateRef('list')
 const page = ref<'browser' | 'source' | 'recent'>(navigation.displayed && saved?.reading ? 'source' : 'browser')
 const changesPanel = useTemplateRef('changesPanel')
-const sidebar = ref<'files' | 'changes'>(linkedDiff.value ? 'changes' : saved?.sidebar ??
+const searchPanel = useTemplateRef('searchPanel')
+const sidebar = ref<Sidebar>(linkedDiff.value ? 'changes' : saved?.sidebar ??
   (visit?.kind === 'changes' || visit?.kind === 'diff' || (visit?.kind === 'file' && visit.version) ? 'changes' : 'files'))
 const recentPopover = ref(false)
 const managing = ref(false)
@@ -70,6 +73,7 @@ const height = ref(window.innerHeight)
 const wide = computed(() => width.value >= 840 && (width.value >= 1040 || height.value >= 420))
 const sidebarVisible = computed(() => wide.value ? !panel.value?.isCollapsed : page.value === 'browser')
 const filesVisible = computed(() => sidebarVisible.value && sidebar.value === 'files')
+const searchVisible = computed(() => sidebarVisible.value && sidebar.value === 'search')
 const changesVisible = computed(() => sidebarVisible.value && sidebar.value === 'changes')
 const {
   directory, branches, cursor, navigate, collapse, moveCursor, selectFile, reading, cancel, retryRefresh,
@@ -153,7 +157,9 @@ const gitVisible = computed(() => changesVisible.value ||
 const linkedRoot = computed(() => linkedDiff.value?.root)
 const git = useRepositories(root, discoveryFolders, readingRepositories, gitVisible, linkedRoot, initialRepo)
 git.workspace.follow(computed(() => {
-  if (autoRefresh.value && sidebarVisible.value && !git.scanning.value?.refreshPath) return sidebar.value
+  if (!autoRefresh.value || git.scanning.value?.refreshPath) return
+  if (filesVisible.value) return 'files'
+  if (changesVisible.value) return 'changes'
 }))
 
 function gitAccess(file?: ReadingPage) {
@@ -304,7 +310,7 @@ saveOnHide(() => {
   const repo = git.selected.value
   return {
     root, navigation: navigation.snapshot(), browser: snapshot(list.value!.scrollTop()),
-    sidebar: sidebar.value,
+    sidebar: sidebar.value, search: searchPanel.value?.snapshot(),
     repository: repo ? { root: repo.root, path: repo.path, list: changesPanel.value?.snapshot() } : saved?.repository,
     hadPausedTabs: panes.some(pane => pane.group.tabs.some(({ source }) => source.paused)),
     tabs: panes.map(pane => tabsForReload(pane.group.tabs.map(({ source, id, pinned, lastUsed }): SavedTab => {
@@ -328,7 +334,7 @@ function remember(beforeJump?: ViewPosition) {
   const previous = navigation.displayed
   const bookmark = navigation.current
   if (!previous || !bookmark) return
-  if (previous.kind === 'changes') return
+  if (previous.kind === 'changes' || previous.kind === 'search') return
   if (previous.kind === 'directory') {
     bookmark.list = listPosition(list.value!.scrollTop())
     return
@@ -372,7 +378,7 @@ function leavePage() {
   cancelFileOpenings()
 }
 
-function recordDiff(pane: number, diff: DiffTab, id: symbol, from?: 'files' | 'changes' | 'recent') {
+function recordDiff(pane: number, diff: DiffTab, id: symbol, from?: Sidebar | 'recent') {
   navigation.record({ kind: 'diff', pane, ...diffTarget(diff) }, id, from)
 }
 
@@ -390,7 +396,7 @@ function recordOrigin({ pane, tab, diff, bookmark }: SourceJump) {
 }
 
 function showFile({ from, link, visit, jump }: {
-  from?: 'files' | 'changes' | 'recent'
+  from?: Sidebar | 'recent'
   link?: FileLink & { pane: number }
   visit?: FileVisit
   jump?: SourceJump
@@ -457,20 +463,47 @@ function files() {
   showList()
 }
 
-function showChanges() {
-  sidebar.value = 'changes'
+function showPanel(name: 'changes' | 'search') {
+  sidebar.value = name
   page.value = 'browser'
   if (wide.value && panel.value?.isCollapsed) restoreSidebarWidth()
 }
 
-function changes() {
+function visitPanel(name: 'changes' | 'search') {
   leavePage()
-  if (navigation.displayed?.kind !== 'changes') {
+  if (navigation.displayed?.kind !== name) {
     remember()
-    navigation.record({ kind: 'changes' })
+    navigation.record({ kind: name })
   }
-  showChanges()
+  showPanel(name)
 }
+
+function changes() {
+  visitPanel('changes')
+}
+
+function search(mode?: SearchMode, subdir?: string) {
+  if (wide.value) {
+    linkedDiff.value = undefined
+    sidebar.value = 'search'
+    if (panel.value?.isCollapsed) restoreSidebarWidth()
+  } else visitPanel('search')
+  nextTick(() => searchPanel.value?.focus(mode, subdir))
+}
+
+function searchShortcut(event: KeyboardEvent) {
+  if (event.defaultPrevented || event.isComposing || event.altKey || event.repeat) return
+  const mac = /Mac|iPhone|iPad/.test(navigator.platform)
+  if (mac ? !event.metaKey || event.ctrlKey : !event.ctrlKey || event.metaKey) return
+  const key = event.key.toLowerCase()
+  const mode = key === 'p' && !event.shiftKey ? 'files' : key === 'f' && event.shiftKey ? 'content' : undefined
+  if (!mode || document.querySelector('.dialog-overlay')) return
+  event.preventDefault()
+  search(mode)
+}
+
+window.addEventListener('keydown', searchShortcut)
+onScopeDispose(() => window.removeEventListener('keydown', searchShortcut))
 
 // The file browser handles its own in-flight requests, including repeated clicks.
 function chooseDirectory() {
@@ -493,6 +526,7 @@ function back(file = source.value) {
   const from = navigation.current?.origin
   if (from?.step !== undefined) navigation.returnTo(from.step)
   else if (from?.panel === 'changes') changes()
+  else if (from?.panel === 'search') visitPanel('search')
   else if (from?.panel === 'recent') showRecent()
   else if (localFile(file)) {
     const path = file.path
@@ -685,8 +719,8 @@ function closeTab(pane: Pane, tab: ReadingTab, mode: CloseTabs) {
   pane.cancelOpening()
   if (source.value) showFile()
   else if (wide.value) {
-    if (sidebar.value === 'changes') changes()
-    else recordDirectory()
+    if (sidebar.value === 'files') recordDirectory()
+    else visitPanel(sidebar.value)
   }
   else {
     // The last reader will unmount before the browser returns to the list.
@@ -697,8 +731,8 @@ function closeTab(pane: Pane, tab: ReadingTab, mode: CloseTabs) {
 
 function restore(visit: Visit, retrying = false) {
   leavePage()
-  if (visit.kind === 'changes') {
-    showChanges()
+  if (visit.kind === 'changes' || visit.kind === 'search') {
+    showPanel(visit.kind)
     return navigation.restored(visit)
   }
   if (visit.kind !== 'directory') {
@@ -838,6 +872,9 @@ function followButton(event: MouseEvent, selector: string) {
           <button :aria-current="sidebar === 'files' ? 'page' : undefined" @click="linkedDiff = undefined; sidebar = 'files'">
             <Files :size="17" />{{ t('files.title') }}
           </button>
+          <button :aria-current="sidebar === 'search' ? 'page' : undefined" @click="search()">
+            <Search :size="17" />{{ t('search.title') }}
+          </button>
           <button :aria-current="sidebar === 'changes' ? 'page' : undefined" @click="sidebar = 'changes'">
             <GitBranch :size="17" />{{ t('git.changes') }}
           </button>
@@ -853,9 +890,11 @@ function followButton(event: MouseEvent, selector: string) {
             </PathBar>
             <DirectoryList ref="list" :directory="directory" :cursor="cursor" :file-mark="git.fileMark" @move-cursor="moveCursor"
                            :revealed-path="revealedPath" :opening="openingPaths" :can-split="!!source"
-                           :reading="reading" :branches="view === 'tree' ? branches : undefined"
-                           @navigate="browse" @collapse="fold" @retry-refresh="retryRefresh" @open="openFile" />
+                           :reading="reading" :branches="branches"
+                           @navigate="browse" @collapse="fold" @retry-refresh="retryRefresh" @open="openFile"
+                           @search="search('content', $event)" />
           </div>
+          <SearchPanel ref="searchPanel" :class="{ concealed: sidebar !== 'search' }" :root="root" :initial="saved?.search" />
           <ChangesPanel ref="changesPanel" :class="{ concealed: sidebar !== 'changes' }" :git="git"
                         :initial="saved?.repository" :visible="changesVisible" @open="openChange" />
         </div>
@@ -956,6 +995,9 @@ function followButton(event: MouseEvent, selector: string) {
       </button>
       <button :aria-current="page !== 'browser' ? 'page' : undefined" @click="read">
         <BookOpen :size="19" />{{ t('workspace.reading') }}
+      </button>
+      <button :aria-current="searchVisible ? 'page' : undefined" @click="search()">
+        <Search :size="19" />{{ t('search.title') }}
       </button>
       <button :aria-current="changesVisible ? 'page' : undefined" @click="changes">
         <GitBranch :size="19" />{{ t('git.changes') }}
@@ -1164,6 +1206,12 @@ h2 {
 .pages [aria-current] {
   color: var(--accent);
   background: var(--soft);
+}
+
+.narrow .pages button { flex-basis: auto; gap: 6px; }
+
+@container (width < 370px) {
+  .narrow .pages button { gap: 4px; font-size: 13px; }
 }
 
 .side-pages {
