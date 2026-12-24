@@ -50,7 +50,7 @@ func format(_ []string, a slog.Attr) slog.Attr {
 			return tint.Attr(12, a)
 		}
 	case slog.MessageKey:
-		return slog.String(a.Key, fmt.Sprintf("%-24s", a.Value.String()))
+		return slog.String(a.Key, fmt.Sprintf("%-40s", a.Value.String()))
 	}
 	switch a.Value.Kind() {
 	case slog.KindDuration:
