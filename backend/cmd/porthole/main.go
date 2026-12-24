@@ -73,7 +73,7 @@ func run() error {
 		}
 		if generated != "" {
 			// This is the only delivery of the password, even at warn or error.
-			logging.New(slog.LevelInfo, cfg.LogColor).Info("Generated initial password", "password", generated)
+			logging.New(slog.LevelInfo, cfg.LogColor).Info("Generated initial password: " + generated)
 		} else if cfg.Password != "" && utf8.RuneCountInString(cfg.Password) < 8 {
 			slog.Warn("The configured password is short. Consider using a longer password.")
 		}
