@@ -156,7 +156,7 @@ export default {
     exclude: 'Exclude',
     example: 'e.g. {value}',
     hidden: 'Include hidden files',
-    ignored: 'Include ignored files',
+    useGitignore: 'Respect .gitignore',
     results: 'Search results',
     paths: '{count} file | {count} files',
     lines: '{count} line | {count} lines',

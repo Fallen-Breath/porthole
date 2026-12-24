@@ -156,7 +156,7 @@ export default {
     exclude: '排除文件',
     example: '例如 {value}',
     hidden: '包含隐藏文件',
-    ignored: '包含已忽略文件',
+    useGitignore: '遵循 .gitignore',
     results: '搜索结果',
     paths: '{count} 个文件',
     lines: '{count} 行',

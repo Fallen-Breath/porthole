@@ -35,8 +35,8 @@ function reset() {
         {{ t('search.hidden') }}
       </label>
       <label>
-        <input type="checkbox" :checked="!preferences.useGitignore" @change="preferences.useGitignore = !preferences.useGitignore">
-        {{ t('search.ignored') }}
+        <input v-model="preferences.useGitignore" type="checkbox">
+        {{ t('search.useGitignore') }}
       </label>
     </div>
     <button v-if="filters" @click="reset">{{ t('search.reset') }}</button>
