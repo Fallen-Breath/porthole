@@ -28,7 +28,7 @@ import { useWorkspaceStatus } from './git/workspaceStatus'
 import type { RecentFiles as FileHistory } from './history'
 import { useNotices } from './notices'
 import { PopoverContent } from './overlays'
-import { autoRefresh } from './preferences'
+import { autoRefreshEnabled } from './preferences'
 import { bookmark } from './reader/context'
 import type { ViewPosition } from './reader/editor'
 import {
@@ -74,6 +74,8 @@ const wide = computed(() => width.value >= 840 && (width.value >= 1040 || height
 const sidebarVisible = computed(() => wide.value ? !panel.value?.isCollapsed : page.value === 'browser')
 const filesVisible = computed(() => sidebarVisible.value && sidebar.value === 'files')
 const searchVisible = computed(() => sidebarVisible.value && sidebar.value === 'search')
+// Read defaults on first use, then keep both searches alive when switching panels.
+const searchOpened = computed<boolean>(opened => opened || !!saved?.search || sidebar.value === 'search')
 const changesVisible = computed(() => sidebarVisible.value && sidebar.value === 'changes')
 const {
   directory, branches, cursor, navigate, collapse, moveCursor, selectFile, reading, cancel, retryRefresh,
@@ -157,7 +159,7 @@ const gitVisible = computed(() => changesVisible.value ||
 const linkedRoot = computed(() => linkedDiff.value?.root)
 const git = useRepositories(root, discoveryFolders, readingRepositories, gitVisible, linkedRoot, initialRepo)
 git.workspace.follow(computed(() => {
-  if (!autoRefresh.value || git.scanning.value?.refreshPath) return
+  if (!autoRefreshEnabled('git') || git.scanning.value?.refreshPath) return
   if (filesVisible.value) return 'files'
   if (changesVisible.value) return 'changes'
 }))
@@ -235,7 +237,7 @@ const readingTitle = computed(() => {
   const label = tabLabel(source.value, t)
   return label ? `${name} (${label})` : name
 })
-defineExpose({ readingTitle, traverse })
+defineExpose({ readingTitle, traverse, setTabLimit: setLimit })
 
 // A smaller window can temporarily constrain the sidebar. Only user resizing changes the preferred width.
 function rememberSidebarWidth() {
@@ -935,8 +937,8 @@ function followButton(event: MouseEvent, selector: string) {
                            @navigate="browse" @collapse="fold" @retry-refresh="retryRefresh" @open="openFile"
                            @search="search('content', $event)" />
           </div>
-          <SearchPanel ref="searchPanel" :class="{ concealed: sidebar !== 'search' }" :root="root"
-                       :initial="saved?.search" @open="openResult" />
+          <SearchPanel v-if="searchOpened" ref="searchPanel" :class="{ concealed: sidebar !== 'search' }"
+                       :root="root" :initial="saved?.search" @open="openResult" />
           <ChangesPanel ref="changesPanel" :class="{ concealed: sidebar !== 'changes' }" :git="git"
                         :initial="saved?.repository" :visible="changesVisible" @open="openChange" />
         </div>
@@ -974,7 +976,7 @@ function followButton(event: MouseEvent, selector: string) {
                              @review="(page, entry) => reviewChange(pane, page, entry)"
                              @refresh="refreshTab"
                              @expand="(file, range) => expandContext(pane, file, range)"
-                             @activate="activate(pane)" @select="selectTab(pane, $event)" @limit="setLimit"
+                             @activate="activate(pane)" @select="selectTab(pane, $event)"
                              @close="(tab, mode) => closeTab(pane, tab, mode)" @locate="locateSource"
                              @jump="jumped" @split="compareFile(pane, $event)">
                   <template v-if="pane === first" #start>

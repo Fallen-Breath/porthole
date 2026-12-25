@@ -56,7 +56,6 @@ const emit = defineEmits<{
   select: [tab: ReadingTab]
   close: [tab: ReadingTab, mode: CloseTabs]
   split: [source: ReadingPage]
-  limit: [limit: number]
   locate: [path: string]
   resume: [file: ReadingPage]
   refresh: [tab: ReadingTab]
@@ -146,7 +145,7 @@ watch(() => props.group.tabs, tabs => {
       <div class="pane-files" @pointerdown.left="emit('activate')" @keydown="emit('activate')">
         <template v-if="group.active">
           <OpenFiles v-slot="{ tab, dismiss, close }" :root="actualFolder" :tabs="group.tabs" :active="group.active" :wide="wide"
-                     @select="selectTab" @close="closeTab" @limit="emit('limit', $event)">
+                     @select="selectTab" @close="closeTab">
             <TabActions :tabs="group.tabs" :tab="tab" :trusted="gitAccess(tab.source) === 'trusted'" vertical @dismiss="dismiss"
                         @split="close(); openInOtherPane($event)" @refresh="emit('refresh', $event)"
                         @pin="group.togglePin" @move="group.move" @close="closeTab" />

@@ -5,7 +5,7 @@ import { useI18n } from 'vue-i18n'
 
 import SearchView from './SearchView.vue'
 import {
-  initialPreferences, useContentSearch, useFileSearch, type SearchMode, type SearchSnapshot, type SearchTarget,
+  searchDefaults, useContentSearch, useFileSearch, type SearchMode, type SearchSnapshot, type SearchTarget,
 } from './search'
 
 const props = defineProps<{ root: string; initial?: SearchSnapshot }>()
@@ -21,7 +21,7 @@ const expanded = reactive({ content: false, files: false })
 const filtered = computed(() => {
   const search = mode.value === 'content' ? content : files
   const { useGitignore, includeHidden } = search.input.preferences
-  if (useGitignore !== initialPreferences.useGitignore || includeHidden !== initialPreferences.includeHidden) return true
+  if (useGitignore !== searchDefaults.useGitignore || includeHidden !== searchDefaults.includeHidden) return true
   if (search.mode === 'files') return false
   const { subdir, include, exclude } = search.input.filters
   return !!(subdir || include || exclude)

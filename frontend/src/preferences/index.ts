@@ -13,7 +13,8 @@ const messages = { en, 'zh-CN': zhCN }
 const languages = { en: 'English', 'zh-CN': '简体中文' } satisfies Record<keyof typeof messages, string>
 type Locale = keyof typeof languages
 export type Language = 'auto' | Locale
-export type Theme = 'system' | 'light' | 'dark'
+export const themes = ['system', 'light', 'dark'] as const
+export type Theme = typeof themes[number]
 
 export const locales = Object.keys(languages) as Locale[]
 export const languageNames = languages
@@ -48,7 +49,7 @@ export function preference<T extends string | boolean | number>(
   window.addEventListener('storage', event => {
     if (event.key === key || event.key === null) load()
   })
-  return computed<T>({
+  const selected = computed<T>({
     get: () => value.value,
     set(next: T) {
       value.value = next
@@ -59,11 +60,23 @@ export function preference<T extends string | boolean | number>(
       }
     },
   })
+  return Object.assign(selected, { defaultValue: fallback } as const)
 }
 
 export const language = preference<Language>('porthole.language', ['auto', ...locales], 'auto')
-export const theme = preference<Theme>('porthole.theme', ['system', 'light', 'dark'], 'system')
+export const theme = preference<Theme>('porthole.theme', themes, 'system')
 export const autoRefresh = preference('porthole.autoRefresh', [true, false], true)
+export const refreshOptions = {
+  files: preference('porthole.files.autoRefresh', [true, false], true),
+  git: preference('porthole.git.autoRefresh', [true, false], true),
+}
+export type RefreshKind = keyof typeof refreshOptions
+
+export function autoRefreshEnabled(kind: RefreshKind) {
+  return autoRefresh.value && refreshOptions[kind].value
+}
+
+export const changeView = preference('porthole.changes.view', ['tree', 'list'] as const, 'tree')
 export const densities = ['auto', 'comfortable', 'compact'] as const
 export const density = preference('porthole.density', densities, 'auto')
 

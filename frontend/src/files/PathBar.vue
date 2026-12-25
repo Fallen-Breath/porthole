@@ -85,7 +85,7 @@ watch([() => props.location.root, () => props.location.path], showCurrent, { flu
           <span v-if="busy" class="cancel-indicator"><X :size="17" /></span>
         </button>
       </PopoverTrigger>
-      <RefreshMenu v-if="!picker" :label="t('files.refresh')" :watching="watching"
+      <RefreshMenu v-if="!picker" kind="files" :label="t('files.refresh')" :watching="watching"
                    @refresh="emit('navigate', location, 'refresh')" />
     </PopoverRoot>
     <slot />

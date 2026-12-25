@@ -6,7 +6,7 @@ import { readBlob, readDiff, readIndex } from '../api/git'
 import { lastStatus, onLoginDismissed, session } from '../auth/session'
 import { foreground, reportConnectionFailure } from '../connection'
 import { pollGit } from '../git/refresh'
-import { autoRefresh } from '../preferences'
+import { autoRefreshEnabled } from '../preferences'
 import { refreshDiff } from '../reader/context'
 import { canRefresh, isIndexPage, type DiffPage, type IndexPage, type ReadingPage, type Source } from '../reader/reader'
 import { waitForIdle, watchTarget } from '../updates'
@@ -256,9 +256,8 @@ export function useTabRefresh(
   onScopeDispose(stop)
 
   for (const pane of panes) {
-    const enabled = () => autoRefresh.value && visible(pane)
     const watched = computed(() => {
-      if (!enabled()) return
+      if (!autoRefreshEnabled('files') || !visible(pane)) return
       const page = pane.group.active?.source
       if (page?.content && !page.scope && !page.version) return page
     })
@@ -266,7 +265,7 @@ export function useTabRefresh(
       if (file) cleanup(watchFile(root, pane, file))
     }, { immediate: true })
 
-    followGitPage(pane, page => enabled() && gitReady.value && trusted(page), failed)
+    followGitPage(pane, page => autoRefreshEnabled('git') && visible(pane) && gitReady.value && trusted(page), failed)
   }
 
   return function refresh(tab: ReadingTab) {

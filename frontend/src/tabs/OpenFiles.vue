@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { ArrowLeft, ChevronDown, Ellipsis, Settings2, X } from '@lucide/vue'
+import { ArrowLeft, ChevronDown, Ellipsis, X } from '@lucide/vue'
 import { PopoverPortal, PopoverRoot, PopoverTrigger } from 'reka-ui'
 import { computed, nextTick, ref, shallowRef, useTemplateRef, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
@@ -10,14 +10,12 @@ import { actionAnchor } from '../files/display'
 import { PopoverContent } from '../overlays'
 import { pausedChange, tabLabel, tabPath } from '../reader/reader'
 import TabIcon from './TabIcon.vue'
-import TabSettings from './TabSettings.vue'
 import { tabKey, type ReadingTab } from './tabs'
 
 const props = defineProps<{ root: string; tabs: ReadingTab[]; active: ReadingTab; wide: boolean }>()
 const emit = defineEmits<{
   select: [tab: ReadingTab]
   close: [tab: ReadingTab]
-  limit: [limit: number]
 }>()
 defineSlots<{ default(props: { tab: ReadingTab; dismiss: () => void; close: () => void }): unknown }>()
 
@@ -43,7 +41,6 @@ const rows = computed(() => props.tabs.map(tab => {
 const list = useTemplateRef('list')
 const back = useTemplateRef('back')
 const expanded = ref(false)
-const editing = ref(false)
 const menu = shallowRef<{ tab: ReadingTab; anchor?: DOMRect }>()
 const activeName = computed(() => rows.value.find(row => row.tab === props.active)?.path)
 const inline = computed(() => {
@@ -53,7 +50,6 @@ const inline = computed(() => {
 
 function toggle(open: boolean) {
   expanded.value = open
-  editing.value = false
   menu.value = undefined
 }
 
@@ -100,7 +96,6 @@ function manage(tab: ReadingTab, event: MouseEvent | KeyboardEvent) {
 
 function dismiss() {
   const tab = menu.value?.tab
-  editing.value = false
   menu.value = undefined
   nextTick(() => focusTab(tab && props.tabs.includes(tab) ? tab : props.active))
 }
@@ -118,7 +113,7 @@ async function closeTab(tab: ReadingTab, index: number) {
 }
 
 function escape(event: KeyboardEvent) {
-  if (!inline.value && !editing.value) return
+  if (!inline.value) return
   event.preventDefault()
   dismiss()
 }
@@ -132,7 +127,7 @@ function escape(event: KeyboardEvent) {
     </PopoverTrigger>
     <PopoverPortal>
       <PopoverContent class="workspace-popover open-files density-aware" :class="{ wide }" align="start" :side-offset="4"
-                      :collision-padding="8" :aria-label="t(editing ? 'tabs.settings.title' : 'tabs.openFiles')"
+                      :collision-padding="8" :aria-label="t('tabs.openFiles')"
                       @open-auto-focus.prevent="focusActive" @escape-key-down="escape">
         <template v-if="inline">
           <header class="action-title">
@@ -146,15 +141,10 @@ function escape(event: KeyboardEvent) {
           </header>
           <slot :tab="inline.tab" :dismiss="dismiss" :close="close" />
         </template>
-        <TabSettings v-else-if="editing" @limit="emit('limit', $event)" @back="dismiss" />
         <header v-else>
           <h2>{{ t('tabs.openFiles') }} <span class="count">{{ tabs.length }}</span></h2>
-          <button class="toolbar-button" :title="t('tabs.settings.title')" :aria-label="t('tabs.settings.title')"
-                  @click="editing = true">
-            <Settings2 :size="18" />
-          </button>
         </header>
-        <ul v-show="!inline && !editing" ref="list">
+        <ul v-show="!inline" ref="list">
           <li v-for="({ tab, path, directory, name, scope, change, modified, missing }, index) in rows" :key="tab.id"
               :class="{ current: tab === active, managing: menu?.tab === tab }"
               @contextmenu.prevent="manage(tab, $event)" @keydown="keydown($event, tab, index)">

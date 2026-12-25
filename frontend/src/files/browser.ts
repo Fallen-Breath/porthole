@@ -4,7 +4,7 @@ import { readDirectory } from '../api/directory'
 import { session } from '../auth/session'
 import { reportConnectionFailure } from '../connection'
 import { useNotices } from '../notices'
-import { autoRefresh } from '../preferences'
+import { autoRefreshEnabled } from '../preferences'
 import { waitForIdle, watchTarget } from '../updates'
 import {
   childOf, childOnReturn, directoryNotice, displayPath, isFolder,
@@ -109,7 +109,7 @@ export function useFileBrowser(initial: Directory, visible: Readonly<Ref<boolean
 
   const subscriptions = new Map<string, () => void>()
   function watchedPaths() {
-    if (!visible.value || !autoRefresh.value) return []
+    if (!visible.value || !autoRefreshEnabled('files')) return []
     if (view.value === 'list') return [current.value]
     const paths = [...branches.keys()]
     if (showHidden.value) return paths

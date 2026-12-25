@@ -58,10 +58,13 @@ function syncWatcher() {
   }
 }
 
-export const DialogContent = defineComponent<InstanceType<typeof RekaDialogContent>['$props']>((_, { slots }) => {
+type DialogProps = InstanceType<typeof RekaDialogContent>['$props'] & { onBack?: () => void }
+
+export const DialogContent = defineComponent<DialogProps>((props, { slots }) => {
   const root = injectDialogRootContext()
   closeOnRestore(root)
-  const close = () => root.onOpenChange(false)
+  // Back and Escape can return to a parent view. Explicit dismissal still closes the dialog.
+  const close = () => props.onBack ? props.onBack() : root.onOpenChange(false)
   if (CloseWatcher || navigation) watch(root.open, (open, _, onCleanup) => {
     if (!open) return
     dialogs.add(close)
@@ -82,4 +85,4 @@ export const DialogContent = defineComponent<InstanceType<typeof RekaDialogConte
   }
 
   return () => h(RekaDialogContent, { onEscapeKeyDown }, slots)
-})
+}, { props: ['onBack'] })

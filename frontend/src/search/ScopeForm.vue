@@ -3,18 +3,19 @@ import { X } from '@lucide/vue'
 import { useI18n } from 'vue-i18n'
 
 import { displayPath } from '../files/directory'
-import { initialPreferences, type PathFilters, type SearchPreferences } from './search'
+import { searchDefaults, type PathFilters, type SearchPreferences } from './search'
 
 const props = defineProps<{ preferences: SearchPreferences; filters?: PathFilters }>()
 const { t } = useI18n()
 const patterns = ['include', 'exclude'] as const
 
 function reset() {
-  if (!props.filters) return
-  props.filters.subdir = ''
-  props.filters.include = ''
-  props.filters.exclude = ''
-  Object.assign(props.preferences, initialPreferences)
+  if (props.filters) {
+    props.filters.subdir = ''
+    props.filters.include = ''
+    props.filters.exclude = ''
+  }
+  Object.assign(props.preferences, searchDefaults)
 }
 </script>
 
@@ -49,8 +50,8 @@ function reset() {
         <input v-model="preferences.useGitignore" type="checkbox">
         {{ t('search.useGitignore') }}
       </label>
+      <button @click="reset">{{ t('search.reset') }}</button>
     </div>
-    <button v-if="filters" @click="reset">{{ t('search.reset') }}</button>
   </section>
 </template>
 

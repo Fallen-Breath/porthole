@@ -11,6 +11,7 @@ import { monitorConnection } from './connection'
 import NoticeStack from './notices/NoticeStack.vue'
 import SiteHeader from './SiteHeader.vue'
 import { DialogContent } from './overlays'
+import ThemeMenu from './preferences/ThemeMenu.vue'
 
 const { t } = useI18n()
 onUnmounted(monitorSession())
@@ -48,7 +49,9 @@ const checking = computed(() => session.state === 'checking' && !showLogin.value
     </DialogRoot>
   </template>
   <template v-else>
-    <SiteHeader />
+    <SiteHeader>
+      <template #menu><ThemeMenu /></template>
+    </SiteHeader>
     <main class="stage">
       <div class="panel">
         <Coast />

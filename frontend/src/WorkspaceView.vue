@@ -1,10 +1,11 @@
 <script setup lang="ts">
 import { LoaderCircle } from '@lucide/vue'
 import { DialogRoot, ToastProvider } from 'reka-ui'
-import { computed, onScopeDispose, ref, shallowRef, useTemplateRef, watch, watchPostEffect } from 'vue'
+import { computed, onScopeDispose, provide, ref, shallowRef, useTemplateRef, watch, watchPostEffect } from 'vue'
 import { useI18n } from 'vue-i18n'
 
 import SiteHeader from './SiteHeader.vue'
+import SiteMenu from './SiteMenu.vue'
 import { session } from './auth/session'
 import FileWorkspace from './FileWorkspace.vue'
 import { displayPath, rootLocation, type Directory } from './files/directory'
@@ -16,12 +17,17 @@ import HomeView from './home/HomeView.vue'
 import { useHistory } from './history'
 import { useFavorites } from './home/locations'
 import { pageTitle } from './instance'
+import PreferencesDialog from './preferences/PreferencesDialog.vue'
+import { openRefreshSettingsKey, type SettingsEntry } from './preferences/settings'
 import { useAddress, type Arrival } from './router/navigation'
+import { tabLimit } from './tabs/panes'
 import { clearWorkspace, readWorkspace } from './workspaceStorage'
 
 const { t } = useI18n()
 const arrival = shallowRef<Arrival>()
 const choosing = ref(false)
+const settings = ref<SettingsEntry>()
+provide(openRefreshSettingsKey, entry => { settings.value = entry })
 const favorites = useFavorites()
 const { pending: opening, failure: openFailure, read: openRoot, cancel: cancelOpen } = useDirectoryReader(
   (next, action) => switchDirectory(next, action === 'locate' ? arrival.value : undefined),
@@ -74,6 +80,11 @@ function loadHome() {
   void recent.load()
 }
 
+function setTabLimit(limit: number) {
+  if (workspace.value) workspace.value.setTabLimit(limit)
+  else tabLimit.value = limit
+}
+
 function home() {
   discardWorkspace()
   cancelOpen()
@@ -87,6 +98,7 @@ function home() {
 <template>
   <DialogRoot v-model:open="choosing">
     <SiteHeader :can-go-home="!!(directory || arrival)" @home="home">
+      <template #menu><SiteMenu @settings="settings = 'default'" /></template>
       <template v-if="directory">
         <DirectorySwitcher :root="directory.root" :favorites="favorites" :recent="recent"
                            :opening="opening?.target.root" :failure="openFailure" @cancel="cancelOpen"
@@ -125,4 +137,5 @@ function home() {
       <DirectoryPicker :root="directory?.root" @open="switchDirectory" />
     </ToastProvider>
   </DialogRoot>
+  <PreferencesDialog v-if="settings" :entry="settings" @close="settings = undefined" @tab-limit="setTabLimit" />
 </template>

@@ -2,6 +2,7 @@ import { computed, onScopeDispose, reactive, shallowRef, watch } from 'vue'
 
 import { searchContent, type ContentFile, type ContentSearchBatch } from '../api/contentSearch'
 import { searchFiles, type FileSearchResult } from '../api/search'
+import { preference } from '../preferences'
 import type { SourcePosition } from '../reader/reader'
 import { useSearchRequest } from './request'
 
@@ -32,7 +33,9 @@ export interface SearchSnapshot {
   content: ContentQuery
 }
 
-export const initialPreferences: Readonly<SearchPreferences> = { useGitignore: true, includeHidden: true }
+export const useGitignore = preference('porthole.search.useGitignore', [true, false], true)
+export const includeHidden = preference('porthole.search.includeHidden', [true, false], true)
+export const searchDefaults = reactive({ useGitignore, includeHidden })
 
 export function fileTarget(input: string) {
   const suffix = /^(.+?):(\d+)(?::(\d*))?$/.exec(input)
@@ -48,7 +51,7 @@ function searchDelay(query: string, base: number) {
 }
 
 export function useFileSearch(root: string, initial?: FileQuery) {
-  const input = reactive<FileQuery>({ query: '', preferences: { ...initialPreferences }, ...initial })
+  const input = reactive<FileQuery>({ query: '', preferences: { ...searchDefaults }, ...initial })
   const keyword = computed(() => fileTarget(input.query).query)
   const result = shallowRef<FileSearchResult>()
   let delay = 160
@@ -101,7 +104,7 @@ function subdirectory(value: string) {
 export function useContentSearch(root: string, initial?: ContentQuery) {
   const input = reactive<ContentQuery>({
     query: '',
-    preferences: { ...initialPreferences },
+    preferences: { ...searchDefaults },
     filters: { subdir: '', include: '', exclude: '' },
     match: { caseSensitive: false, wholeWord: false, regex: false },
     ...initial,

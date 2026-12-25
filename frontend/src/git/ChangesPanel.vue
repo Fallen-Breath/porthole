@@ -141,7 +141,7 @@ function closeDialog(repo?: Repository) {
                         :title="t('workspace.refreshOptions')" :aria-label="t('workspace.refreshOptions')">
           <RefreshCw :size="17" :class="{ 'animate-spin': refreshing }" />
         </PopoverTrigger>
-        <RefreshMenu :label="t(current && !choosing ? 'git.refresh' : 'git.refreshRepositories')"
+        <RefreshMenu kind="git" :label="t(current && !choosing ? 'git.refresh' : 'git.refreshRepositories')"
                      :busy="refreshing" :updated="choosing ? undefined : status?.updated" @refresh="refresh" />
       </PopoverRoot>
       <button class="toolbar-button shrink-0" @click="dialog = {}">{{ t('git.directories') }}</button>

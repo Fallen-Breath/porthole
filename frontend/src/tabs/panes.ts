@@ -17,8 +17,8 @@ import { tabKey, useTabGroups, type CloseTabs, type ReadingTab, type SavedTab, t
 
 export const tabLimit = preference('porthole.reader.tabLimit', saved => {
   const limit = Number(saved)
-  return Number.isSafeInteger(limit) && limit > 0 ? limit : undefined
-}, 0)
+  return Number.isSafeInteger(limit) && limit >= 0 && String(limit) === saved ? limit : undefined
+}, 20)
 
 type OpenAction = { opened: (foreground: boolean) => void; retry: () => void; resolved?: () => boolean }
 type OpenFile = Pick<Source, 'path' | 'root' | 'scope' | 'item'> & { version?: never; retrying?: boolean } & (

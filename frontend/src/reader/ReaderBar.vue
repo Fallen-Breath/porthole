@@ -14,7 +14,7 @@ import { isWatching } from '../updates'
 import DiffSources from './DiffSources.vue'
 import ReaderInfo from './ReaderInfo.vue'
 import {
-  canPause, canRefresh, changeLabel, hasPausedChange, refreshLabel, sideMode, sideSource, tabLabel, versionLabel,
+  canPause, canRefresh, changeLabel, hasPausedChange, refreshKind, refreshLabel, sideMode, sideSource, tabLabel, versionLabel,
   type ReadingPage, type SourceChoice,
 } from './reader'
 
@@ -70,7 +70,8 @@ const actionLocation = computed(() => (diff.value || file.value?.version) && tre
         <Check v-if="refreshed" class="text-(--accent)" :size="17" />
         <RefreshCw v-else :class="{ 'animate-spin': refreshing }" :size="17" />
       </PopoverTrigger>
-      <RefreshMenu :label="t(refreshLabel(source))" :busy="refreshing" :disabled="!!version && access !== 'trusted'"
+      <RefreshMenu :kind="refreshKind(source)" :label="t(refreshLabel(source))"
+                   :busy="refreshing" :disabled="!!version && access !== 'trusted'"
                    :watching="version ? undefined : !source.paused && isWatching({ kind: 'file', ...location })"
                    :paused="canPause(source) ? !!source.paused : undefined"
                    :change-label="source.paused ? t(changeLabel(source)) : undefined" :changed="hasPausedChange(source)"

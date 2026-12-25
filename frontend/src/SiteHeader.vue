@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { LoaderCircle, LogIn, LogOut } from '@lucide/vue'
+import { LogIn } from '@lucide/vue'
 import { computed } from 'vue'
 import { useI18n } from 'vue-i18n'
 
@@ -8,7 +8,7 @@ import { connectionError, retryConnection } from './connection'
 import { instanceName, siteName } from './instance'
 import ConnectionNotice from './notices/ConnectionNotice.vue'
 import { appearance } from './preferences'
-import PreferenceControls from './preferences/PreferenceControls.vue'
+import LanguageMenu from './preferences/LanguageMenu.vue'
 import { updateState } from './updates'
 
 defineProps<{ canGoHome?: boolean }>()
@@ -31,18 +31,13 @@ const signOutNotice = computed(() => {
       </slot>
     </div>
     <div class="flex shrink-0 items-center gap-1 sm:gap-3">
-      <button v-if="session.state === 'authenticated'" class="toolbar-button" :disabled="!!session.pending" :aria-busy="!!session.pending"
-              :title="t('auth.signOut')" :aria-label="t('auth.signOut')" @click="session.logout()">
-        <LoaderCircle v-if="session.pending" :size="18" class="animate-spin" />
-        <LogOut v-else :size="18" />
-        <span class="hidden sm:inline">{{ t(session.pending ? 'auth.signingOut' : 'auth.signOut') }}</span>
-      </button>
-      <button v-else-if="session.state === 'expired'" class="toolbar-button" :title="t('auth.signInAgain')"
+      <button v-if="session.state === 'expired'" class="toolbar-button" :title="t('auth.signInAgain')"
               :aria-label="t('auth.signInAgain')" @click="session.requestLogin()">
         <LogIn :size="18" />
         <span class="hidden sm:inline">{{ t('auth.signInAgain') }}</span>
       </button>
-      <PreferenceControls />
+      <LanguageMenu />
+      <slot name="menu" />
     </div>
   </header>
   <ConnectionNotice v-if="signOutNotice" :key="signOutNotice" :reason="signOutNotice"

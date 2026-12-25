@@ -3,7 +3,7 @@ import type { FileContent, FileReadError, UnsupportedFile } from '../api/file'
 import type { Comparison, DiffScope, DiffSide, GitReadError } from '../api/git'
 import { absolutePath, relativePath } from '../files/directory'
 import type { ReviewFilter, ReviewOrder } from '../git/reviewOrder'
-import { preference } from '../preferences'
+import { preference, type RefreshKind } from '../preferences'
 import type { EditorSnapshot, ReadingPosition, ViewPosition } from './editor'
 
 export const wrap = preference('porthole.reader.wrap', [true, false], true)
@@ -110,12 +110,16 @@ export function canPause(page: ReadingPage) {
   return page.scope ? !!page.content?.version : !page.version?.commit && !!page.content && 'text' in page.content
 }
 
+export function refreshKind(page: ReadingPage): RefreshKind {
+  return page.scope || page.version ? 'git' : 'files'
+}
+
 export function hasPausedChange(page: ReadingPage) {
   return !!(page.paused && page.changed && !page.refreshError)
 }
 
 export function changeLabel(page: ReadingPage) {
-  return page.scope || page.version ? 'git.diff.changed' : 'reader.changed'
+  return refreshKind(page) === 'git' ? 'git.diff.changed' : 'reader.changed'
 }
 
 export function pausedChange(page: ReadingPage, t: (key: string) => string) {

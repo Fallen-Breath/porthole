@@ -5,8 +5,8 @@ import {
 import { computed } from 'vue'
 import { useI18n } from 'vue-i18n'
 
-import { autoRefresh } from '../preferences'
-import { canPause, canRefresh, refreshLabel } from '../reader/reader'
+import { autoRefreshEnabled } from '../preferences'
+import { canPause, canRefresh, refreshKind, refreshLabel } from '../reader/reader'
 import type { CloseTabs, ReadingTab } from './tabs'
 
 const props = defineProps<{ tabs: ReadingTab[]; tab: ReadingTab; vertical?: boolean; trusted?: boolean }>()
@@ -34,7 +34,8 @@ const file = computed(() => {
       <button :disabled="tab.refreshing || (!!(file.scope || file.version) && !trusted)" @click="emit('refresh', tab)">
         <RefreshCw :size="17" />{{ t(refreshLabel(file)) }}
       </button>
-      <button v-if="autoRefresh && canPause(file)" :disabled="tab.refreshing" @click="file.paused = !file.paused">
+      <button v-if="canPause(file) && autoRefreshEnabled(refreshKind(file))"
+              :disabled="tab.refreshing" @click="file.paused = !file.paused">
         <component :is="file.paused ? Play : Pause" :size="17" />{{ t(file.paused ? 'tabs.resume' : 'tabs.pause') }}
       </button>
       <hr>

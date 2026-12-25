@@ -1,9 +1,3 @@
-<script lang="ts">
-import { preference } from '../preferences'
-
-const view = preference('porthole.changes.view', ['tree', 'list'] as const, 'tree')
-</script>
-
 <script setup lang="ts">
 import { FoldVertical, List, ListFilter, ListTree, X } from '@lucide/vue'
 import { defaultRangeExtractor, useVirtualizer, type Range } from '@tanstack/vue-virtual'
@@ -12,7 +6,7 @@ import { useI18n } from 'vue-i18n'
 
 import type { Repository } from '../api/git'
 import { displayPath } from '../files/directory'
-import { compactDensity } from '../preferences'
+import { changeView as view, compactDensity } from '../preferences'
 import ChangeEntry from './ChangeEntry.vue'
 import { changeRows, diffScope, type ChangeRow, type ListSnapshot } from './changeRows'
 import { startReview, type ChangeTarget, type ReviewOrder } from './reviewOrder'
