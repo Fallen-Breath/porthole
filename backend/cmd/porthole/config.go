@@ -64,6 +64,8 @@ type config struct {
 	TrustedProxyIPHeader string
 	InstanceName         string
 	DefaultDirectory     string
+	GitBinary            string
+	RgBinary             string
 	LogLevel             slog.Level
 	LogColor             bool
 	Password             string
@@ -77,6 +79,8 @@ func loadConfig(path string) (config, error) {
 		TrustedProxyIPHeader *string  `yaml:"trusted_proxy_ip_header"`
 		InstanceName         *string  `yaml:"instance_name"`
 		DefaultDirectory     *string  `yaml:"default_directory"`
+		GitBinary            *string  `yaml:"git_binary"`
+		RgBinary             *string  `yaml:"rg_binary"`
 		LogLevel             *string  `yaml:"log_level"`
 		LogColor             *string  `yaml:"log_color"`
 		AuthEnabled          *string  `yaml:"auth_enabled"`
@@ -143,6 +147,14 @@ func loadConfig(path string) (config, error) {
 	if err != nil {
 		return config{}, err
 	}
+	cfg.GitBinary, err = binarySetting("git_binary", file.GitBinary, "git")
+	if err != nil {
+		return config{}, err
+	}
+	cfg.RgBinary, err = binarySetting("rg_binary", file.RgBinary, "rg")
+	if err != nil {
+		return config{}, err
+	}
 	cfg.Auth.Enabled, err = setting("auth_enabled", file.AuthEnabled, true, parseBool)
 	if err != nil {
 		return config{}, err
@@ -185,6 +197,21 @@ func setting[T comparable](name string, file *string, fallback T, parse func(str
 		value = override
 	}
 	return value, nil
+}
+
+func binarySetting(name string, file *string, fallback string) (string, error) {
+	value, err := setting(name, file, fallback, func(value string) (string, bool) {
+		return value, value != "" && utf8.ValidString(value) && !strings.ContainsRune(value, 0)
+	})
+	if err != nil || !strings.Contains(value, "/") || filepath.IsAbs(value) {
+		return value, err
+	}
+	// Commands run in different directories. Keep "link/.." intact for filesystem resolution.
+	cwd, err := os.Getwd()
+	if err != nil {
+		return "", fmt.Errorf("get working directory for %s: %w", name, err)
+	}
+	return cwd + "/" + value, nil
 }
 
 func trustedProxyIPs(file []string) ([]string, error) {

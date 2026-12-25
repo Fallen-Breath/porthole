@@ -34,11 +34,12 @@ func command(ctx context.Context, program, dir string, args ...string) *exec.Cmd
 }
 
 type ripgrep struct {
+	binary      string
 	checkedPath atomic.Pointer[string]
 }
 
 func (rg *ripgrep) find(ctx context.Context) (string, error) {
-	program, err := exec.LookPath("rg")
+	program, err := exec.LookPath(rg.binary)
 	if err != nil || !filepath.IsAbs(program) {
 		return "", errMissing
 	}

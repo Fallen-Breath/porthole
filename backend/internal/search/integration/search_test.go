@@ -37,7 +37,7 @@ func post(t *testing.T, mode string, params map[string]any, statusClass int) []b
 		t.Fatal(err)
 	}
 	mux := http.NewServeMux()
-	search.Register(mux)
+	search.Register(mux, "rg")
 	req := httptest.NewRequestWithContext(t.Context(), http.MethodPost, "/api/search/"+mode, bytes.NewReader(body))
 	req.Header.Set("Content-Type", "application/json")
 	w := httptest.NewRecorder()

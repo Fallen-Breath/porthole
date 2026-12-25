@@ -47,7 +47,7 @@ func newRepository(t *testing.T) repository {
 	t.Cleanup(func() { db.Close() })
 	db.SetMaxOpenConns(1)
 	mux := http.NewServeMux()
-	if err := git.Register(mux, db, t.TempDir()); err != nil {
+	if err := git.Register(mux, db, t.TempDir(), "git"); err != nil {
 		t.Fatal(err)
 	}
 	r := repository{root, mux}

@@ -69,6 +69,7 @@ func (dirs directories) required(tree worktree, target trustedDirectory) []trust
 
 type service struct {
 	db         *sql.DB
+	binary     string
 	slots      chan struct{}
 	diffSlots  chan struct{}
 	diffDir    string

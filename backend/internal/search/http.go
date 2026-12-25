@@ -20,8 +20,8 @@ import (
 
 var errInvalidPath = errors.New("invalid search path")
 
-func Register(mux *http.ServeMux) {
-	var rg ripgrep
+func Register(mux *http.ServeMux, binary string) {
+	rg := ripgrep{binary: binary}
 	// Content scans can take much longer. Keep a file query responsive
 	// while another page is still receiving content results.
 	scope := searchScope{UseGitignore: true, IncludeHidden: true}

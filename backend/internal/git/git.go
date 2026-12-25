@@ -30,7 +30,7 @@ type gitBinary struct {
 }
 
 func (s *service) findGit(ctx context.Context) (gitBinary, error) {
-	path, err := exec.LookPath("git")
+	path, err := exec.LookPath(s.binary)
 	if err != nil || !filepath.IsAbs(path) {
 		return gitBinary{}, errGitMissing
 	}

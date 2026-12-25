@@ -19,12 +19,13 @@ import (
 	"github.com/Fallen-Breath/porthole/backend/internal/response"
 )
 
-func Register(mux *http.ServeMux, db *sql.DB, dataDir string, trustChanged ...func()) error {
+func Register(mux *http.ServeMux, db *sql.DB, dataDir, binary string, trustChanged ...func()) error {
 	s, err := newService(db, dataDir)
 	if err != nil {
 		return err
 	}
 	cleanDiffInputs(s.diffDir)
+	s.binary = binary
 	s.trustChanged = trustChanged
 	mux.HandleFunc("POST /api/git/discover", s.discover)
 	mux.HandleFunc("POST /api/git/access", s.checkTrust)
