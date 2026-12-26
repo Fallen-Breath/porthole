@@ -74,7 +74,6 @@ const time = computed(() => new Intl.DateTimeFormat(locale.value, { timeStyle: '
   border-block: 1px solid var(--border);
 }
 
-h4 { font-weight: 600; }
 .segmented-control { font-size: 14px; }
 .segmented-control label { min-width: 76px; }
 .sort button { border: 1px solid var(--input-border); color: var(--accent); }

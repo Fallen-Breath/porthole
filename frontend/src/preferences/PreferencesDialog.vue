@@ -1,16 +1,25 @@
 <script setup lang="ts">
-import { ArrowLeft, BookOpen, ChevronRight, FolderOpen, GitBranch, Palette, RotateCcw, Search, Settings2, X } from '@lucide/vue'
-import { DialogClose, DialogOverlay, DialogPortal, DialogRoot, DialogTitle } from 'reka-ui'
+import { ArrowLeft, BookOpen, Check, ChevronRight, FolderOpen, GitBranch, Palette, RotateCcw, Search, Settings2, X } from '@lucide/vue'
+import {
+  DialogClose, DialogOverlay, DialogPortal, DialogRoot, DialogTitle,
+  DropdownMenuItemIndicator, DropdownMenuRadioGroup, DropdownMenuRadioItem,
+} from 'reka-ui'
 import { computed, nextTick, onUnmounted, ref, useTemplateRef, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
 
 import { DialogContent } from '../overlays'
+import ReaderLoading from '../reader/ReaderLoading.vue'
+import { views } from '../reader/loadViews'
+import { codeTheme, codeThemes } from '../reader/reader'
 import { tabLimit } from '../tabs/panes'
 import { autoRefresh, currentLocale, language, languageNames, locales } from '.'
 import AppearanceSettings from './AppearanceSettings.vue'
 import CheckSetting from './CheckSetting.vue'
+import DropdownSetting from './DropdownSetting.vue'
 import FileSettings from './FileSettings.vue'
+import FontSetting from './FontSetting.vue'
 import GitSettings from './GitSettings.vue'
+import NumberSetting from './NumberSetting.vue'
 import ResetConfirmation from './ResetConfirmation.vue'
 import SettingName from './SettingName.vue'
 import TabSettings from './TabSettings.vue'
@@ -139,7 +148,7 @@ function back() {
                 <input v-model="language" type="radio" name="language" :value="code">
               </label>
             </fieldset>
-            <CheckSetting data-refresh="all" class="separate font-semibold" :item="settings.general.autoRefresh" />
+            <CheckSetting data-refresh="all" class="separate" :item="settings.general.autoRefresh" />
             <fieldset class="refresh-options" :aria-label="t('preferences.autoRefresh')" :disabled="!autoRefresh">
               <CheckSetting data-refresh="files" :item="settings.general.autoRefreshFiles" :label="t('preferences.filesAndFolders')" />
               <CheckSetting data-refresh="git" :item="settings.general.autoRefreshGit" :label="t('preferences.changes')" />
@@ -147,12 +156,29 @@ function back() {
           </template>
           <FileSettings v-else-if="active === 'files'" />
           <template v-else-if="active === 'reading'">
+            <figure class="reading-preview" :aria-label="t('preferences.preview')">
+              <component v-if="views" :is="views.ReadingPreview" :wide />
+              <ReaderLoading v-else :failed="views === null" />
+            </figure>
+            <NumberSetting :item="settings.reading.fontSize" unit="px" />
+            <NumberSetting :item="settings.reading.lineHeight" />
+            <DropdownSetting :item="settings.reading.codeTheme">
+              <DropdownMenuRadioGroup v-model="codeTheme" :aria-label="settings.reading.codeTheme.title">
+                <DropdownMenuRadioItem v-for="option in codeThemes" :key="option" class="preference-item" :value="option">
+                  {{ settings.reading.codeTheme.format(option) }}
+                  <DropdownMenuItemIndicator><Check :size="17" /></DropdownMenuItemIndicator>
+                </DropdownMenuRadioItem>
+              </DropdownMenuRadioGroup>
+            </DropdownSetting>
+            <FontSetting />
             <CheckSetting :item="settings.reading.wrap" />
             <CheckSetting :item="settings.reading.diffWrap" />
+            <CheckSetting :item="settings.reading.showLineNumbers" />
+            <CheckSetting :item="settings.reading.highlightSyntax" />
             <TabSettings ref="tabSettings" class="separate" @limit="emit('tabLimit', $event)" />
           </template>
           <fieldset v-else-if="active === 'search'">
-            <legend>{{ t('preferences.searchScope') }}</legend>
+            <legend class="font-semibold">{{ t('preferences.searchScope') }}</legend>
             <CheckSetting :item="settings.search.includeHidden" />
             <CheckSetting :item="settings.search.useGitignore" />
           </fieldset>
@@ -258,8 +284,8 @@ nav button[aria-current] svg { color: inherit; }
 nav .reset-all button { font-size: 14px; color: var(--muted); min-height: 54px; }
 .wide .reset-all button { padding-inline: 6px; min-height: 44px; gap: 8px; margin: 0; }
 
-.settings-body { padding: 22px var(--pad) 28px; }
-legend { margin-bottom: 10px; font-weight: 600; }
+.settings-body { container-type: inline-size; padding: 22px var(--pad) 28px; }
+legend { margin-bottom: 10px; }
 .settings-body :deep(.setting) {
   display: flex;
   align-items: center;
@@ -273,6 +299,22 @@ legend { margin-bottom: 10px; font-weight: 600; }
 .separate { margin-top: 12px; padding-top: 16px; border-top: 1px solid var(--border); }
 .refresh-options { margin-inline-start: 22px; }
 .refresh-options:disabled { opacity: .55; pointer-events: none; }
+
+.reading-preview {
+  display: flex;
+  flex-direction: column;
+  height: 11.5rem;
+  margin-bottom: 20px;
+  overflow: hidden;
+  border: 1px solid var(--border);
+  border-radius: 11px;
+}
+.reading-preview:has(:focus-visible) { border-color: var(--accent); }
+.reading-preview :deep(.cm-scroller) { overscroll-behavior-y: auto; }
+
+@media (min-width: 40rem) {
+  .reading-preview { height: 9rem; }
+}
 
 .highlight { isolation: isolate; }
 .highlight::before {

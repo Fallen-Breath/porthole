@@ -14,7 +14,8 @@ function reset(event: MouseEvent) {
   const field = (event.currentTarget as HTMLElement).closest('fieldset, .setting, [role="group"]')
   props.item.reset()
   if (event.detail === 0) nextTick(() => {
-    field?.querySelector<HTMLInputElement>('input:checked, input[type="checkbox"]')?.focus({ preventScroll: true })
+    field?.querySelector<HTMLElement>('input:checked, input[type="checkbox"], input[type="number"], button[aria-haspopup="menu"]')
+      ?.focus({ preventScroll: true })
   })
 }
 </script>

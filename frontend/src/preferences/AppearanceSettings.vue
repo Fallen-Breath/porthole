@@ -67,8 +67,6 @@ const sampleFiles = [
 </template>
 
 <style scoped>
-legend, h4 { font-weight: 600; }
-
 .theme-options {
   display: grid;
   grid-template-columns: repeat(3, minmax(0, 1fr));

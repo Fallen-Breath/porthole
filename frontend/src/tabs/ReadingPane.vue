@@ -1,21 +1,5 @@
-<script lang="ts">
-import { LoaderCircle } from '@lucide/vue'
-import { shallowRef } from 'vue'
-
-// Preload once for both panes. Undefined means loading, null means the page needs a reload.
-const views = shallowRef<typeof import('../reader/views') | null>()
-import('../reader/views').then(
-  module => { views.value = module },
-  () => { views.value = null },
-)
-
-function reloadPage() {
-  window.location.reload()
-}
-</script>
-
 <script setup lang="ts">
-import { computed, nextTick, useTemplateRef, watch } from 'vue'
+import { computed, nextTick, shallowRef, useTemplateRef, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
 
 import type { Repository } from '../api/git'
@@ -24,10 +8,12 @@ import FileActionPanel from '../files/FileActionPanel.vue'
 import { actionAnchor } from '../files/display'
 import type { DiffEntry } from '../git/reviewOrder'
 import ReaderBar from '../reader/ReaderBar.vue'
+import ReaderLoading from '../reader/ReaderLoading.vue'
 import type SourceView from '../reader/SourceView.vue'
 import TextTools from '../reader/TextTools.vue'
 import UnsupportedView from '../reader/UnsupportedView.vue'
 import type { ViewPosition } from '../reader/editor'
+import { views } from '../reader/loadViews'
 import {
   fileError, pausedChange, tabLabel, tabPath, versionLabel, type DiffPage, type Expansion, type ReadingPage,
   type ReadingTarget, type SourceChoice,
@@ -174,13 +160,7 @@ watch(() => props.group.tabs, tabs => {
       <component v-else-if="file && content && views" :is="views.SourceView" ref="reader"
                  :tab-id="group.active!.id" :source="file" :file="content" :target="target"
                  @jump="(before, after) => emit('jump', before, after)" />
-      <div v-else-if="page.content && views === null" class="folder-error m-auto justify-center text-center">
-        <span role="alert">{{ t('reader.loadFailed') }}</span>
-        <button @click="reloadPage">{{ t('reader.reloadPage') }}</button>
-      </div>
-      <div v-else-if="loading || page.content" class="panel-wait m-auto" aria-busy="true">
-        <LoaderCircle class="animate-spin" :size="20" />
-      </div>
+      <ReaderLoading v-else-if="loading || page.content" :failed="!!page.content && views === null" />
       <div v-else class="folder-error m-auto justify-center text-center">
         <span v-if="group.active?.loadError" role="alert">{{ t(group.active.loadError) }}</span>
         <button @click="emit('resume', page)">

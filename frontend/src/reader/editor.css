@@ -1,18 +1,43 @@
+@font-face {
+  font-family: "Porthole JetBrains Mono";
+  src: url("/fonts/jetbrains-mono/JetBrainsMono-Regular.woff2") format("woff2");
+}
+
+@font-face {
+  font-family: "Porthole JetBrains Mono";
+  font-style: italic;
+  src: url("/fonts/jetbrains-mono/JetBrainsMono-Italic.woff2") format("woff2");
+}
+
+@font-face {
+  font-family: "Porthole Ubuntu Mono";
+  src: url("/fonts/ubuntu-mono/UbuntuMono-Regular.ttf") format("truetype");
+}
+
+@font-face {
+  font-family: "Porthole Ubuntu Mono";
+  font-style: italic;
+  src: url("/fonts/ubuntu-mono/UbuntuMono-Italic.ttf") format("truetype");
+}
+
 .code-editor {
   flex: 1;
   min-width: 0;
   min-height: 0;
   overflow: hidden;
-  background: var(--surface);
 }
 
 .code-editor .cm-editor {
   height: 100%;
+  font: var(--code-font), "SFMono-Regular", Consolas, "Liberation Mono", monospace;
   outline: none;
+  background: var(--surface);
+  color: var(--ink);
 }
 
 .code-editor .cm-scroller {
-  font: 14px/1.6 ui-monospace, "SFMono-Regular", Consolas, "Liberation Mono", monospace;
+  font-family: inherit;
+  line-height: inherit;
   font-variant-ligatures: none;
   overscroll-behavior: contain;
 }

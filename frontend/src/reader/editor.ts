@@ -2,7 +2,7 @@ import { foldedRanges } from '@codemirror/language'
 import {
   ChangeSet, countColumn, EditorSelection, EditorState, Text, Transaction, type ChangeSpec, type StateEffect,
 } from '@codemirror/state'
-import { BlockType, Decoration, drawSelection, EditorView, lineNumbers, ViewPlugin, type ViewUpdate } from '@codemirror/view'
+import { BlockType, Decoration, EditorView, lineNumbers, ViewPlugin, type ViewUpdate } from '@codemirror/view'
 import { diffLines, type Change } from 'diff'
 
 export const tabSize = 4
@@ -37,7 +37,6 @@ export function readOnly(current: () => EditorView) {
       },
     }),
     EditorState.tabSize.of(tabSize),
-    drawSelection(),
   ]
 }
 
@@ -50,14 +49,15 @@ export function editorSnapshot(view: EditorView) {
     scroll: view.scrollSnapshot(),
     // A pixel offset within a wrapped line only applies to the same layout.
     wrapWidth: view.lineWrapping ? view.dom.clientWidth : 0,
+    font: view.dom.style.getPropertyValue('--code-font'),
     firstVisible,
   }
 }
 
 export type EditorSnapshot = ReturnType<typeof editorSnapshot>
 
-export function snapshotScroll(initial: EditorSnapshot, wrapWidth: number) {
-  return initial.wrapWidth === wrapWidth
+export function snapshotScroll(initial: EditorSnapshot, wrapWidth: number, font: string) {
+  return initial.wrapWidth === wrapWidth && (!wrapWidth || initial.font === font)
     ? initial.scroll
     : EditorView.scrollIntoView(initial.firstVisible, { y: 'start', x: 'start', yMargin: 0 })
 }

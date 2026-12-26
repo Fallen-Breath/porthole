@@ -34,7 +34,6 @@ const name = useId()
   margin-bottom: 16px;
 }
 
-h4 { font-weight: 600; }
 .segmented-control { font-size: 14px; }
 label { min-width: 110px; }
 

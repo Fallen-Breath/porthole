@@ -14,9 +14,12 @@ import DiffSources from './DiffSources.vue'
 import { expand, hasContext, samePatch } from './context'
 import { contextChanges, diffDocument, diffPath } from './diff'
 import { editorSnapshot, readOnly, restoreHorizontal, snapshotScroll, updateDocument } from './editor'
-import { diffWrap, sideMode, sideSource, type DiffPage, type DiffPoint, type Expansion, type SourceChoice } from './reader'
-import { detectLanguage, highlighting } from './syntax'
-import './editor.css'
+import {
+  diffWrap, showLineNumbers, sideMode, sideSource, type DiffPage, type DiffPoint, type Expansion, type SourceChoice,
+} from './reader'
+import { detectLanguage } from './syntax'
+import { useCodeTheme } from './theme'
+import { editorFont, useEditorFont } from './typography'
 
 const props = defineProps<{
   tabId: symbol
@@ -46,6 +49,8 @@ const summary = computed(() => {
 let view: EditorView | undefined
 let patch: ReturnType<typeof diffDocument>
 let syntax: ReturnType<typeof detectLanguage>
+const theme = useCodeTheme(() => view)
+const font = useEditorFont(() => view)
 const labels = new Compartment()
 const wrapping = new Compartment()
 const language = new Compartment()
@@ -194,7 +199,7 @@ function open(refresh = false) {
   }
   const cursor = initial && offset(initial.cursor)
   const selection = initial?.editor?.selection ?? (cursor === undefined ? undefined : { anchor: cursor })
-  const scrollTo = initial?.editor ? snapshotScroll(initial.editor, diffWrap.value ? parent.clientWidth : 0)
+  const scrollTo = initial?.editor ? snapshotScroll(initial.editor, diffWrap.value ? parent.clientWidth : 0, editorFont.value)
     : initial && EditorView.scrollIntoView(offset(initial.top), { y: 'start', yMargin: 0 })
   view?.destroy()
   const editor: EditorView = new EditorView({
@@ -209,7 +214,8 @@ function open(refresh = false) {
       destination.of(initial?.side ? mark(patch.doc.lineAt(cursor!).from) : []),
       wrapping.of(diffWrap.value ? EditorView.lineWrapping : []),
       content.of(patch.extensions),
-      highlighting,
+      font(),
+      theme(),
       language.of(syntax?.support?.language ?? []),
     ],
   })
@@ -317,7 +323,7 @@ onBeforeUnmount(() => {
   </FileActionPanel>
   <div v-if="hasPatch" ref="host" class="code-editor diff-editor"
        @pointerdown="interaction = 'read'" @wheel.passive="interaction = 'read'" @keydown="interaction = 'read'"
-       :class="{ trusted: access === 'trusted', 'worktree-link': worktreeLink }"
+       :class="{ trusted: access === 'trusted', 'worktree-link': worktreeLink, 'hide-line-numbers': !showLineNumbers }"
        :style="{ '--number-width': digits + 'ch' }" />
   <div v-else class="summary">
     <div class="m-auto">
@@ -387,6 +393,11 @@ onBeforeUnmount(() => {
   background-color: color-mix(in srgb, var(--change) 25%, transparent);
 }
 
+.diff-editor :deep(.diff-highlight),
+.diff-editor :deep(.diff-highlight *) {
+  color: var(--ink);
+}
+
 .diff-editor {
   --gutter-width: calc(2 * var(--number-width) + 3 * 8px + 12px);
 }
@@ -398,6 +409,7 @@ onBeforeUnmount(() => {
   gap: 8px;
   padding: 0 0 0 8px;
   font-size: 12px;
+  line-height: 1lh;
   height: 100%;
   text-align: right;
 }
@@ -411,6 +423,15 @@ onBeforeUnmount(() => {
   text-align: center;
   font-weight: 700;
 }
+
+.diff-editor.hide-line-numbers { --gutter-width: 28px; }
+
+.diff-editor.hide-line-numbers :deep(.diff-numbers) {
+  grid-template-columns: 1fr;
+  padding: 0;
+}
+
+.diff-editor.hide-line-numbers :deep(.diff-numbers span:not(:last-child)) { display: none; }
 
 .trusted :deep(.diff-numbers:not(.worktree-link .added)) { cursor: pointer; }
 @media (hover: hover) {

@@ -13,9 +13,9 @@ import {
   indentation, jumpTo, jumpToMatch, numberGutter, readingPosition, readOnly, restoreHorizontal, revisit,
   snapshotScroll, updateDocument, viewPosition, type InitialPosition, type sourceDocument, type ViewPosition,
 } from './editor'
-import type { ReadingTarget } from './reader'
-import { highlighting } from './syntax'
-import './editor.css'
+import { showLineNumbers, type ReadingTarget } from './reader'
+import { useCodeTheme } from './theme'
+import { editorFont, useEditorFont } from './typography'
 
 const props = defineProps<{
   source: ReturnType<typeof sourceDocument>
@@ -24,6 +24,7 @@ const props = defineProps<{
   target?: ReadingTarget
   syntax: LanguageDescription | null
   wrap: boolean
+  preview?: boolean
 }>()
 const emit = defineEmits<{
   position: [line: number, column: number, selected: number]
@@ -35,6 +36,8 @@ const wrapping = new Compartment()
 const language = new Compartment()
 const labels = new Compartment()
 let view: EditorView
+const theme = useCodeTheme(() => view)
+const font = useEditorFont(() => view, !props.preview)
 
 function translations() {
   return [
@@ -93,7 +96,7 @@ onMounted(() => {
   const wrapWidth = props.wrap ? parent.clientWidth : 0
   let scrollTo
   if (initial && 'scroll' in initial) {
-    scrollTo = snapshotScroll(initial, wrapWidth)
+    scrollTo = snapshotScroll(initial, wrapWidth, editorFont.value)
   } else if (initial) {
     scrollTo = EditorView.scrollIntoView(initial.center, { y: 'center' })
   }
@@ -117,7 +120,8 @@ onMounted(() => {
       highlightSelectionMatches(),
       bracketMatching(),
       indentation(() => props.source),
-      highlighting,
+      font(),
+      theme(),
       language.of(props.syntax?.support?.language ?? []),
       EditorView.clipboardOutputFilter.of((_, state) => props.source.copyText(state)),
       EditorView.updateListener.of(update => {
@@ -155,10 +159,15 @@ onBeforeUnmount(() => view.destroy())
 </script>
 
 <template>
-  <div ref="host" class="source-editor code-editor" />
+  <div ref="host" class="source-editor code-editor" :class="{ 'hide-line-numbers': !showLineNumbers }" />
 </template>
 
 <style scoped>
+.source-editor.hide-line-numbers :deep(.cm-lineNumbers) {
+  /* CodeMirror's base theme sets display: flex !important on each gutter. */
+  display: none !important;
+}
+
 .source-editor :deep(.cm-lineNumbers .cm-gutterElement) {
   min-width: 34px;
   padding: 0 3px 0 8px;

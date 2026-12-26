@@ -1,7 +1,8 @@
 import type { InjectionKey } from 'vue'
 
 import { compact, descending, foldersFirst, showHidden, sortBy, view } from '../files/listing'
-import { diffWrap, wrap } from '../reader/reader'
+import { codeFont, unavailableFont } from '../reader/fonts'
+import { codeTheme, diffWrap, fontSize, highlightSyntax, lineHeight, showLineNumbers, wrap } from '../reader/reader'
 import { includeHidden, useGitignore } from '../search/search'
 import { tabLimit } from '../tabs/panes'
 import { autoRefresh, changeView, density, i18n, language, languageNames, refreshOptions, theme, type RefreshKind } from '.'
@@ -22,7 +23,7 @@ export interface Setting {
 
 type Preference<T> = { value: T; readonly defaultValue: T }
 
-function setting<T>(title: string, source: Preference<T>, format: (value: T) => string) {
+function setting<T extends Preference<unknown>>(title: string, source: T, format: (value: T['value']) => string) {
   return {
     source, format,
     get title() { return t(title) },
@@ -72,8 +73,17 @@ export const settings = {
     compact: checkbox('preferences.compactFolders', compact),
   },
   reading: {
+    fontSize: setting('preferences.fontSize', fontSize, value => value + ' px'),
+    lineHeight: setting('preferences.lineHeight', lineHeight, value => value.toFixed(1)),
+    codeTheme: setting('preferences.codeTheme.title', codeTheme, value => t('preferences.codeTheme.' + value)),
+    font: setting('preferences.font.title', codeFont, name => {
+      if (name === 'system') return t('preferences.font.system')
+      return unavailableFont(name) ? t('preferences.font.unavailable', { name }) : name
+    }),
     wrap: checkbox('preferences.wrapSource', wrap),
     diffWrap: checkbox('preferences.wrapDiff', diffWrap),
+    showLineNumbers: checkbox('preferences.showLineNumbers', showLineNumbers),
+    highlightSyntax: checkbox('preferences.syntaxHighlighting', highlightSyntax),
     tabLimit: setting('tabs.settings.limit', tabLimit, value => value ? String(value) : t('tabs.settings.unlimited')),
   },
   search: {
@@ -86,6 +96,7 @@ export const settings = {
 }
 
 export type Checkbox = ReturnType<typeof checkbox>
+export type NumberSetting = typeof settings.reading.fontSize
 export type ListView = typeof settings.files.view
 export type Group = keyof typeof settings
 export const groups = Object.keys(settings) as Group[]

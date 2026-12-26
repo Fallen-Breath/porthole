@@ -69,7 +69,6 @@ header {
   justify-content: space-between;
 }
 
-h4 { font-weight: 600; }
 header button { font-size: 15px; color: var(--accent); }
 
 .limits {

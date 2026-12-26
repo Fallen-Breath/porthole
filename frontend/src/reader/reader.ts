@@ -6,8 +6,23 @@ import type { ReviewFilter, ReviewOrder } from '../git/reviewOrder'
 import { preference, type RefreshKind } from '../preferences'
 import type { EditorSnapshot, ReadingPosition, ViewPosition } from './editor'
 
+export const codeThemes = ['github', 'vscode'] as const
+export const codeTheme = preference('porthole.reader.theme', codeThemes, 'github')
+export const fontSize = numberPreference('porthole.reader.fontSize', 14, 10, 24, 1)
+export const lineHeight = numberPreference('porthole.reader.lineHeight', 1.6, 1.2, 2, 0.1)
 export const wrap = preference('porthole.reader.wrap', [true, false], true)
 export const diffWrap = preference('porthole.diff.wrap', [true, false], true)
+export const showLineNumbers = preference('porthole.reader.lineNumbers', [true, false], true)
+export const highlightSyntax = preference('porthole.reader.syntaxHighlighting', [true, false], true)
+
+function numberPreference(key: string, initial: number, min: number, max: number, step: number) {
+  const scale = 1 / step
+  const value = preference(key, saved => {
+    const n = Number(saved)
+    if (n >= min && n <= max && Number.isInteger(n * scale)) return n
+  }, initial)
+  return Object.assign(value, { min, max, step })
+}
 
 export type SourcePosition = { line: number; column: number; length?: number }
 
