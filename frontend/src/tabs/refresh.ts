@@ -7,7 +7,7 @@ import { lastStatus, onLoginDismissed, session } from '../auth/session'
 import { foreground, reportConnectionFailure } from '../connection'
 import { pollGit } from '../git/refresh'
 import { autoRefreshEnabled } from '../preferences'
-import { refreshDiff } from '../reader/context'
+import { contextSide, refreshDiff } from '../reader/context'
 import { canRefresh, isIndexPage, type DiffPage, type IndexPage, type ReadingPage, type Source } from '../reader/reader'
 import { waitForIdle, watchTarget } from '../updates'
 import type { useReadingPanes } from './panes'
@@ -113,12 +113,12 @@ async function updateIndex(page: IndexPage, signal: AbortSignal, automatic: bool
 
 async function updateDiff(page: DiffPage, signal: AbortSignal, automatic: boolean) {
   const { root, repositoryPath: path, scope, content } = page
-  const knownVersion = content.version
+  const { version: knownVersion, ignoreWhitespace } = content
   const result = await readDiff(
     { root, path }, scope, page.path, signal,
     automatic && page.paused && knownVersion
-      ? { knownVersion, checkOnly: true }
-      : { knownVersion, contextBase: page.context ? content.old.id : undefined },
+      ? { knownVersion, ignoreWhitespace, checkOnly: true }
+      : { knownVersion, ignoreWhitespace, contextBase: page.context ? contextSide(content).id : undefined },
     automatic ? 'low' : 'auto',
   )
   if (signal.aborted) return

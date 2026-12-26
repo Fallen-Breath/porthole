@@ -2,7 +2,7 @@
 import { standardKeymap } from '@codemirror/commands'
 import { Compartment } from '@codemirror/state'
 import { Decoration, EditorView, keymap } from '@codemirror/view'
-import { ArrowDown, ArrowRight, ArrowUp, FileDiff } from '@lucide/vue'
+import { ArrowDown, ArrowRight, ArrowUp, Check, FileDiff, UnfoldVertical } from '@lucide/vue'
 import { computed, onBeforeUnmount, onMounted, ref, shallowRef, useTemplateRef, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
 
@@ -11,15 +11,16 @@ import FileActionPanel from '../files/FileActionPanel.vue'
 import { isTouch } from '../files/display'
 import { useNotices } from '../notices'
 import DiffSources from './DiffSources.vue'
-import { expand, hasContext, samePatch } from './context'
+import { expand, expanded, hasContext, samePatch } from './context'
 import { contextChanges, diffDocument, diffPath } from './diff'
 import { editorSnapshot, readOnly, restoreHorizontal, snapshotScroll, updateDocument } from './editor'
 import {
-  diffWrap, showLineNumbers, sideMode, sideSource, type DiffPage, type DiffPoint, type Expansion, type SourceChoice,
+  diffWrap, sideMode, sideSource, type DiffPage, type DiffPoint, type Expansion, type SourceChoice,
 } from './reader'
 import { detectLanguage } from './syntax'
 import { useCodeTheme } from './theme'
-import { editorFont, useEditorFont } from './typography'
+import { editorClasses, editorFont, useTypography } from './typography'
+import { useWhitespace } from './whitespace'
 
 const props = defineProps<{
   tabId: symbol
@@ -27,7 +28,7 @@ const props = defineProps<{
   access?: Repository['access']
   refreshing: boolean
 }>()
-const emit = defineEmits<{ expand: [range: Expansion]; open: [choice: SourceChoice] }>()
+const emit = defineEmits<{ expand: [range: Expansion]; open: [choice: SourceChoice]; toggleWhitespace: [] }>()
 const { t, locale } = useI18n()
 const notices = useNotices()
 const host = useTemplateRef('host')
@@ -35,6 +36,7 @@ const diff = computed(() => props.page.content)
 const renamed = computed(() => diff.value.old.path !== diff.value.new.path)
 const modeChanged = computed(() => diff.value.old.mode !== diff.value.new.mode)
 const hasPatch = computed(() => !!diff.value.hunks.length)
+const hasRows = computed(() => hasPatch.value || (diff.value.whitespaceOnly && expanded(props.page.context)))
 const worktreeLink = computed(() => diff.value.new.source === 'worktree' && diff.value.new.mode === '120000')
 const digits = computed(() => String(Math.max(diff.value.old.lines, diff.value.new.lines, 10)).length)
 const summary = computed(() => {
@@ -43,14 +45,15 @@ const summary = computed(() => {
   if (!old.mode || !next.mode) return t(old.mode ? 'git.diff.emptyDeleted' : 'git.diff.emptyAdded')
   if (renamed.value) return t('git.kind.R')
   if (modeChanged.value) return t(sideMode(old)) + ' → ' + t(sideMode(next))
-  return t('git.diff.identical')
+  return t(diff.value.whitespaceOnly ? 'git.diff.whitespaceOnly' : 'git.diff.identical')
 })
 
 let view: EditorView | undefined
 let patch: ReturnType<typeof diffDocument>
 let syntax: ReturnType<typeof detectLanguage>
 const theme = useCodeTheme(() => view)
-const font = useEditorFont(() => view)
+const typography = useTypography(() => view)
+const whitespace = useWhitespace(() => view)
 const labels = new Compartment()
 const wrapping = new Compartment()
 const language = new Compartment()
@@ -178,6 +181,8 @@ function open(refresh = false) {
   if (!parent) {
     view?.destroy()
     view = undefined
+    full.value = false
+    props.page.position = undefined
     return
   }
   const { page } = props
@@ -213,8 +218,10 @@ function open(refresh = false) {
       labels.of(translations()),
       destination.of(initial?.side ? mark(patch.doc.lineAt(cursor!).from) : []),
       wrapping.of(diffWrap.value ? EditorView.lineWrapping : []),
+      // Earlier marks nest inside later ones. Only the whitespace should fade.
+      whitespace(),
       content.of(patch.extensions),
-      font(),
+      typography(),
       theme(),
       language.of(syntax?.support?.language ?? []),
     ],
@@ -237,13 +244,13 @@ async function loadSyntax(editor: EditorView, mode: typeof syntax) {
 onMounted(() => open())
 const display = [() => props.page, diff, () => props.page.context, () => props.page.position] as const
 watch(display, ([page, result, context, position], [previous, old, before]) => {
-  if (page !== previous) return open()
+  if (page !== previous || !view || !host.value) return open()
   if (!samePatch(result, old)) return open(true)
   // A bookmark may point inside a gap. New input while loading the missing
   // lines takes priority over both the bookmark and the original viewport.
   const filling = !before && context
-  if (view && position && !(filling && interaction)) return open()
-  if (!view || context === before) return
+  if (position && !(filling && interaction)) return open()
+  if (context === before) return
   const cursor = view.state.selection.main
   const jumped = interaction === 'jump'
   const readingAt = jumped || (interaction && !cursor.empty) ? cursor.head : undefined
@@ -252,6 +259,7 @@ watch(display, ([page, result, context, position], [previous, old, before]) => {
   selectedSide = undefined
   menu.value = undefined
   const next = diffDocument(result, context, choose)
+  if (next.limitedTabs && !patch.limitedTabs) notices.show('tabs', { message: 'reader.narrowTabs' })
   const changes = contextChanges(patch, next)
   let scroll: ReturnType<typeof EditorView.scrollIntoView> | undefined
   const shown = context?.shown
@@ -299,20 +307,31 @@ onBeforeUnmount(() => {
 <template>
   <header class="comparison density-aware">
     <div class="details">
-      <span class="diff-scope">{{ t('git.' + page.scope) }}</span>
-      <span>{{ t(sideSource(diff.old)) }}</span>
-      <ArrowRight :size="14" />
-      <span>{{ t(sideSource(diff.new)) }}</span>
-      <span v-if="hasPatch" class="counts">
+      <span class="direction">
+        <span class="diff-scope">{{ t('git.' + page.scope) }}</span>
+        <span>{{ t(sideSource(diff.old)) }}</span>
+        <ArrowRight :size="14" />
+        <span>{{ t(sideSource(diff.new)) }}</span>
+      </span>
+      <!-- Keep the toggle on the same row when all changes are filtered. -->
+      <span v-if="hasPatch || diff.whitespaceOnly" class="counts" :class="{ invisible: diff.whitespaceOnly }">
         <span class="git-mark" data-kind="A">+{{ diff.added }}</span>
         <span class="git-mark" data-kind="D">−{{ diff.deleted }}</span>
       </span>
     </div>
-    <div v-if="diff.hunks.length > 1" class="hunk-navigation">
-      <button class="toolbar-button" :title="t('git.diff.previousHunk')" :aria-label="t('git.diff.previousHunk')"
-              @click="jump(-1)"><ArrowUp :size="17" /></button>
-      <button class="toolbar-button" :title="t('git.diff.nextHunk')" :aria-label="t('git.diff.nextHunk')"
-              @click="jump(1)"><ArrowDown :size="17" /></button>
+    <div v-if="hasPatch || diff.whitespaceOnly" class="comparison-tools">
+      <button v-if="diff.old.lines && diff.new.lines" class="toolbar-button ignore-whitespace"
+              :aria-pressed="!!diff.ignoreWhitespace" :disabled="refreshing || access !== 'trusted'"
+              @click="emit('toggleWhitespace')">
+        <span class="check"><Check v-if="diff.ignoreWhitespace" :size="12" :stroke-width="3" /></span>
+        {{ t('git.diff.ignoreWhitespace') }}
+      </button>
+      <div class="hunk-navigation">
+        <button class="toolbar-button" :title="t('git.diff.previousHunk')" :aria-label="t('git.diff.previousHunk')"
+                :disabled="diff.hunks.length < 2" @click="jump(-1)"><ArrowUp :size="17" /></button>
+        <button class="toolbar-button" :title="t('git.diff.nextHunk')" :aria-label="t('git.diff.nextHunk')"
+                :disabled="diff.hunks.length < 2" @click="jump(1)"><ArrowDown :size="17" /></button>
+      </div>
     </div>
   </header>
   <p v-if="access && access !== 'trusted'" class="access" role="status">
@@ -321,10 +340,19 @@ onBeforeUnmount(() => {
   <FileActionPanel v-if="menu" :name="page.path.split('/').at(-1)!" :anchor="menu.anchor" @close="menu = undefined">
     <DiffSources :diff="diff" :row="menu.row" :side="menu.side" @open="openSource" />
   </FileActionPanel>
-  <div v-if="hasPatch" ref="host" class="code-editor diff-editor"
+  <div v-if="hasRows" ref="host" class="code-editor diff-editor"
        @pointerdown="interaction = 'read'" @wheel.passive="interaction = 'read'" @keydown="interaction = 'read'"
-       :class="{ trusted: access === 'trusted', 'worktree-link': worktreeLink, 'hide-line-numbers': !showLineNumbers }"
+       :class="[editorClasses, { trusted: access === 'trusted', 'worktree-link': worktreeLink }]"
        :style="{ '--number-width': digits + 'ch' }" />
+  <div v-else-if="diff.whitespaceOnly" class="folded-file">
+    <div class="folded-bar">
+      <span>{{ summary }}</span>
+      <bdi v-if="renamed" class="wrap-anywhere">{{ diffPath(diff) }}</bdi>
+      <button :disabled="!expandable || access !== 'trusted'" @click="show('all')">
+        <UnfoldVertical :size="16" />{{ t('git.diff.expand', diff.new.lines) }}
+      </button>
+    </div>
+  </div>
   <div v-else class="summary">
     <div class="m-auto">
       <FileDiff class="mx-auto mb-2 text-(--subtle)" :size="34" :stroke-width="1.5" />
@@ -336,26 +364,90 @@ onBeforeUnmount(() => {
 </template>
 
 <style scoped>
-.comparison, .details, .counts {
+.comparison, .details, .direction, .counts, .comparison-tools, .hunk-navigation, .check {
+  display: flex;
+  align-items: center;
+}
+
+.comparison {
+  --tap: min(40px, var(--control-size));
+  flex: none;
+  flex-wrap: wrap;
+  column-gap: 16px;
+  min-height: 34px;
+  padding: 1px 5px 1px 13px;
+  background: var(--page);
+  border-bottom: 1px solid var(--border);
+  font-size: 13px;
+  font-weight: 500;
+}
+.details { flex: 1 0 auto; max-width: 100%; flex-wrap: wrap; gap: 2px 8px; min-height: 29px; }
+.direction { gap: 4px; flex-wrap: wrap; }
+.direction svg { color: var(--muted); }
+.counts { gap: 7px; font-variant-numeric: tabular-nums; }
+.comparison-tools { margin-left: auto; gap: 8px; }
+.comparison-tools button {
+  min-height: var(--tap);
+  min-width: var(--tap);
+  padding-inline: 0;
+  border-radius: 6px;
+  outline-offset: -2px;
+}
+.comparison-tools .ignore-whitespace {
+  font-size: inherit;
+  gap: 7px;
+  padding-inline: 8px;
+  white-space: nowrap;
+}
+.check {
+  justify-content: center;
+  width: 14px;
+  height: 14px;
+  border: 1px solid var(--subtle);
+  border-radius: 4px;
+}
+.ignore-whitespace[aria-pressed="true"] { color: var(--accent); }
+.ignore-whitespace[aria-pressed="true"] .check {
+  border-color: var(--accent);
+  background: var(--accent);
+  color: var(--on-accent);
+}
+.ignore-whitespace + .hunk-navigation::before {
+  content: '';
+  height: 16px;
+  border-left: 1px solid var(--border);
+  margin-inline: -4px 3px;
+}
+@container pane (width < 440px) {
+  .comparison { padding-left: 10px; column-gap: 14px; }
+  .comparison-tools { flex: 1 0 auto; gap: 4px; }
+  .comparison-tools .ignore-whitespace { padding-inline: 2px; }
+  .hunk-navigation { margin-left: auto; }
+  .ignore-whitespace + .hunk-navigation::before { display: none; }
+}
+.folded-file { flex: 1; overflow: auto; }
+.folded-bar, .folded-bar button {
   display: flex;
   align-items: center;
   gap: 8px;
 }
-
-.comparison {
-  gap: 4px;
-  flex: none;
-  min-height: 34px;
-  padding: 5px 14px;
-  background: var(--page);
-  border-bottom: 1px solid var(--border);
+.folded-bar {
+  flex-wrap: wrap;
+  padding: 2px 14px;
+  background: var(--soft);
+  color: var(--muted);
   font-size: 13px;
-  font-weight: 550;
 }
-.comparison svg { color: var(--muted); }
-.details { flex: 1; flex-wrap: wrap; gap: 2px 5px; }
-.counts { margin-left: auto; font-variant-numeric: tabular-nums; }
-.hunk-navigation { display: flex; margin: -5px -10px -5px 0; }
+.folded-bar button {
+  min-height: 36px;
+  padding: 0 8px;
+  border-radius: 6px;
+  color: var(--accent);
+}
+@media (hover: hover) {
+  .folded-bar button:enabled:hover { background: var(--selected); }
+  .ignore-whitespace:enabled:hover { color: var(--ink); }
+}
 .diff-editor :deep(.diff-target) { box-shadow: inset 3px 0 var(--accent); }
 .access { padding: 5px 14px; font-size: 13px; color: var(--warning); }
 .summary {

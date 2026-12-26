@@ -10,8 +10,16 @@ export const codeThemes = ['github', 'vscode'] as const
 export const codeTheme = preference('porthole.reader.theme', codeThemes, 'github')
 export const fontSize = numberPreference('porthole.reader.fontSize', 14, 10, 24, 1)
 export const lineHeight = numberPreference('porthole.reader.lineHeight', 1.6, 1.2, 2, 0.1)
+export const tabWidths = [2, 4, 8] as const
+export const tabWidth = preference('porthole.reader.tabWidth', tabWidths, 4)
+export const wrapIndents = ['none', 'same', 'extra'] as const
+export const wrapIndent = preference('porthole.reader.wrapIndent', wrapIndents, 'same')
+export const whitespaceModes = ['none', 'selection', 'boundary', 'trailing', 'all'] as const
+export const whitespace = preference('porthole.reader.whitespace', whitespaceModes, 'selection')
 export const wrap = preference('porthole.reader.wrap', [true, false], true)
 export const diffWrap = preference('porthole.diff.wrap', [true, false], true)
+export const ignoreWhitespace = preference('porthole.diff.ignoreWhitespace', [true, false], false)
+export const showIndentGuides = preference('porthole.reader.indentGuides', [true, false], true)
 export const showLineNumbers = preference('porthole.reader.lineNumbers', [true, false], true)
 export const highlightSyntax = preference('porthole.reader.syntaxHighlighting', [true, false], true)
 
@@ -102,7 +110,7 @@ export interface DiffContext {
   shown?: 'all' | Uint8Array
 }
 
-export type DiffBookmark = Pick<Comparison, 'old' | 'new'> & {
+export type DiffBookmark = Pick<Comparison, 'old' | 'new' | 'ignoreWhitespace'> & {
   position?: DiffPosition
   shown?: 'all' | [number, number][]
 }

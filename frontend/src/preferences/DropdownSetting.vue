@@ -1,13 +1,19 @@
-<script setup lang="ts">
-import { ChevronDown } from '@lucide/vue'
-import { DropdownMenuPortal, DropdownMenuRoot, DropdownMenuTrigger } from 'reka-ui'
+<script setup lang="ts" generic="T extends string | number">
+import { Check, ChevronDown } from '@lucide/vue'
+import {
+  DropdownMenuItemIndicator, DropdownMenuPortal, DropdownMenuRadioGroup, DropdownMenuRadioItem,
+  DropdownMenuRoot, DropdownMenuTrigger,
+} from 'reka-ui'
 import { ref } from 'vue'
 
 import { DropdownMenuContent } from '../overlays'
 import SettingName from './SettingName.vue'
 import type { Setting } from './settings'
 
-defineProps<{ item: Setting }>()
+defineProps<{
+  item: Setting & { source: { value: T }; format(value: T): string }
+  options?: readonly T[]
+}>()
 const emit = defineEmits<{ open: [] }>()
 const open = ref(false)
 </script>
@@ -22,7 +28,14 @@ const open = ref(false)
       <DropdownMenuPortal>
         <DropdownMenuContent class="preference-menu setting-menu" align="end" :side-offset="5" :collision-padding="8"
                              @escape-key-down.prevent="open = false">
-          <slot />
+          <DropdownMenuRadioGroup v-model="item.source.value" :aria-label="item.title">
+            <slot>
+              <DropdownMenuRadioItem v-for="option in options" :key="option" class="preference-item" :value="option">
+                {{ item.format(option) }}
+                <DropdownMenuItemIndicator><Check :size="17" /></DropdownMenuItemIndicator>
+              </DropdownMenuRadioItem>
+            </slot>
+          </DropdownMenuRadioGroup>
         </DropdownMenuContent>
       </DropdownMenuPortal>
     </DropdownMenuRoot>
@@ -32,7 +45,7 @@ const open = ref(false)
 <style scoped>
 .dropdown-setting {
   display: grid;
-  grid-template-columns: 1fr clamp(11rem, 50%, 16rem);
+  grid-template-columns: minmax(min-content, 1fr) minmax(0, clamp(11rem, 50%, 16rem));
   align-items: center;
   gap: 12px 6px;
   margin-bottom: 16px;

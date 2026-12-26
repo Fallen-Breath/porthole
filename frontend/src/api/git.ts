@@ -202,14 +202,16 @@ interface Patch {
 
 export interface Comparison extends Patch {
   version?: string
+  ignoreWhitespace?: boolean
+  whitespaceOnly?: boolean
   old: DiffSide
   new: DiffSide
   kind: 'text' | 'unchanged' | 'binary' | 'encoding' | 'submodule' | 'tooLarge'
 }
 
 type DiffReadOptions = { contextBase?: string; knownVersion?: string; checkOnly?: false }
-type DiffCheckOptions = { knownVersion: string; checkOnly: true; contextBase?: never }
-type DiffOptions = DiffReadOptions | DiffCheckOptions
+type DiffCheckOptions = { knownVersion: string; checkOnly: true; contextBase?: never; worktreeContext?: boolean }
+type DiffOptions = (DiffReadOptions | DiffCheckOptions) & { ignoreWhitespace?: boolean }
 
 interface DiffResponse extends Comparison {
   context?: string
@@ -218,6 +220,7 @@ interface DiffResponse extends Comparison {
 
 interface DiffCheckResponse {
   same: boolean
+  context?: string
   elapsedMs: number
 }
 
@@ -227,15 +230,18 @@ interface DiffGoneResponse {
 
 export async function readDiff(
   { path, root }: Pick<Repository, 'path' | 'root'>, scope: DiffScope, file: string,
-  signal: AbortSignal, { contextBase, knownVersion, checkOnly }: DiffOptions = {},
+  signal: AbortSignal, options: DiffOptions = {},
   priority: RequestPriority = 'auto',
 ) {
   try {
     // Like file reads, a large patch may keep downloading beyond the metadata timeout.
+    const { contextBase, knownVersion, checkOnly } = options
     const params = new URLSearchParams({ path, root, scope, file })
+    if (options.ignoreWhitespace) params.set('ignoreWhitespace', '1')
     if (contextBase) params.set('contextBase', contextBase)
     if (knownVersion) params.set('knownVersion', knownVersion)
     if (checkOnly) params.set('checkOnly', '1')
+    if (checkOnly && options.worktreeContext) params.set('worktreeContext', '1')
     const response = await fetch('/api/git/diff?' + params, {
       cache: 'no-store', redirect: 'manual', signal, priority,
     })

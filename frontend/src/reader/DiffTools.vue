@@ -8,7 +8,7 @@ import { displayPath } from '../files/directory'
 import { reviewPosition, type DiffEntry } from '../git/reviewOrder'
 import { scrollHorizontally } from '../scroll'
 import type DiffView from './DiffView.vue'
-import { expanded } from './context'
+import { expanded, hasContext } from './context'
 import { diffPath } from './diff'
 import { diffWrap, type DiffPage } from './reader'
 
@@ -20,7 +20,7 @@ const props = defineProps<{
 const emit = defineEmits<{ review: [entry: DiffEntry] }>()
 const { t } = useI18n()
 const diff = computed(() => props.page.content)
-const hasExpanded = computed(() => expanded(props.page.context))
+const hasExpanded = computed(() => expanded(props.page.context) && hasContext(diff.value))
 const position = computed(() => reviewPosition(props.page, props.page.order))
 const folder = computed(() => displayPath(props.page.repositoryPath.split('/').pop() || '/'))
 </script>
@@ -45,7 +45,7 @@ const folder = computed(() => displayPath(props.page.repositoryPath.split('/').p
           :title="t('git.diff.collapse')" :aria-label="t('git.diff.collapse')" @click="reader?.collapse()">
     <FoldVertical :size="18" />
   </button>
-  <button class="toolbar-button" :disabled="!diff.hunks.length" :aria-pressed="diffWrap" :title="t('reader.wrap')"
+  <button class="toolbar-button" :disabled="!diff.hunks.length && !hasExpanded" :aria-pressed="diffWrap" :title="t('reader.wrap')"
           :aria-label="t('reader.wrap')" @click="diffWrap = !diffWrap">
     <WrapText :size="18" />
   </button>

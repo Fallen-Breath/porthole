@@ -8,18 +8,25 @@ function originalLines(text: string) {
   return text.split(/(?<=\n)/)
 }
 
+// Exact matches can always be recovered from the old Git object. With -w,
+// matched lines may differ, and Git's context contains the new side's bytes.
+export function contextSide(diff: Pick<Comparison, 'old' | 'new' | 'ignoreWhitespace'>) {
+  return diff.ignoreWhitespace ? diff.new : diff.old
+}
+
 export function hasContext(diff: Comparison) {
-  return diff.hunks.length > 0 && diff.hunks.reduce((n, hunk) => n + hunk.oldLines, 0) < diff.old.lines
+  return !!diff.whitespaceOnly ||
+    (diff.hunks.length > 0 && diff.hunks.reduce((n, hunk) => n + hunk.oldLines, 0) < diff.old.lines)
 }
 
 export function expanded(context?: DiffContext) {
   return context?.shown === 'all' || !!context?.shown?.includes(1)
 }
 
-// Record runs of expanded old lines, independent of the rendered patch and its gaps.
+// Record runs of expanded source lines, independent of the rendered patch and its gaps.
 export function bookmark(page: DiffPage, position = page.position): DiffBookmark {
-  const { old, new: next } = page.content
-  const result: DiffBookmark = { old, new: next }
+  const { old, new: next, ignoreWhitespace } = page.content
+  const result: DiffBookmark = { old, new: next, ignoreWhitespace: !!ignoreWhitespace }
   if (position) {
     const { editor, ...point } = position
     result.position = point
@@ -39,7 +46,7 @@ export function bookmark(page: DiffPage, position = page.position): DiffBookmark
   return result
 }
 
-function sameSides(a: Pick<Comparison, 'old' | 'new'>, b: Comparison) {
+export function sameSides(a: Pick<Comparison, 'old' | 'new'>, b: Comparison) {
   return (['old', 'new'] as const).every(side => {
     const x = a[side], y = b[side]
     return x.source === y.source && x.path === y.path && x.mode === y.mode && x.id === y.id &&
@@ -59,7 +66,7 @@ export function restoreBookmark(page: DiffPage, saved?: DiffBookmark) {
   if (!saved) return { changed: false }
   const changed = !sameSides(saved, page.content)
   const position = changed && saved.position ? { ...saved.position, side: undefined } : saved.position
-  const shown = hasContext(page.content) && (saved.shown === 'all' || saved.old.id === page.content.old.id)
+  const shown = hasContext(page.content) && (saved.shown === 'all' || contextSide(saved).id === contextSide(page.content).id)
     ? saved.shown : undefined
   page.position = position
   if (page.context) page.context = restoreContext(page.context.lines, shown)
@@ -78,7 +85,7 @@ export function fillContext(page: DiffPage, text: string, request: { range: Expa
 
 export function expand(lines: string[], range: Expansion, previous?: DiffContext): DiffContext {
   if (range === 'all') return { lines, shown: 'all' }
-  // One byte per old line. A split can share the text while either pane
+  // One byte per source line. A split can share the text while either pane
   // changes the visible rows independently.
   const shown = previous?.shown && previous.shown !== 'all'
     ? previous.shown.slice() : new Uint8Array(lines.length)
@@ -87,7 +94,7 @@ export function expand(lines: string[], range: Expansion, previous?: DiffContext
 }
 
 export function samePatch(a: Comparison, b: Comparison) {
-  return a === b || (a.kind === b.kind && sameSides(a, b))
+  return a === b || (a.kind === b.kind && a.ignoreWhitespace === b.ignoreWhitespace && sameSides(a, b))
 }
 
 // A commit can change where an index entry opens without changing the patch.
@@ -112,14 +119,21 @@ export function refreshDiff(page: DiffPage, result: Comparison, text?: string) {
 }
 
 function refreshContext(page: DiffPage, result: Comparison, text?: string): DiffContext | undefined {
-  if (!page.context || !hasContext(result)) return
-  if (page.content.old.id === result.old.id) return page.context
   const previous = page.context
+  if (!previous || (!result.hunks.length && !result.whitespaceOnly)) return
+  if (contextSide(page.content).id === contextSide(result).id) return previous
+  if (previous.shown === 'all' && !hasContext(result)) {
+    // Keep "expand entire file" across a switch through a patch with no
+    // gaps. That patch already contains every line of the context source.
+    const skip = result.ignoreWhitespace ? '-' : '+'
+    const lines = result.hunks.flatMap(h => h.lines.filter(line => line[0] !== skip).map(line => line.slice(1)))
+    return { lines, shown: 'all' }
+  }
   if (!text || !previous.shown) return
 
   const lines = originalLines(text)
   if (previous.shown === 'all') return { lines, shown: 'all' }
-  // Follow the old side's unchanged lines, independently of hunk numbering.
+  // Follow the context source's unchanged lines, independently of hunk numbering.
   const changes = diffArrays(previous.lines, lines, { timeout: 25 })
   const shown = new Uint8Array(lines.length)
   let old = 0, next = 0

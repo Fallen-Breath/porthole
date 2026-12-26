@@ -4,6 +4,7 @@ import { useI18n } from 'vue-i18n'
 
 import { fileIcon } from '../files/display'
 import { changeView } from '.'
+import CheckSetting from './CheckSetting.vue'
 import ListPreview from './ListPreview.vue'
 import ListViewSetting from './ListViewSetting.vue'
 import { settings } from './settings'
@@ -28,4 +29,5 @@ const changes = [
       </span>
     </li>
   </ListPreview>
+  <CheckSetting :item="settings.changes.ignoreWhitespace" />
 </template>

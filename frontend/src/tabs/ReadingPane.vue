@@ -46,6 +46,7 @@ const emit = defineEmits<{
   resume: [file: ReadingPage]
   refresh: [tab: ReadingTab]
   expand: [file: DiffPage, range: Expansion]
+  toggleWhitespace: [page: DiffPage]
   review: [page: DiffPage, entry: DiffEntry]
   open: [page: DiffPage, choice: SourceChoice]
   jump: [before: ViewPosition, after: ViewPosition]
@@ -153,6 +154,7 @@ watch(() => props.group.tabs, tabs => {
       </div>
       <component v-if="diff && views" :is="views.DiffView" ref="comparison" :page="diff" :access="access"
                  :tab-id="group.active!.id" :refreshing="refreshing"
+                 @toggle-whitespace="emit('toggleWhitespace', diff!)"
                  @open="choice => emit('open', diff!, choice)"
                  @expand="range => emit('expand', diff!, range)" />
       <UnsupportedView v-else-if="content && 'error' in content" :location="{ root: page.root ?? root, path: page.path }"

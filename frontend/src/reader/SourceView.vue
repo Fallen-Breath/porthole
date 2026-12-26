@@ -35,7 +35,7 @@ const initial = saved && !('top' in saved) ? restorePosition(saved, content.valu
 props.source.position = undefined
 
 watch(content, document => {
-  if (document.limitedTabs.size) notices.show('tabs', { message: 'reader.narrowTabs' })
+  if (document.limitedTabs) notices.show('tabs', { message: 'reader.narrowTabs' })
 }, { immediate: true })
 onBeforeUnmount(() => {
   props.source.position = editor.value?.snapshot()

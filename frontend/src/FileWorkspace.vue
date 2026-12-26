@@ -29,7 +29,7 @@ import type { RecentFiles as FileHistory } from './history'
 import { useNotices } from './notices'
 import { PopoverContent } from './overlays'
 import { autoRefreshEnabled } from './preferences'
-import { bookmark } from './reader/context'
+import { bookmark, contextSide } from './reader/context'
 import type { ViewPosition } from './reader/editor'
 import {
   diffTarget, fileTarget, localFile, tabLabel, tabPath, type DiffBookmark, type DiffPage, type DiffTab,
@@ -227,7 +227,7 @@ for (const pane of panes) {
   watch(() => {
     const request = pane.pending
     if (!request?.scope) return false
-    if (request.from !== 'context' && request.from !== 'restoreContext') return false
+    if (!('page' in request)) return false
     return !paneVisible(pane)
   }, hidden => { if (hidden) pane.cancel() })
 }
@@ -682,7 +682,7 @@ function openSource(pane: Pane, diff: DiffPage, { side, line, blob }: SourceChoi
   const origin = { tab, diff, bookmark: bookmarkDiff(pane.index, tab, diff)! }
   const position = line ? { line, column: 1 } : undefined
   const { path, commit } = diff.content[side]
-  const lines = side === 'old' ? diff.context?.lines : undefined
+  const lines = diff.content[side] === contextSide(diff.content) ? diff.context?.lines : undefined
   function choose(retrying = false) {
     cancelArrival()
     activate(pane)
@@ -704,8 +704,11 @@ function openSource(pane: Pane, diff: DiffPage, { side, line, blob }: SourceChoi
 }
 
 function expandContext(pane: Pane, page: DiffPage, range: Expansion) {
-  const { path, root, scope, repositoryPath } = page
-  pane.open({ from: 'context', page, range, root, path, scope, repositoryPath, failed: git.readFailed })
+  pane.open({ from: 'context', page, range, ...diffTarget(page), failed: git.readFailed })
+}
+
+function toggleWhitespace(pane: Pane, page: DiffPage) {
+  pane.open({ from: 'whitespace', page, ...diffTarget(page), failed: git.readFailed })
 }
 
 // Restoring a visible tab must not activate its pane or create another visit.
@@ -976,6 +979,7 @@ function followButton(event: MouseEvent, selector: string) {
                              @review="(page, entry) => reviewChange(pane, page, entry)"
                              @refresh="refreshTab"
                              @expand="(file, range) => expandContext(pane, file, range)"
+                             @toggle-whitespace="toggleWhitespace(pane, $event)"
                              @activate="activate(pane)" @select="selectTab(pane, $event)"
                              @close="(tab, mode) => closeTab(pane, tab, mode)" @locate="locateSource"
                              @jump="jumped" @split="compareFile(pane, $event)">

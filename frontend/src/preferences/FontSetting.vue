@@ -1,11 +1,11 @@
 <script setup lang="ts">
 import { Check } from '@lucide/vue'
 import {
-  DropdownMenuGroup, DropdownMenuItemIndicator, DropdownMenuLabel, DropdownMenuRadioGroup, DropdownMenuRadioItem,
+  DropdownMenuGroup, DropdownMenuItemIndicator, DropdownMenuLabel, DropdownMenuRadioItem,
 } from 'reka-ui'
 import { useI18n } from 'vue-i18n'
 
-import { availableLocalFonts, bundledFonts, checkLocalFonts, codeFont } from '../reader/fonts'
+import { availableLocalFonts, bundledFonts, checkLocalFonts } from '../reader/fonts'
 import DropdownSetting from './DropdownSetting.vue'
 import { settings } from './settings'
 
@@ -15,21 +15,19 @@ const { font } = settings.reading
 
 <template>
   <DropdownSetting :item="font" @open="checkLocalFonts">
-    <DropdownMenuRadioGroup v-model="codeFont" :aria-label="font.title">
-      <DropdownMenuRadioItem class="preference-item" value="system">
-        {{ font.initial }}
-        <DropdownMenuItemIndicator><Check :size="17" /></DropdownMenuItemIndicator>
-      </DropdownMenuRadioItem>
-      <template v-for="(names, group) in { bundled: bundledFonts, local: availableLocalFonts }" :key="group">
-        <DropdownMenuGroup v-if="names.length">
-          <DropdownMenuLabel class="group-label">{{ t('preferences.font.' + group) }}</DropdownMenuLabel>
-          <DropdownMenuRadioItem v-for="name in names" :key="name" class="preference-item" :value="name">
-            {{ name }}
-            <DropdownMenuItemIndicator><Check :size="17" /></DropdownMenuItemIndicator>
-          </DropdownMenuRadioItem>
-        </DropdownMenuGroup>
-      </template>
-    </DropdownMenuRadioGroup>
+    <DropdownMenuRadioItem class="preference-item" value="system">
+      {{ font.initial }}
+      <DropdownMenuItemIndicator><Check :size="17" /></DropdownMenuItemIndicator>
+    </DropdownMenuRadioItem>
+    <template v-for="(names, group) in { bundled: bundledFonts, local: availableLocalFonts }" :key="group">
+      <DropdownMenuGroup v-if="names.length">
+        <DropdownMenuLabel class="group-label">{{ t('preferences.font.' + group) }}</DropdownMenuLabel>
+        <DropdownMenuRadioItem v-for="name in names" :key="name" class="preference-item" :value="name">
+          {{ name }}
+          <DropdownMenuItemIndicator><Check :size="17" /></DropdownMenuItemIndicator>
+        </DropdownMenuRadioItem>
+      </DropdownMenuGroup>
+    </template>
   </DropdownSetting>
 </template>
 

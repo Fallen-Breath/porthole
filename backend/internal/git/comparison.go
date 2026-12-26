@@ -31,11 +31,13 @@ type diffSide struct {
 }
 
 type comparison struct {
-	Old     diffSide `json:"old"`
-	New     diffSide `json:"new"`
-	Kind    string   `json:"kind"`
-	Version string   `json:"version,omitzero"`
-	Context string   `json:"context,omitzero"`
+	Old              diffSide `json:"old"`
+	New              diffSide `json:"new"`
+	Kind             string   `json:"kind"`
+	Version          string   `json:"version,omitzero"`
+	Context          string   `json:"context,omitzero"`
+	IgnoreWhitespace bool     `json:"ignoreWhitespace,omitzero"`
+	WhitespaceOnly   bool     `json:"whitespaceOnly,omitzero"`
 	patch
 }
 
@@ -51,6 +53,8 @@ type comparisonRequest struct {
 	scope, path, contextBase string
 	knownVersion             string
 	checkOnly                bool
+	ignoreWhitespace         bool
+	worktreeContext          bool
 }
 
 func (q *query) compare(req comparisonRequest, dir string) (comparison, error) {
@@ -76,6 +80,7 @@ func (q *query) compare(req comparisonRequest, dir string) (comparison, error) {
 
 	// Git objects already have their IDs. Read a disk entry just once, for
 	// both its version and the patch. An oversized entry has no reliable ID.
+	result.IgnoreWhitespace = req.ignoreWhitespace
 	var next []byte
 	if result.New.Source == "worktree" {
 		next, err = s.readWorktree(&result)
@@ -85,6 +90,13 @@ func (q *query) compare(req comparisonRequest, dir string) (comparison, error) {
 	}
 	if err == nil {
 		result.Version = result.version(q.tree.root, req.scope)
+		// Only a matching comparison can supply missing worktree lines.
+		if req.worktreeContext && req.knownVersion == result.Version {
+			if !sourceText(next) || lineCount(next) > maxSourceLines {
+				return comparison{}, errUnsupported
+			}
+			result.Context = string(next)
+		}
 		if req.checkOnly || req.knownVersion == result.Version {
 			return result, nil
 		}
@@ -102,6 +114,9 @@ func (q *query) compare(req comparisonRequest, dir string) (comparison, error) {
 // changes which original the reader can open, even with the same patch.
 func (c *comparison) version(root, scope string) string {
 	fields := []string{root, scope}
+	if c.IgnoreWhitespace {
+		fields = append(fields, "-w")
+	}
 	for _, v := range []diffSide{c.Old, c.New} {
 		fields = append(fields, v.Source, v.Path, v.Commit, v.Mode, v.ID)
 	}
@@ -148,16 +163,24 @@ func (q *query) compareContents(result *comparison, req comparisonRequest, dir s
 	case len(next) == 0:
 		result.patch = oneSided(old, result.Old.Lines, false)
 	default:
-		result.patch, err = q.diffText(old, next, dir)
-		// Refreshing expanded context can reuse the bytes we just compared.
-		// Only send them if the reader has a different base and there are gaps.
-		if err == nil && req.contextBase != "" && req.contextBase != result.Old.ID {
+		result.patch, err = q.diffText(old, next, dir, req.ignoreWhitespace)
+		if err != nil {
+			return err
+		}
+		result.WhitespaceOnly = len(result.Hunks) == 0
+		// Only -w can match lines with different bytes. Git emits the new
+		// side for those context lines, so use it for expanded gaps too.
+		base, data := result.Old, old
+		if req.ignoreWhitespace {
+			base, data = result.New, next
+		}
+		if req.contextBase != "" && req.contextBase != base.ID {
 			hidden := result.Old.Lines
 			for _, h := range result.Hunks {
 				hidden -= h.OldLines
 			}
 			if hidden > 0 {
-				result.Context = string(old)
+				result.Context = string(data)
 			}
 		}
 	}

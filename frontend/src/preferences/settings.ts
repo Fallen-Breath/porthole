@@ -2,7 +2,10 @@ import type { InjectionKey } from 'vue'
 
 import { compact, descending, foldersFirst, showHidden, sortBy, view } from '../files/listing'
 import { codeFont, unavailableFont } from '../reader/fonts'
-import { codeTheme, diffWrap, fontSize, highlightSyntax, lineHeight, showLineNumbers, wrap } from '../reader/reader'
+import {
+  codeTheme, diffWrap, fontSize, highlightSyntax, ignoreWhitespace, lineHeight, showIndentGuides, showLineNumbers, tabWidth,
+  whitespace, wrap, wrapIndent,
+} from '../reader/reader'
 import { includeHidden, useGitignore } from '../search/search'
 import { tabLimit } from '../tabs/panes'
 import { autoRefresh, changeView, density, i18n, language, languageNames, refreshOptions, theme, type RefreshKind } from '.'
@@ -80,8 +83,12 @@ export const settings = {
       if (name === 'system') return t('preferences.font.system')
       return unavailableFont(name) ? t('preferences.font.unavailable', { name }) : name
     }),
+    tabWidth: setting('preferences.tabWidth', tabWidth, count => t('preferences.columns', { count })),
+    wrapIndent: setting('preferences.wrapIndent.title', wrapIndent, value => t('preferences.wrapIndent.' + value)),
+    whitespace: setting('preferences.whitespace.title', whitespace, value => t('preferences.whitespace.' + value)),
     wrap: checkbox('preferences.wrapSource', wrap),
     diffWrap: checkbox('preferences.wrapDiff', diffWrap),
+    showIndentGuides: checkbox('preferences.showIndentGuides', showIndentGuides),
     showLineNumbers: checkbox('preferences.showLineNumbers', showLineNumbers),
     highlightSyntax: checkbox('preferences.syntaxHighlighting', highlightSyntax),
     tabLimit: setting('tabs.settings.limit', tabLimit, value => value ? String(value) : t('tabs.settings.unlimited')),
@@ -92,6 +99,7 @@ export const settings = {
   },
   changes: {
     view: setting('preferences.changeView', changeView, value => t(value === 'tree' ? 'preferences.tree' : 'preferences.flat')),
+    ignoreWhitespace: checkbox('preferences.ignoreWhitespace', ignoreWhitespace),
   },
 }
 

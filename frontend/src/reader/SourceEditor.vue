@@ -10,12 +10,13 @@ import { onBeforeUnmount, onMounted, useTemplateRef, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
 
 import {
-  indentation, jumpTo, jumpToMatch, numberGutter, readingPosition, readOnly, restoreHorizontal, revisit,
+  jumpTo, jumpToMatch, numberGutter, readingPosition, readOnly, restoreHorizontal, revisit,
   snapshotScroll, updateDocument, viewPosition, type InitialPosition, type sourceDocument, type ViewPosition,
 } from './editor'
-import { showLineNumbers, type ReadingTarget } from './reader'
+import type { ReadingTarget } from './reader'
 import { useCodeTheme } from './theme'
-import { editorFont, useEditorFont } from './typography'
+import { editorClasses, editorFont, useTypography } from './typography'
+import { useWhitespace } from './whitespace'
 
 const props = defineProps<{
   source: ReturnType<typeof sourceDocument>
@@ -37,7 +38,8 @@ const language = new Compartment()
 const labels = new Compartment()
 let view: EditorView
 const theme = useCodeTheme(() => view)
-const font = useEditorFont(() => view, !props.preview)
+const typography = useTypography(() => view, !props.preview)
+const whitespace = useWhitespace(() => view)
 
 function translations() {
   return [
@@ -117,10 +119,10 @@ onMounted(() => {
       keymap.of([...standardKeymap, ...foldKeymap]),
       highlightActiveLine(),
       highlightActiveLineGutter(),
+      whitespace(),
       highlightSelectionMatches(),
       bracketMatching(),
-      indentation(() => props.source),
-      font(),
+      typography(),
       theme(),
       language.of(props.syntax?.support?.language ?? []),
       EditorView.clipboardOutputFilter.of((_, state) => props.source.copyText(state)),
@@ -159,7 +161,7 @@ onBeforeUnmount(() => view.destroy())
 </script>
 
 <template>
-  <div ref="host" class="source-editor code-editor" :class="{ 'hide-line-numbers': !showLineNumbers }" />
+  <div ref="host" class="source-editor code-editor" :class="editorClasses" />
 </template>
 
 <style scoped>

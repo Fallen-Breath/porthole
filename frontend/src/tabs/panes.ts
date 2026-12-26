@@ -8,9 +8,9 @@ import type { Location } from '../files/directory'
 import { newReview, type ReviewFilter } from '../git/reviewOrder'
 import { useNotices } from '../notices'
 import { preference } from '../preferences'
-import { fillContext, restoreBookmark, reusePatch } from '../reader/context'
+import { contextSide, fillContext, refreshDiff, restoreBookmark, reusePatch, sameSides } from '../reader/context'
 import {
-  fileError, tabLabel, type DiffBookmark, type DiffPage, type DiffTarget, type Expansion,
+  fileError, ignoreWhitespace, tabLabel, type DiffBookmark, type DiffPage, type DiffTarget, type Expansion,
   type ReadingPage, type Source, type SourceVersion,
 } from '../reader/reader'
 import { tabKey, useTabGroups, type CloseTabs, type ReadingTab, type SavedTab, type TabGroup } from './tabs'
@@ -47,6 +47,7 @@ type OpenDiff = DiffTarget & {
   | { from: 'changes' | 'review'; retrying?: boolean; order: DiffPage['order'] } & OpenAction
   | { from: 'context'; page: DiffPage; range: Expansion; retrying?: never }
   | { from: 'restoreContext'; page: DiffPage; bookmark: DiffBookmark; retrying?: never }
+  | { from: 'whitespace'; page: DiffPage; retrying?: never }
   | { filter?: ReviewFilter; bookmark?: DiffBookmark; tab?: symbol; dismiss?: () => void } & Restore
 )
 
@@ -165,7 +166,7 @@ export function useReadingPanes(
         if (tab) tab.loadError = message
         return
       }
-      if (request.from === 'context' || request.from === 'restoreContext') {
+      if ('page' in request) {
         if (reason === 'readFailed' && !request.page.refreshError) request.page.refreshError = 'originalUnavailable'
         else notices.show(noticeKey, { message, path, label })
         return
@@ -252,16 +253,43 @@ export function useReadingPanes(
 
       const { scope, repositoryPath } = request
       const repo = { path: repositoryPath, root }
+      if (request.from === 'whitespace') {
+        const { page } = request
+        const { content } = page
+        const response = await readDiff(repo, scope, path, signal, {
+          ignoreWhitespace: !content.ignoreWhitespace,
+          contextBase: page.context?.shown === 'all' ? contextSide(content).id : undefined,
+        })
+        if (!active()) return
+        if (page !== group.active?.source || page.content !== content) return cancel()
+        if (typeof response === 'string') return fail(response, 'git.error.diffFailed')
+        if ('gone' in response || 'same' in response || !sameSides(content, response.content)) {
+          return fail('readFailed', 'git.diff.originalUnavailable')
+        }
+        pending.value = undefined
+        if (response.content.kind === 'tooLarge') return notices.show(noticeKey, { message: 'git.diff.tooLarge' })
+        page.elapsedMs = response.elapsedMs
+        if (!page.paused) page.updated = Date.now()
+        refreshDiff(page, response.content, response.context)
+        return
+      }
       if (request.from === 'context' || request.from === 'restoreContext') {
         const { page } = request
         const { content } = page
-        const result = await readBlob(repo, content.old.id!, signal)
+        const side = contextSide(content)
+        const result = side.source === 'worktree'
+          ? await readDiff(repo, scope, path, signal, {
+              ignoreWhitespace: true, knownVersion: content.version!, checkOnly: true, worktreeContext: true,
+            })
+          : await readBlob(repo, side.id!, signal)
         if (!active()) return
         if (page !== group.active?.source || page.content !== content) return cancel()
         if (typeof result === 'string') return fail(result, 'git.diff.originalUnavailable')
+        const text = 'text' in result ? result.text : 'same' in result && result.same ? result.context : undefined
+        if (text === undefined) return fail('readFailed', 'git.diff.originalUnavailable')
         pending.value = undefined
         if (page.refreshError === 'originalUnavailable') page.refreshError = undefined
-        fillContext(page, result.text, request)
+        fillContext(page, text, request)
         return
       }
 
@@ -269,7 +297,11 @@ export function useReadingPanes(
       const diff = tab?.source.scope ? tab.source : undefined
       const page = diff?.content ? diff : undefined
       const previous = page?.content
-      const response = await readDiff(repo, scope, path, signal, { knownVersion: previous?.version })
+      const saved = diff && !diff.content ? diff.bookmark : 'bookmark' in request ? request.bookmark : undefined
+      const response = await readDiff(repo, scope, path, signal, {
+        knownVersion: previous?.version,
+        ignoreWhitespace: previous ? previous.ignoreWhitespace : saved?.ignoreWhitespace ?? ignoreWhitespace.value,
+      })
       if (!active()) return
       if (typeof response === 'string') return fail(response, 'git.error.diffFailed')
       if ('gone' in response) return fail('gone', 'git.error.diffFailed')

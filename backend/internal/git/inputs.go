@@ -51,9 +51,13 @@ func cleanDiffInputs(dir string) {
 	}
 }
 
-func (q *query) diffText(old, next []byte, dir string) (patch, error) {
-	cmd, err := q.command("/", "--no-pager", "diff", "--no-index", "--no-ext-diff",
-		"--no-textconv", "--no-color", "--text", "--unified=3", "--", "-")
+func (q *query) diffText(old, next []byte, dir string, ignoreWhitespace bool) (patch, error) {
+	args := []string{"--no-pager", "diff", "--no-index", "--no-ext-diff",
+		"--no-textconv", "--no-color", "--text", "--unified=3"}
+	if ignoreWhitespace {
+		args = append(args, "-w")
+	}
+	cmd, err := q.command("/", append(args, "--", "-")...)
 	if err != nil {
 		return patch{}, err
 	}
@@ -73,6 +77,9 @@ func (q *query) diffText(old, next []byte, dir string) (patch, error) {
 	err = commandResult(cmd, "diff", start, err)
 	if out.overflow {
 		return patch{}, files.ErrTooLarge
+	}
+	if ignoreWhitespace && err == nil && len(warnings) == 0 && len(out.data) == 0 {
+		return patch{}, nil
 	}
 	// Git can also exit 1 when it cannot open one of the inputs.
 	if !exited(err, 1) || len(warnings) > 0 {

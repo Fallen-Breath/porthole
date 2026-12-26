@@ -5,8 +5,6 @@ import {
 import { BlockType, Decoration, EditorView, lineNumbers, ViewPlugin, type ViewUpdate } from '@codemirror/view'
 import { diffLines, type Change } from 'diff'
 
-export const tabSize = 4
-
 export function readOnly(current: () => EditorView) {
   return [
     EditorState.readOnly.of(true),
@@ -36,7 +34,7 @@ export function readOnly(current: () => EditorView) {
         }
       },
     }),
-    EditorState.tabSize.of(tabSize),
+    indentation,
   ]
 }
 
@@ -179,33 +177,13 @@ export function mapReadingPosition(
   return { changes, center, scrollLeft: position.scrollLeft, selection }
 }
 
-function needsNarrowTabs(line: string) {
+export function needsNarrowTabs(line: string) {
+  if (line.length <= 4000) return false
   let count = 0
   for (let i = line.indexOf('\t'); i >= 0; i = line.indexOf('\t', i + 1)) {
     if (++count > 4000) return true
   }
   return false
-}
-
-export function lineLayout(lines: string[]) {
-  const indents = new Uint32Array(lines.length)
-  const limitedTabs = new Set<number>()
-  let previous = -1
-  for (let i = 0; i < lines.length; i++) {
-    const line = lines[i]!
-    if (needsNarrowTabs(line)) limitedTabs.add(i + 1)
-
-    const first = line.search(/[^ \t]/)
-    if (first < 0) continue
-    const width = countColumn(line, tabSize, first)
-    indents[i] = width
-    // Carry only the guides shared by both sides of a run of blank lines.
-    if (previous >= 0 && i > previous + 1) {
-      indents.fill(Math.min(indents[previous]!, width), previous + 1, i)
-    }
-    previous = i
-  }
-  return { indents, limitedTabs }
 }
 
 export function sourceDocument(text: string) {
@@ -253,7 +231,10 @@ export function sourceDocument(text: string) {
     return source.slice(originalOffset(from), originalOffset(to))
   }
 
-  return { text, doc, encoding: bom ? 'UTF-8 BOM' : 'UTF-8', newline, cursorPosition, copyText, ...lineLayout(lines) } as const
+  return {
+    text, doc, encoding: bom ? 'UTF-8 BOM' : 'UTF-8', newline, cursorPosition, copyText,
+    limitedTabs: lines.some(needsNarrowTabs),
+  } as const
 }
 
 function columnOffset(doc: Text, number: number, column: number, clamp = false) {
@@ -341,32 +322,57 @@ export const numberGutter = lineNumbers({
 
 // CodeMirror sizes long-line spacers in single character widths. Large runs of
 // tabs can otherwise keep the editor remeasuring without reaching the cursor.
-const narrowTabs = Decoration.line({ attributes: { style: 'tab-size: 1' } })
+const narrowTabs = Decoration.line({ attributes: { style: 'tab-size: 1; --continuation: 0ch' } })
+const partialLine = Decoration.line({ attributes: { style: '--continuation: 0ch' } })
 
-function indentLines(view: EditorView, source: ReturnType<typeof lineLayout>) {
+function lineIndents({ doc, tabSize }: EditorState) {
+  const indents = new Uint32Array(doc.lines)
+  let previous = -1, i = -1
+  for (const line of doc.iterLines()) {
+    i++
+    const first = line.search(/[^ \t]/)
+    if (first < 0) continue
+    const width = countColumn(line, tabSize, first)
+    indents[i] = width
+    // Carry only the guides shared by both sides of a run of blank lines.
+    if (previous >= 0 && i > previous + 1) {
+      indents.fill(Math.min(indents[previous]!, width), previous + 1, i)
+    }
+    previous = i
+  }
+  return indents
+}
+
+function indentLines(view: EditorView, indents: Uint32Array) {
   const marks = []
   for (const block of view.viewportLineBlocks) {
     if (block.type !== BlockType.Text) continue
     const line = view.state.doc.lineAt(block.from)
-    if (source.limitedTabs.has(line.number)) {
+    if (needsNarrowTabs(line.text)) {
       marks.push(narrowTabs.range(line.from))
       continue
     }
-    const width = source.indents[line.number - 1]
-    if (!width) continue
     // A partial line contains CodeMirror spacers sized for the full wrapping width.
-    if (!view.visibleRanges.some(range => range.from <= line.from && line.to <= range.to)) continue
+    if (!view.visibleRanges.some(range => range.from <= line.from && line.to <= range.to)) {
+      marks.push(partialLine.range(line.from))
+      continue
+    }
+    const width = indents[line.number - 1]
+    if (!width) continue
     const attributes = { style: `--indent: ${width}ch` }
     marks.push(Decoration.line({ attributes, class: 'cm-indented' }).range(line.from))
   }
   return Decoration.set(marks)
 }
 
-export function indentation(source: () => ReturnType<typeof lineLayout>) {
-  return ViewPlugin.define(view => ({
-    decorations: indentLines(view, source()),
+const indentation = ViewPlugin.define(view => {
+  let indents = lineIndents(view.state)
+  return {
+    decorations: indentLines(view, indents),
     update(update: ViewUpdate) {
-      if (update.docChanged || update.viewportChanged) this.decorations = indentLines(view, source())
+      const changed = update.docChanged || update.startState.tabSize !== update.state.tabSize
+      if (changed) indents = lineIndents(update.state)
+      if (changed || update.viewportChanged) this.decorations = indentLines(view, indents)
     },
-  }), { decorations: plugin => plugin.decorations })
-}
+  }
+}, { decorations: plugin => plugin.decorations })

@@ -6,7 +6,8 @@ import { h, render } from 'vue'
 
 import type { Comparison } from '../api/git'
 import { displayPath } from '../files/directory'
-import { indentation, lineLayout } from './editor'
+import { contextSide } from './context'
+import { needsNarrowTabs } from './editor'
 import type { DiffContext, Expansion } from './reader'
 
 export function diffPath({ old, new: next }: Comparison) {
@@ -203,6 +204,7 @@ export function diffDocument(diff: Comparison, context: DiffContext | undefined,
   const hunks: { from: number; change: number; to: number }[] = []
   const gaps: Gap[] = []
   const unterminated: number[] = []
+  const total = contextSide(diff).lines
   let offset = 0
   let old = 1, next = 1
 
@@ -215,20 +217,21 @@ export function diffDocument(diff: Comparison, context: DiffContext | undefined,
   }
 
   function gap(end: number) {
-    let first = old
+    const start = diff.ignoreWhitespace ? next : old
+    let first = start
     if (context?.shown) {
-      for (; old < end; old++, next++) {
-        if (context.shown !== 'all' && !context.shown[old - 1]) continue
-        if (first < old) gaps.push({ from: offset, first, last: old - 1 })
-        append(context.lines[old - 1]!, old, next)
-        first = old + 1
+      for (let line = start; line < end; line++, old++, next++) {
+        if (context.shown !== 'all' && !context.shown[line - 1]) continue
+        if (first < line) gaps.push({ from: offset, first, last: line - 1 })
+        append(context.lines[line - 1]!, old, next)
+        first = line + 1
       }
     }
     if (first < end) gaps.push({ from: offset, first, last: end - 1 })
   }
 
   for (const hunk of diff.hunks) {
-    gap(hunk.oldStart)
+    gap(diff.ignoreWhitespace ? hunk.newStart : hunk.oldStart)
     old = hunk.oldStart
     next = hunk.newStart
     const start = rows.length
@@ -253,7 +256,7 @@ export function diffDocument(diff: Comparison, context: DiffContext | undefined,
     }
     hunks.push({ from: blockStart, change: change!, to: offset })
   }
-  if (diff.old.lines) gap(diff.old.lines + 1)
+  if (total) gap(total + 1)
 
   const lines = rows.map(row => row.text)
   if (rows.at(-1)?.ending) lines.push('')
@@ -261,7 +264,7 @@ export function diffDocument(diff: Comparison, context: DiffContext | undefined,
 
   function notes(controls: GapControls, noNewline: string) {
     const marks = gaps.map(gap => Decoration.widget({
-      widget: new FoldedLines(gap, diff.old.lines, controls), block: true, side: -1,
+      widget: new FoldedLines(gap, total, controls), block: true, side: -1,
     }).range(Math.min(doc.length, gap.from)))
     for (const from of unterminated) {
       marks.push(Decoration.widget({ widget: new Note(noNewline), side: 1 }).range(from))
@@ -284,9 +287,7 @@ export function diffDocument(diff: Comparison, context: DiffContext | undefined,
     return parts.join('')
   }
 
-  const layout = lineLayout(lines)
   const extensions = [
-    indentation(() => layout),
     EditorView.clipboardOutputFilter.of(copy),
     gutter({
       class: 'diff-gutter',
@@ -310,7 +311,7 @@ export function diffDocument(diff: Comparison, context: DiffContext | undefined,
       },
     }), { decorations: plugin => plugin.decorations }),
   ]
-  return { doc, rows, hunks, gaps, extensions, notes, limitedTabs: layout.limitedTabs.size > 0 }
+  return { doc, rows, hunks, gaps, extensions, notes, limitedTabs: lines.some(needsNarrowTabs) }
 }
 
 type DiffDocument = ReturnType<typeof diffDocument>

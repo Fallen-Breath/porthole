@@ -1,16 +1,13 @@
 <script setup lang="ts">
-import { ArrowLeft, BookOpen, Check, ChevronRight, FolderOpen, GitBranch, Palette, RotateCcw, Search, Settings2, X } from '@lucide/vue'
-import {
-  DialogClose, DialogOverlay, DialogPortal, DialogRoot, DialogTitle,
-  DropdownMenuItemIndicator, DropdownMenuRadioGroup, DropdownMenuRadioItem,
-} from 'reka-ui'
+import { ArrowLeft, BookOpen, ChevronRight, FolderOpen, GitBranch, Palette, RotateCcw, Search, Settings2, X } from '@lucide/vue'
+import { DialogClose, DialogOverlay, DialogPortal, DialogRoot, DialogTitle } from 'reka-ui'
 import { computed, nextTick, onUnmounted, ref, useTemplateRef, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
 
 import { DialogContent } from '../overlays'
 import ReaderLoading from '../reader/ReaderLoading.vue'
 import { views } from '../reader/loadViews'
-import { codeTheme, codeThemes } from '../reader/reader'
+import { codeThemes, tabWidths, whitespaceModes, wrapIndents } from '../reader/reader'
 import { tabLimit } from '../tabs/panes'
 import { autoRefresh, currentLocale, language, languageNames, locales } from '.'
 import AppearanceSettings from './AppearanceSettings.vue'
@@ -162,17 +159,14 @@ function back() {
             </figure>
             <NumberSetting :item="settings.reading.fontSize" unit="px" />
             <NumberSetting :item="settings.reading.lineHeight" />
-            <DropdownSetting :item="settings.reading.codeTheme">
-              <DropdownMenuRadioGroup v-model="codeTheme" :aria-label="settings.reading.codeTheme.title">
-                <DropdownMenuRadioItem v-for="option in codeThemes" :key="option" class="preference-item" :value="option">
-                  {{ settings.reading.codeTheme.format(option) }}
-                  <DropdownMenuItemIndicator><Check :size="17" /></DropdownMenuItemIndicator>
-                </DropdownMenuRadioItem>
-              </DropdownMenuRadioGroup>
-            </DropdownSetting>
+            <DropdownSetting :item="settings.reading.codeTheme" :options="codeThemes" />
             <FontSetting />
+            <DropdownSetting :item="settings.reading.tabWidth" :options="tabWidths" />
+            <DropdownSetting :item="settings.reading.wrapIndent" :options="wrapIndents" />
+            <DropdownSetting :item="settings.reading.whitespace" :options="whitespaceModes" />
             <CheckSetting :item="settings.reading.wrap" />
             <CheckSetting :item="settings.reading.diffWrap" />
+            <CheckSetting :item="settings.reading.showIndentGuides" />
             <CheckSetting :item="settings.reading.showLineNumbers" />
             <CheckSetting :item="settings.reading.highlightSyntax" />
             <TabSettings ref="tabSettings" class="separate" @limit="emit('tabLimit', $event)" />

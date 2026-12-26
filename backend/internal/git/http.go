@@ -245,8 +245,9 @@ type diffResponse struct {
 }
 
 type diffCheckResponse struct {
-	Same      bool  `json:"same"`
-	ElapsedMS int64 `json:"elapsedMs"`
+	Same      bool   `json:"same"`
+	Context   string `json:"context,omitzero"`
+	ElapsedMS int64  `json:"elapsedMs"`
 }
 
 type diffGoneResponse struct {
@@ -260,11 +261,15 @@ func (s *service) diff(w http.ResponseWriter, r *http.Request) {
 	req := comparisonRequest{
 		scope: scope, path: file, contextBase: params.Get("contextBase"),
 		knownVersion: params.Get("knownVersion"), checkOnly: params.Has("checkOnly"),
+		ignoreWhitespace: params.Has("ignoreWhitespace"), worktreeContext: params.Has("worktreeContext"),
 	}
 	if err != nil || !validFileQuery(params) ||
 		(params.Has("contextBase") && (len(params["contextBase"]) != 1 || !validObjectID(req.contextBase))) ||
 		(params.Has("knownVersion") && (len(params["knownVersion"]) != 1 || len(req.knownVersion) != 64 || !validObjectID(req.knownVersion))) ||
 		(req.checkOnly && (len(params["checkOnly"]) != 1 || params.Get("checkOnly") != "1" || req.knownVersion == "")) ||
+		(req.ignoreWhitespace && (len(params["ignoreWhitespace"]) != 1 || params.Get("ignoreWhitespace") != "1")) ||
+		(req.worktreeContext && (len(params["worktreeContext"]) != 1 || params.Get("worktreeContext") != "1" ||
+			!req.checkOnly || !req.ignoreWhitespace || (scope != "unstaged" && scope != "all"))) ||
 		len(params["scope"]) != 1 || (scope != "staged" && scope != "unstaged" && scope != "all" && scope != "untracked") {
 		w.WriteHeader(http.StatusBadRequest)
 		return
@@ -285,7 +290,7 @@ func (s *service) diff(w http.ResponseWriter, r *http.Request) {
 		same := req.knownVersion != "" && result.Version == req.knownVersion
 		logging.Trace("Git diff checked", "root", root, "file", file, "scope", scope, "same", same, "checkOnly", req.checkOnly)
 		if same || req.checkOnly {
-			response.WriteJSON(w, r, http.StatusOK, diffCheckResponse{Same: same, ElapsedMS: elapsed})
+			response.WriteJSON(w, r, http.StatusOK, diffCheckResponse{Same: same, Context: result.Context, ElapsedMS: elapsed})
 		} else {
 			response.WriteJSON(w, r, http.StatusOK, diffResponse{comparison: result, ElapsedMS: elapsed})
 		}

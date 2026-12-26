@@ -1,15 +1,19 @@
-import { Compartment } from '@codemirror/state'
+import { Compartment, EditorState } from '@codemirror/state'
 import { drawSelection, EditorView } from '@codemirror/view'
 import { computed, ref, watch } from 'vue'
 
 import { editorSnapshot } from './editor'
 import { bundledFonts, selectedFont } from './fonts'
-import { fontSize, lineHeight } from './reader'
+import { fontSize, lineHeight, showIndentGuides, showLineNumbers, tabWidth, wrapIndent } from './reader'
 import './editor.css'
 
 const fontFamily = ref('')
 export const editorFont = computed(() =>
   `${fontSize.value}px/${lineHeight.value} ${fontFamily.value || 'ui-monospace'}`)
+export const editorClasses = computed(() => ({
+  'hide-line-numbers': !showLineNumbers.value,
+  'indent-guides': showIndentGuides.value,
+}))
 
 watch(selectedFont, async name => {
   let family = name === 'system' ? '' : `"${name}"`
@@ -23,22 +27,26 @@ watch(selectedFont, async name => {
   fontFamily.value = family
 }, { immediate: true })
 
-export function useEditorFont(current: () => EditorView | undefined, preservePosition = true) {
+export function useTypography(current: () => EditorView | undefined, preservePosition = true) {
   const slot = new Compartment()
   function layout() {
-    // Reconfigure the selection layer to measure the new glyphs. Setting the
-    // selection itself would unfold any code containing the cursor.
+    // Text can move without changing line height. Redraw the selection without
+    // resetting it, which would unfold any code containing the cursor.
     return [
       drawSelection(),
-      EditorView.editorAttributes.of({ style: `--code-font:${editorFont.value}` }),
+      EditorState.tabSize.of(tabWidth.value),
+      EditorView.editorAttributes.of({
+        style: `--code-font:${editorFont.value};--tab-width:${tabWidth.value}ch`,
+        'data-wrap-indent': wrapIndent.value,
+      }),
     ]
   }
-  watch(editorFont, () => {
+  watch([editorFont, tabWidth, wrapIndent], ([font], [previousFont]) => {
     const view = current()
     if (!view) return
     const effect = slot.reconfigure(layout())
     // Scrolling the sample into view would also scroll the surrounding settings.
-    if (!preservePosition || !view.scrollDOM.scrollTop) return view.dispatch({ effects: effect })
+    if (font === previousFont || !preservePosition || !view.scrollDOM.scrollTop) return view.dispatch({ effects: effect })
     const { firstVisible, scroll } = editorSnapshot(view)
     const anchor = view.lineWrapping
       ? EditorView.scrollIntoView(firstVisible, { y: 'start', yMargin: 0 })

@@ -51,22 +51,49 @@
 
 .code-editor .cm-line {
   padding-inline: 8px;
+  --continuation: 0ch;
 }
 
-.code-editor .cm-indented {
-  background: repeating-linear-gradient(to right, var(--border) 0 1px, transparent 1px 4ch)
-    8px 0 / var(--indent) 100% no-repeat;
+.code-editor :is(.cm-spaces, .cm-highlightTab) {
+  opacity: .82;
+}
+
+.code-editor .cm-spaces {
+  background-image: radial-gradient(circle, color-mix(in srgb, var(--ink) 48%, transparent) .08em, transparent .1em);
+  background-size: 1ch 100%;
+  background-repeat: repeat-x;
+}
+
+.code-editor .cm-highlightTab {
+  background-image: url("data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 10 10'><path d='M0 5H9M6 2l3 3-3 3' fill='none' stroke='%23888' stroke-width='1.2'/></svg>");
+  background-size: 1ch 1ch;
+  background-position: left center;
+}
+
+.code-editor.indent-guides .cm-indented {
+  /* Wrapped rows can have less room for guides than the first row. */
+  --guides: repeating-linear-gradient(to right, var(--border) 0 1px, transparent 1px var(--tab-width));
+  background-image: var(--guides), var(--guides);
+  background-position: 8px 0, 8px 1lh;
+  background-size: var(--indent) 1lh, min(var(--indent), var(--continuation)) 100%;
+  background-repeat: no-repeat;
 }
 
 .code-editor .cm-lineWrapping {
   container-type: inline-size;
 }
 
-.code-editor .cm-lineWrapping .cm-indented {
-  /* CodeMirror parses text-indent as a number when drawing selections. A percentage leaves it as calc(). */
+.code-editor .cm-lineWrapping .cm-line {
+  /* Moving the line's padding would move the first row's tab stops too. */
+  text-indent: var(--continuation) hanging;
+}
+
+.code-editor [data-wrap-indent="same"] .cm-lineWrapping .cm-indented {
   --continuation: min(var(--indent), 30cqi);
-  padding-left: calc(8px + var(--continuation));
-  text-indent: calc(-1 * var(--continuation));
+}
+
+.code-editor [data-wrap-indent="extra"] .cm-lineWrapping .cm-line {
+  --continuation: min(calc(var(--indent, 0ch) + var(--tab-width)), 30cqi);
 }
 
 .code-editor .cm-gutters.cm-gutters-before {
