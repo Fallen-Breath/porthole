@@ -9,6 +9,7 @@ import (
 	"unicode/utf8"
 
 	"github.com/Fallen-Breath/porthole/backend/internal/auth"
+	"github.com/Fallen-Breath/porthole/backend/internal/backups"
 	"github.com/Fallen-Breath/porthole/backend/internal/files"
 	"github.com/Fallen-Breath/porthole/backend/internal/git"
 	"github.com/Fallen-Breath/porthole/backend/internal/locations"
@@ -88,6 +89,9 @@ func run() error {
 	protected.Handle("GET /api/updates", notifications)
 	if err := locations.Register(protected, db); err != nil {
 		return fmt.Errorf("initialize favorites and recent locations: %w", err)
+	}
+	if err := backups.Register(protected, db); err != nil {
+		return fmt.Errorf("initialize preference backups: %w", err)
 	}
 	if err := git.Register(protected, db, dataDir, cfg.GitBinary, notifications.TrustChanged); err != nil {
 		return fmt.Errorf("initialize Git review: %w", err)

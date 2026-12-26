@@ -25,7 +25,12 @@ export interface Setting {
   reset(): void
 }
 
-type Preference<T> = { value: T; readonly defaultValue: T }
+export interface Preference<T = unknown> {
+  value: T
+  readonly key: string
+  readonly defaultValue: T
+  readonly options: readonly T[] | ((saved: string) => T | undefined)
+}
 
 function setting<T extends Preference<unknown>>(title: string, source: T, format: (value: T['value']) => string) {
   return {
@@ -42,7 +47,7 @@ function checkbox(title: string, source: Preference<boolean>) {
   return setting(title, source, checked => t(checked ? 'preferences.on' : 'preferences.off'))
 }
 
-function sortDescription(field: string, desc: boolean) {
+export function sortDescription(field: string, desc: boolean) {
   return t('files.fields.' + field) + ' ' + t(desc ? 'files.options.descending' : 'files.options.ascending')
 }
 
@@ -113,7 +118,20 @@ export type ListView = typeof settings.files.view
 export type Group = keyof typeof settings
 export const groups = Object.keys(settings) as Group[]
 
+interface SingleSetting extends Setting {
+  source: Preference
+  format(value: unknown): string
+}
+
+export function groupSettings(group: Group): (SingleSetting | typeof sort)[] {
+  return Object.values(settings[group])
+}
+
 export function modifiedSettings(group: Group): Setting[] {
-  const items: Setting[] = Object.values(settings[group])
-  return items.filter(item => item.modified)
+  return groupSettings(group).filter(item => item.modified)
+}
+
+export interface ChangeSection {
+  group: Group
+  items: { title: string; before: string; after: string }[]
 }

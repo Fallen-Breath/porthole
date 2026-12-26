@@ -1,7 +1,7 @@
 <script setup lang="ts">
-import { ArrowLeft, BookOpen, ChevronRight, FileCode, FolderOpen, GitBranch, Palette, RotateCcw, Search, Settings2, X } from '@lucide/vue'
+import { Archive, ArrowLeft, BookOpen, ChevronRight, FileCode, FolderOpen, GitBranch, Palette, RotateCcw, Search, Settings2, X } from '@lucide/vue'
 import { DialogClose, DialogOverlay, DialogPortal, DialogRoot, DialogTitle } from 'reka-ui'
-import { computed, nextTick, onUnmounted, ref, useTemplateRef, watch } from 'vue'
+import { computed, defineAsyncComponent, h, nextTick, onUnmounted, ref, useTemplateRef, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
 
 import { DialogContent } from '../overlays'
@@ -23,6 +23,13 @@ import SettingName from './SettingName.vue'
 import TabSettings from './TabSettings.vue'
 import { groups, modifiedSettings, settings, type Group, type SettingsEntry } from './settings'
 
+// The JSON editor and language list should not load with the application entry.
+const Backups = defineAsyncComponent({
+  loader: () => import('./Backups.vue'),
+  loadingComponent: () => h(ReaderLoading, { failed: false }),
+  errorComponent: () => h(ReaderLoading, { failed: true }),
+})
+
 const props = defineProps<{ entry: SettingsEntry }>()
 const emit = defineEmits<{ close: []; tabLimit: [limit: number] }>()
 const { t } = useI18n()
@@ -33,7 +40,7 @@ const icons = {
 
 const media = matchMedia('(min-width: 48rem)')
 const wide = ref(media.matches)
-const active = ref<Group | undefined>(typeof props.entry === 'object' ? 'general'
+const active = ref<Group | 'backup' | undefined>(typeof props.entry === 'object' ? 'general'
   : props.entry === 'associations' ? 'associations' : wide.value ? 'appearance' : undefined)
 const heading = useTemplateRef('heading')
 const body = useTemplateRef('body')
@@ -45,6 +52,10 @@ const changes = computed(() => groups.map(group => ({ group, items: modifiedSett
   .filter(section => section.items.length))
 const pending = computed(() => changes.value.filter(({ group }) => resetScope.value === 'all' || resetScope.value === group))
 
+const summary = computed(() => pending.value.map(({ group, items }) => ({
+  group, items: items.map(item => ({ title: item.title, before: item.current, after: item.initial })),
+})))
+
 // After a reset here or in another tab, the disabled trigger cannot take focus back.
 watch(pending, sections => {
   if (!resetScope.value || sections.length) return
@@ -52,13 +63,16 @@ watch(pending, sections => {
   nextTick(() => heading.value?.focus({ preventScroll: true }))
 })
 
+function setLimit(value: number) {
+  tabSettings.value?.cancel()
+  emit('tabLimit', value)
+}
+
 function applyReset() {
   for (const { items } of pending.value) {
     for (const item of items) {
-      if (item === settings.reading.tabLimit) {
-        tabSettings.value?.cancel()
-        emit('tabLimit', tabLimit.defaultValue)
-      } else item.reset()
+      if (item === settings.reading.tabLimit) setLimit(tabLimit.defaultValue)
+      else item.reset()
     }
   }
 }
@@ -82,7 +96,7 @@ function resize() {
 media.addEventListener('change', resize)
 onUnmounted(() => media.removeEventListener('change', resize))
 
-function select(group: Group) {
+function select(group: Group | 'backup') {
   active.value = group
   if (!wide.value) nextTick(() => backButton.value?.focus())
 }
@@ -108,7 +122,7 @@ function back() {
           <DialogTitle>{{ !wide && active ? t('preferences.' + active) : t('preferences.title') }}</DialogTitle>
           <h3 v-if="wide">{{ t('preferences.' + active) }}</h3>
           <div class="flex-1" />
-          <button v-if="active" class="toolbar-button reset-group" :disabled="!changes.some(item => item.group === active)"
+          <button v-if="active && active !== 'backup'" class="toolbar-button reset-group" :disabled="!changes.some(item => item.group === active)"
                   :aria-label="t('preferences.resetGroup')" @click="resetScope = active">
             {{ t(wide ? 'preferences.resetGroup' : 'preferences.resetGroupShort') }}
           </button>
@@ -128,6 +142,11 @@ function back() {
               <ChevronRight :size="17" />
             </template>
           </button>
+          <div class="utilities">
+            <button class="backup-entry" data-group="backup" :aria-current="active === 'backup' ? 'page' : undefined" @click="select('backup')">
+              <Archive :size="19" /><span class="flex-1">{{ t('preferences.backup') }}</span><ChevronRight v-if="!wide" :size="17" />
+            </button>
+          </div>
           <div class="reset-all">
             <button :disabled="!changes.length" @click="resetScope = 'all'">
               <RotateCcw :size="17" />{{ t('preferences.resetAll') }}
@@ -135,7 +154,8 @@ function back() {
           </div>
         </nav>
         <div v-if="active" :key="active" ref="body" class="settings-body">
-          <AppearanceSettings v-if="active === 'appearance'" />
+          <Backups v-if="active === 'backup'" @limit="setLimit" />
+          <AppearanceSettings v-else-if="active === 'appearance'" />
           <template v-else-if="active === 'general'">
             <fieldset>
               <legend><SettingName :item="settings.general.language" /></legend>
@@ -182,7 +202,7 @@ function back() {
           </fieldset>
           <GitSettings v-else-if="active === 'changes'" />
         </div>
-        <ResetConfirmation v-if="resetScope" :scope="resetScope" :sections="pending"
+        <ResetConfirmation v-if="resetScope" :scope="resetScope" :sections="summary"
                            @close="resetScope = undefined" @apply="applyReset" />
       </DialogContent>
     </DialogPortal>
@@ -277,10 +297,12 @@ nav button svg { flex: none; color: var(--muted); }
 }
 nav button[aria-current] { color: var(--accent); background: var(--selected); font-weight: 600; }
 nav button[aria-current] svg { color: inherit; }
-.reset-all { margin-top: 18px; border-top: 1px solid var(--border); }
-.wide .reset-all { margin-top: auto; padding-top: 10px; }
+.utilities { border-top: 1px solid var(--border); margin-top: 12px; padding-top: 5px; }
+.wide .utilities { margin-top: auto; padding-top: 10px; }
+.reset-all { margin-top: 2px; }
+nav .backup-entry { line-height: 1.32; }
 nav .reset-all button { font-size: 14px; color: var(--muted); min-height: 54px; }
-.wide .reset-all button { padding-inline: 6px; min-height: 44px; gap: 8px; margin: 0; }
+.wide .reset-all button { min-height: 44px; margin: 0; }
 
 .settings-body { container-type: inline-size; padding: 22px var(--pad) 28px; }
 legend { margin-bottom: 10px; }

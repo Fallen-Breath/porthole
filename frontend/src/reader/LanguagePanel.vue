@@ -9,7 +9,7 @@ import { useI18n } from 'vue-i18n'
 
 import { displayPath } from '../files/directory'
 import { DropdownMenuContent } from '../overlays'
-import { associations, setLanguage, temporaryLanguages } from '../preferences/associations'
+import { associations, setLanguage, temporaryLanguages, validPattern } from '../preferences/associations'
 import { openSettingsKey } from '../preferences/settings'
 import LanguageList from './LanguageList.vue'
 import type { LanguageMode } from './syntax'
@@ -31,12 +31,7 @@ const pattern = computed(() => {
 })
 const valid = computed(() => {
   const key = pattern.value
-  if (scope.value === 'path') {
-    return key.startsWith('/') && key.slice(1).split('/').every(part => part && part !== '.' && part !== '..')
-  }
-  const value = scope.value === 'extension' ? key.slice(2) : key
-  return !!value && !/[/*?]/.test(value) && value !== '.' && value !== '..' &&
-    (scope.value !== 'extension' || !value.endsWith('.'))
+  return scopeOf(key) === scope.value && validPattern(key)
 })
 const existing = computed(() => valid.value ? associations.value.get(pattern.value) : undefined)
 const title = computed(() => {

@@ -64,7 +64,7 @@ export function preference<T>(
       }
     },
   })
-  return Object.assign(selected, { defaultValue: fallback } as const)
+  return Object.assign(selected, { key: key.slice('porthole.'.length), options, defaultValue: fallback } as const)
 }
 
 export const language = preference<Language>('porthole.language', ['auto', ...locales], 'auto')
