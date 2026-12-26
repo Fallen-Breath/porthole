@@ -9,10 +9,11 @@ import {
 import { includeHidden, useGitignore } from '../search/search'
 import { tabLimit } from '../tabs/panes'
 import { autoRefresh, changeView, density, i18n, language, languageNames, refreshOptions, theme, type RefreshKind } from '.'
+import { associations } from './associations'
 
 type RefreshSettingsEntry = { kind: RefreshKind; focusControl: boolean }
-export type SettingsEntry = 'default' | RefreshSettingsEntry
-export const openRefreshSettingsKey: InjectionKey<(entry: RefreshSettingsEntry) => void> = Symbol()
+export type SettingsEntry = 'default' | 'associations' | RefreshSettingsEntry
+export const openSettingsKey: InjectionKey<(entry: SettingsEntry) => void> = Symbol()
 
 const { t } = i18n.global
 
@@ -92,6 +93,9 @@ export const settings = {
     showLineNumbers: checkbox('preferences.showLineNumbers', showLineNumbers),
     highlightSyntax: checkbox('preferences.syntaxHighlighting', highlightSyntax),
     tabLimit: setting('tabs.settings.limit', tabLimit, value => value ? String(value) : t('tabs.settings.unlimited')),
+  },
+  associations: {
+    rules: setting('modes.rules', associations, table => t('modes.ruleCount', table.size)),
   },
   search: {
     includeHidden: checkbox('search.hidden', includeHidden),

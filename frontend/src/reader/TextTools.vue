@@ -6,6 +6,7 @@ import { useI18n } from 'vue-i18n'
 
 import { displayPath } from '../files/directory'
 import { fileIcon } from '../files/display'
+import LanguageButton from './LanguageButton.vue'
 import ReaderTool from './ReaderTool.vue'
 import type SourceView from './SourceView.vue'
 import { wrap } from './reader'
@@ -93,7 +94,7 @@ function afterJump(event: Event) {
     </ReaderTool>
   </div>
   <span class="format">
-    {{ reader.language }}
+    <LanguageButton :wide :mode="reader.mode" />
     <span>{{ reader.encoding }}</span>
     <span v-if="reader.lineEnding">{{ reader.lineEnding }}</span>
   </span>
@@ -149,7 +150,7 @@ function afterJump(event: Event) {
   display: none;
   flex-wrap: wrap;
   align-items: center;
-  gap: 4px 14px;
+  gap: 4px 12px;
   margin: 0 16px;
 }
 

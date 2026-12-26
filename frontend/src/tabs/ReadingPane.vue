@@ -5,6 +5,7 @@ import { useI18n } from 'vue-i18n'
 import type { Repository } from '../api/git'
 import { session } from '../auth/session'
 import FileActionPanel from '../files/FileActionPanel.vue'
+import { absolutePath } from '../files/directory'
 import { actionAnchor } from '../files/display'
 import type { DiffEntry } from '../git/reviewOrder'
 import ReaderBar from '../reader/ReaderBar.vue'
@@ -53,6 +54,7 @@ const emit = defineEmits<{
 }>()
 const { t } = useI18n()
 const page = computed(() => props.group.active?.source)
+const fullPath = computed(() => page.value ? absolutePath({ root: page.value.root ?? props.root, path: page.value.path }) : '')
 const access = computed(() => props.gitAccess(page.value))
 const refreshing = computed(() => !!props.group.active?.refreshing)
 const file = computed(() => page.value?.scope ? undefined : page.value)
@@ -82,6 +84,8 @@ const comparison = useTemplateRef('comparison')
 const activeReader = computed(() => {
   if (content.value && 'text' in content.value && reader.value?.tabId === props.group.active?.id) return reader.value
 })
+const mode = computed(() => diff.value && comparison.value?.tabId === props.group.active?.id
+  ? comparison.value?.mode : activeReader.value?.mode)
 defineExpose({
   index: props.index,
   position(id?: symbol) {
@@ -153,14 +157,14 @@ watch(() => props.group.tabs, tabs => {
         {{ t(access === 'untrusted' ? 'git.error.untrusted' : 'git.error.metadata') }}
       </div>
       <component v-if="diff && views" :is="views.DiffView" ref="comparison" :page="diff" :access="access"
-                 :tab-id="group.active!.id" :refreshing="refreshing"
+                 :tab-id="group.active!.id" :full-path="fullPath" :refreshing="refreshing"
                  @toggle-whitespace="emit('toggleWhitespace', diff!)"
                  @open="choice => emit('open', diff!, choice)"
                  @expand="range => emit('expand', diff!, range)" />
       <UnsupportedView v-else-if="content && 'error' in content" :location="{ root: page.root ?? root, path: page.path }"
                        :file="content" :target="target" />
       <component v-else-if="file && content && views" :is="views.SourceView" ref="reader"
-                 :tab-id="group.active!.id" :source="file" :file="content" :target="target"
+                 :tab-id="group.active!.id" :full-path="fullPath" :source="file" :file="content" :target="target"
                  @jump="(before, after) => emit('jump', before, after)" />
       <ReaderLoading v-else-if="loading || page.content" :failed="!!page.content && views === null" />
       <div v-else class="folder-error m-auto justify-center text-center">
@@ -178,7 +182,7 @@ watch(() => props.group.tabs, tabs => {
       <span v-else-if="page.paused" class="sr-only" role="status">{{ t('reader.paused') }} {{ pausedChange(page, t) }}</span>
 
       <Teleport v-if="current && tools" :to="tools">
-        <ReaderBar :root="root" :actual-folder="actualFolder" :source="page" :wide="wide" :position="activeReader?.cursor"
+        <ReaderBar :root="root" :actual-folder="actualFolder" :source="page" :wide="wide" :position="activeReader?.cursor" :mode="mode"
                    :access="access" :refreshing="refreshing" :refreshed="refreshed"
                    @refresh="emit('refresh', group.active!)" @toggle-pause="page.paused = !page.paused"
                    @locate="emit('locate', $event)" @open="emit('open', diff!, $event)"
@@ -191,7 +195,6 @@ watch(() => props.group.tabs, tabs => {
             <TextTools :wide="wide" :reader="activeReader" :name="filename" />
           </template>
           <template v-if="activeReader" #info>
-            <dt>{{ t('reader.info.languageMode') }}</dt><dd>{{ activeReader.language }}</dd>
             <dt>{{ t('reader.info.encoding') }}</dt><dd>{{ activeReader.encoding }}</dd>
             <dt>{{ t('reader.info.lineEnding') }}</dt><dd>{{ activeReader.lineEnding || t('reader.info.noLineEnding') }}</dd>
             <dt>{{ t('reader.info.lineCount') }}</dt><dd>{{ activeReader.lineCount }}</dd>

@@ -6,10 +6,11 @@ import { useNotices } from '../notices'
 import SourceEditor from './SourceEditor.vue'
 import { restorePosition, sourceDocument, type ViewPosition } from './editor'
 import { wrap, type ReadingTarget, type Source } from './reader'
-import { detectLanguage } from './syntax'
+import { languageMode } from './syntax'
 
 const props = defineProps<{
   tabId: symbol
+  fullPath: string
   source: Source
   file: { text: string }
   target?: ReadingTarget
@@ -22,8 +23,7 @@ const cursor = reactive({ line: 1, column: 1 })
 const selected = ref(0)
 const text = computed(() => props.file.text)
 const content = computed(() => sourceDocument(text.value))
-const syntax = computed(() => detectLanguage(props.source.path, content.value.doc.line(1).text))
-const language = computed(() => syntax.value?.name || t('reader.info.plainText'))
+const mode = computed(() => languageMode(props.fullPath, content.value.doc.line(1).text))
 const lineEnding = computed(() => {
   const { newline } = content.value
   if (newline === 'none') return ''
@@ -57,7 +57,7 @@ function jump(line: number, column: number) {
 defineExpose({
   tabId: props.tabId,
   path: props.source.path,
-  cursor, selected, language, lineEnding,
+  cursor, selected, mode, lineEnding,
   encoding: computed(() => content.value.encoding),
   lineCount: computed(() => content.value.doc.lines),
   jump,
@@ -68,7 +68,7 @@ defineExpose({
 </script>
 
 <template>
-  <SourceEditor ref="editor" :source="content" :initial="initial" :viewport="viewport" :syntax="syntax" :wrap="wrap"
+  <SourceEditor ref="editor" :source="content" :initial="initial" :viewport="viewport" :syntax="mode.syntax" :wrap="wrap"
                 :target="target"
                 @position="position"
                 @syntax-error="notices.show('syntax', { message: 'reader.error.syntax' })" />

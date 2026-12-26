@@ -17,13 +17,14 @@ import { editorSnapshot, readOnly, restoreHorizontal, snapshotScroll, updateDocu
 import {
   diffWrap, sideMode, sideSource, type DiffPage, type DiffPoint, type Expansion, type SourceChoice,
 } from './reader'
-import { detectLanguage } from './syntax'
+import { languageMode, useSyntax } from './syntax'
 import { useCodeTheme } from './theme'
 import { editorClasses, editorFont, useTypography } from './typography'
 import { useWhitespace } from './whitespace'
 
 const props = defineProps<{
   tabId: symbol
+  fullPath: string
   page: DiffPage
   access?: Repository['access']
   refreshing: boolean
@@ -37,6 +38,15 @@ const renamed = computed(() => diff.value.old.path !== diff.value.new.path)
 const modeChanged = computed(() => diff.value.old.mode !== diff.value.new.mode)
 const hasPatch = computed(() => !!diff.value.hunks.length)
 const hasRows = computed(() => hasPatch.value || (diff.value.whitespaceOnly && expanded(props.page.context)))
+const mode = computed(() => {
+  const result = diff.value
+  if (result.kind !== 'text' || (!result.hunks.length && !result.whitespaceOnly)) return
+  // A patch may start halfway through the file. Only a real first line can contain a shebang.
+  const first = result.hunks[0]
+  const line = !result.new.lines ? first?.oldStart === 1 && first.lines[0]?.slice(1)
+    : first?.newStart === 1 && first.lines.find(row => row[0] !== '-')?.slice(1)
+  return languageMode(props.fullPath, (line || props.page.context?.lines[0] || '').replace(/^\uFEFF/, ''))
+})
 const worktreeLink = computed(() => diff.value.new.source === 'worktree' && diff.value.new.mode === '120000')
 const digits = computed(() => String(Math.max(diff.value.old.lines, diff.value.new.lines, 10)).length)
 const summary = computed(() => {
@@ -50,13 +60,13 @@ const summary = computed(() => {
 
 let view: EditorView | undefined
 let patch: ReturnType<typeof diffDocument>
-let syntax: ReturnType<typeof detectLanguage>
+const language = useSyntax(() => view, () => mode.value?.syntax ?? null,
+  () => notices.show('syntax', { message: 'reader.error.syntax' }))
 const theme = useCodeTheme(() => view)
 const typography = useTypography(() => view)
 const whitespace = useWhitespace(() => view)
 const labels = new Compartment()
 const wrapping = new Compartment()
-const language = new Compartment()
 const destination = new Compartment()
 const content = new Compartment()
 const expandable = computed(() => hasContext(diff.value) && !props.refreshing)
@@ -173,7 +183,7 @@ function offset(point: DiffPoint) {
   return row.from + Math.min(row.text.length, point.column)
 }
 
-defineExpose({ tabId: props.tabId, page: computed(() => props.page), snapshot, expandable, full, show, collapse })
+defineExpose({ tabId: props.tabId, page: computed(() => props.page), mode, snapshot, expandable, full, show, collapse })
 
 function open(refresh = false) {
   menu.value = undefined
@@ -193,13 +203,9 @@ function open(refresh = false) {
   selectedSide = initial?.side
   full.value = !patch.gaps.length
   if (patch.limitedTabs) notices.show('tabs', { message: 'reader.narrowTabs' })
-  const previous = syntax
-  syntax = detectLanguage(page.path, patch.doc.line(1).text)
   if (refresh && view) {
     const effects = [content.reconfigure(patch.extensions), labels.reconfigure(translations()), destination.reconfigure([])]
-    if (syntax !== previous) effects.push(language.reconfigure(syntax?.support?.language ?? []))
     updateDocument(view, patch.doc, effects)
-    if (syntax !== previous) void loadSyntax(view, syntax)
     return
   }
   const cursor = initial && offset(initial.cursor)
@@ -223,22 +229,11 @@ function open(refresh = false) {
       content.of(patch.extensions),
       typography(),
       theme(),
-      language.of(syntax?.support?.language ?? []),
+      language(),
     ],
   })
   view = editor
   if (initial?.left) restoreHorizontal(editor, editor.state.selection.main.head, initial.left)
-  void loadSyntax(editor, syntax)
-}
-
-async function loadSyntax(editor: EditorView, mode: typeof syntax) {
-  if (!mode || mode.support) return
-  try {
-    const support = await mode.load()
-    if (view === editor && mode === syntax) editor.dispatch({ effects: language.reconfigure(support.language) })
-  } catch {
-    if (view === editor && mode === syntax) notices.show('syntax', { message: 'reader.error.syntax' })
-  }
 }
 
 onMounted(() => open())

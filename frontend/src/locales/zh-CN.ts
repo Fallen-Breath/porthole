@@ -2,6 +2,8 @@ import type en from './en'
 
 export default {
   common: {
+    manage: '管理',
+    done: '完成',
     retry: '重试',
     close: '关闭',
     cancel: '取消',
@@ -28,6 +30,7 @@ export default {
     general: '通用',
     files: '文件浏览',
     reading: '阅读',
+    associations: '文件关联',
     search: '搜索',
     changes: 'Git 变更',
     fileView: '展示方式',
@@ -171,8 +174,6 @@ export default {
   },
 
   recent: {
-    manage: '管理',
-    done: '完成',
     remove: '移除记录',
     clear: '清空',
     clearAll: '清空历史记录？',
@@ -522,6 +523,32 @@ export default {
       unavailable: '服务暂不可用',
       downloadFailed: '下载失败',
     },
+  },
+
+  modes: {
+    choose: '为当前文件选择语言',
+    search: '搜索语言或扩展名',
+    noMatches: '未找到语言',
+    automatic: '自动识别',
+    manual: '临时指定',
+    rule: '关联 {pattern}',
+    pathRule: '路径关联',
+    configure: '设置文件关联',
+    association: '设置文件关联',
+    manage: '管理全部',
+    rules: '关联规则',
+    ruleCount: '{count} 条',
+    add: '添加关联',
+    edit: '编辑关联',
+    remove: '移除关联',
+    empty: '暂无文件关联',
+    path: '绝对路径',
+    extension: '扩展名',
+    filename: '文件名',
+    save: '保存',
+    keepPath: '此文件优先使用路径关联',
+    keepFilename: '此文件优先使用文件名关联',
+    replace: '将替换已有的关联',
   },
 
   reader: {

@@ -14,6 +14,7 @@ import {
   snapshotScroll, updateDocument, viewPosition, type InitialPosition, type sourceDocument, type ViewPosition,
 } from './editor'
 import type { ReadingTarget } from './reader'
+import { useSyntax } from './syntax'
 import { useCodeTheme } from './theme'
 import { editorClasses, editorFont, useTypography } from './typography'
 import { useWhitespace } from './whitespace'
@@ -34,9 +35,9 @@ const emit = defineEmits<{
 const { t, locale } = useI18n()
 const host = useTemplateRef('host')
 const wrapping = new Compartment()
-const language = new Compartment()
 const labels = new Compartment()
 let view: EditorView
+const language = useSyntax(() => view, () => props.syntax, () => emit('syntaxError'))
 const theme = useCodeTheme(() => view)
 const typography = useTypography(() => view, !props.preview)
 const whitespace = useWhitespace(() => view)
@@ -124,7 +125,7 @@ onMounted(() => {
       bracketMatching(),
       typography(),
       theme(),
-      language.of(props.syntax?.support?.language ?? []),
+      language(),
       EditorView.clipboardOutputFilter.of((_, state) => props.source.copyText(state)),
       EditorView.updateListener.of(update => {
         if (update.docChanged || update.selectionSet) emit('position', ...props.source.cursorPosition(update.state))
@@ -136,16 +137,6 @@ onMounted(() => {
   emit('position', ...props.source.cursorPosition(view.state))
   watch(() => props.source, refresh)
   watch(() => props.target, navigate, { immediate: true })
-  watch(() => props.syntax, async (syntax, previous) => {
-    if (previous !== undefined) view.dispatch({ effects: language.reconfigure(syntax?.support?.language ?? []) })
-    if (!syntax || syntax.support) return
-    try {
-      const support = await syntax.load()
-      if (host.value && props.syntax === syntax) view.dispatch({ effects: language.reconfigure(support.language) })
-    } catch {
-      if (host.value && props.syntax === syntax) emit('syntaxError')
-    }
-  }, { immediate: true })
 })
 
 watch(() => props.wrap, wrap => {

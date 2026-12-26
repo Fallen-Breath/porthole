@@ -28,15 +28,17 @@ function browserLocale(): Locale {
   return 'en'
 }
 
-export function preference<T extends string | boolean | number>(
+export function preference<T>(
   key: string,
   options: readonly T[] | ((saved: string) => T | undefined),
   fallback: T,
+  serialize: (value: T) => string = String,
+  storage: 'localStorage' | 'sessionStorage' = 'localStorage',
 ) {
   const value = shallowRef<T>(fallback)
   function load() {
     try {
-      const saved = localStorage.getItem(key)
+      const saved = window[storage].getItem(key)
       const parsed = typeof options === 'function'
         ? saved === null ? undefined : options(saved)
         : options.find(option => String(option) === saved)
@@ -46,15 +48,17 @@ export function preference<T extends string | boolean | number>(
     }
   }
   load()
-  window.addEventListener('storage', event => {
-    if (event.key === key || event.key === null) load()
-  })
+  if (storage === 'localStorage') {
+    window.addEventListener('storage', event => {
+      if (event.key === key || event.key === null) load()
+    })
+  }
   const selected = computed<T>({
     get: () => value.value,
     set(next: T) {
       value.value = next
       try {
-        localStorage.setItem(key, String(next))
+        window[storage].setItem(key, serialize(next))
       } catch {
         // The selection still applies to this tab.
       }

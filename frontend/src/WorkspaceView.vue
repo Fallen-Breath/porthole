@@ -18,7 +18,7 @@ import { useHistory } from './history'
 import { useFavorites } from './home/locations'
 import { pageTitle } from './instance'
 import PreferencesDialog from './preferences/PreferencesDialog.vue'
-import { openRefreshSettingsKey, type SettingsEntry } from './preferences/settings'
+import { openSettingsKey, type SettingsEntry } from './preferences/settings'
 import { useAddress, type Arrival } from './router/navigation'
 import { tabLimit } from './tabs/panes'
 import { clearWorkspace, readWorkspace } from './workspaceStorage'
@@ -27,7 +27,7 @@ const { t } = useI18n()
 const arrival = shallowRef<Arrival>()
 const choosing = ref(false)
 const settings = ref<SettingsEntry>()
-provide(openRefreshSettingsKey, entry => { settings.value = entry })
+provide(openSettingsKey, entry => { settings.value = entry })
 const favorites = useFavorites()
 const { pending: opening, failure: openFailure, read: openRoot, cancel: cancelOpen } = useDirectoryReader(
   (next, action) => switchDirectory(next, action === 'locate' ? arrival.value : undefined),

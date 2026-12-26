@@ -2,6 +2,8 @@
 
 export default {
   common: {
+    manage: 'Manage',
+    done: 'Done',
     retry: 'Retry',
     close: 'Close',
     cancel: 'Cancel',
@@ -28,6 +30,7 @@ export default {
     general: 'General',
     files: 'Files',
     reading: 'Reading',
+    associations: 'File associations',
     search: 'Search',
     changes: 'Git changes',
     fileView: 'View',
@@ -171,8 +174,6 @@ export default {
   },
 
   recent: {
-    manage: 'Manage',
-    done: 'Done',
     remove: 'Remove from history',
     clear: 'Clear',
     clearAll: 'Clear history?',
@@ -522,6 +523,32 @@ export default {
       unavailable: 'Service unavailable',
       downloadFailed: 'Download failed',
     },
+  },
+
+  modes: {
+    choose: 'Language for this file',
+    search: 'Search languages or extensions',
+    noMatches: 'No languages found',
+    automatic: 'Auto detect',
+    manual: 'Temporary',
+    rule: 'Rule {pattern}',
+    pathRule: 'Path rule',
+    configure: 'Set file association',
+    association: 'File association',
+    manage: 'Manage all',
+    rules: 'Association rules',
+    ruleCount: '{count} rule | {count} rules',
+    add: 'Add association',
+    edit: 'Edit association',
+    remove: 'Remove rule',
+    empty: 'No file associations',
+    path: 'Absolute path',
+    extension: 'Extension',
+    filename: 'Filename',
+    save: 'Save',
+    keepPath: 'The path rule takes precedence for this file',
+    keepFilename: 'The filename rule takes precedence for this file',
+    replace: 'This replaces the existing rule',
   },
 
   reader: {

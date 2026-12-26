@@ -13,6 +13,7 @@ import { diffLink } from '../router/links'
 import { isWatching } from '../updates'
 import DiffSources from './DiffSources.vue'
 import ReaderInfo from './ReaderInfo.vue'
+import type { LanguageMode } from './syntax'
 import {
   canPause, canRefresh, changeLabel, hasPausedChange, refreshKind, refreshLabel, sideMode, sideSource, tabLabel, versionLabel,
   type ReadingPage, type SourceChoice,
@@ -23,6 +24,7 @@ const props = defineProps<{
   actualFolder: string
   wide: boolean
   source: ReadingPage
+  mode?: LanguageMode
   access?: Repository['access']
   position?: { line: number; column: number }
   refreshing: boolean
@@ -81,7 +83,7 @@ const actionLocation = computed(() => (diff.value || file.value?.version) && tre
     <button v-else class="toolbar-button refresh" :title="t(refreshLabel(source))" :aria-label="t(refreshLabel(source))" disabled>
       <RefreshCw :size="17" />
     </button>
-    <ReaderInfo :wide="wide" :name="name" :directory="directory" :disabled="!source.content">
+    <ReaderInfo :wide="wide" :mode="mode" :name="name" :directory="directory" :disabled="!source.content">
       <template v-if="diff">
         <dt>{{ t('git.changes') }}</dt><dd>{{ t('git.' + source.scope) }}</dd>
         <template v-for="side in [diff.old, diff.new]" :key="side.source">

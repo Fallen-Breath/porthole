@@ -8,6 +8,7 @@ import { displayPath } from '../files/directory'
 import { reviewPosition, type DiffEntry } from '../git/reviewOrder'
 import { scrollHorizontally } from '../scroll'
 import type DiffView from './DiffView.vue'
+import LanguageButton from './LanguageButton.vue'
 import { expanded, hasContext } from './context'
 import { diffPath } from './diff'
 import { diffWrap, type DiffPage } from './reader'
@@ -30,6 +31,7 @@ const folder = computed(() => displayPath(props.page.repositoryPath.split('/').p
     <FolderGit2 :size="16" /><bdi>{{ folder }}</bdi>
     <bdi class="path">{{ diffPath(diff) }}</bdi>
   </div>
+  <LanguageButton v-if="reader?.mode" :mode="reader.mode" wide />
   <div v-if="position" class="sequence">
     <button class="toolbar-button" :disabled="!position.previous || access !== 'trusted'" :aria-label="t('git.diff.previous')"
             :title="t('git.diff.previous')" @click="emit('review', position.previous!)"><ChevronLeft :size="19" /></button>

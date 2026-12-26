@@ -7,7 +7,7 @@ import { useI18n } from 'vue-i18n'
 import RefreshTime from './RefreshTime.vue'
 import { PopoverContent } from './overlays'
 import { autoRefreshEnabled, type RefreshKind } from './preferences'
-import { openRefreshSettingsKey } from './preferences/settings'
+import { openSettingsKey } from './preferences/settings'
 
 const props = withDefaults(defineProps<{
   kind: RefreshKind
@@ -24,7 +24,7 @@ const emit = defineEmits<{ refresh: []; togglePause: [] }>()
 const { t } = useI18n()
 const enabled = computed(() => autoRefreshEnabled(props.kind))
 const { triggerElement } = injectPopoverRootContext()
-const openRefreshSettings = inject(openRefreshSettingsKey)!
+const openRefreshSettings = inject(openSettingsKey)!
 
 function openSettings(event: MouseEvent) {
   // The menu item disappears on selection. Return to the refresh button when settings close.

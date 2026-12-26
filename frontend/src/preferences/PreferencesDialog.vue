@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { ArrowLeft, BookOpen, ChevronRight, FolderOpen, GitBranch, Palette, RotateCcw, Search, Settings2, X } from '@lucide/vue'
+import { ArrowLeft, BookOpen, ChevronRight, FileCode, FolderOpen, GitBranch, Palette, RotateCcw, Search, Settings2, X } from '@lucide/vue'
 import { DialogClose, DialogOverlay, DialogPortal, DialogRoot, DialogTitle } from 'reka-ui'
 import { computed, nextTick, onUnmounted, ref, useTemplateRef, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
@@ -11,6 +11,7 @@ import { codeThemes, tabWidths, whitespaceModes, wrapIndents } from '../reader/r
 import { tabLimit } from '../tabs/panes'
 import { autoRefresh, currentLocale, language, languageNames, locales } from '.'
 import AppearanceSettings from './AppearanceSettings.vue'
+import AssociationSettings from './AssociationSettings.vue'
 import CheckSetting from './CheckSetting.vue'
 import DropdownSetting from './DropdownSetting.vue'
 import FileSettings from './FileSettings.vue'
@@ -26,12 +27,14 @@ const props = defineProps<{ entry: SettingsEntry }>()
 const emit = defineEmits<{ close: []; tabLimit: [limit: number] }>()
 const { t } = useI18n()
 const icons = {
-  appearance: Palette, general: Settings2, files: FolderOpen, reading: BookOpen, search: Search, changes: GitBranch,
+  appearance: Palette, general: Settings2, files: FolderOpen, reading: BookOpen,
+  associations: FileCode, search: Search, changes: GitBranch,
 }
 
 const media = matchMedia('(min-width: 48rem)')
 const wide = ref(media.matches)
-const active = ref<Group | undefined>(props.entry !== 'default' ? 'general' : wide.value ? 'appearance' : undefined)
+const active = ref<Group | undefined>(typeof props.entry === 'object' ? 'general'
+  : props.entry === 'associations' ? 'associations' : wide.value ? 'appearance' : undefined)
 const heading = useTemplateRef('heading')
 const body = useTemplateRef('body')
 const backButton = useTemplateRef('backButton')
@@ -62,7 +65,7 @@ function applyReset() {
 
 function focusInitial() {
   const { entry } = props
-  if (entry !== 'default') {
+  if (typeof entry === 'object') {
     const target = autoRefresh.value ? entry.kind : 'all'
     const row = body.value?.querySelector(`[data-refresh="${target}"]`)
     if (entry.focusControl) return row?.querySelector('input')?.focus()
@@ -171,6 +174,7 @@ function back() {
             <CheckSetting :item="settings.reading.highlightSyntax" />
             <TabSettings ref="tabSettings" class="separate" @limit="emit('tabLimit', $event)" />
           </template>
+          <AssociationSettings v-else-if="active === 'associations'" />
           <fieldset v-else-if="active === 'search'">
             <legend class="font-semibold">{{ t('preferences.searchScope') }}</legend>
             <CheckSetting :item="settings.search.includeHidden" />

@@ -65,6 +65,6 @@ async function clear() {
     <RefreshCw :size="17" :class="{ 'animate-spin': refreshing }" />
   </button>
   <button v-if="available" class="toolbar-button" @click="toggle">
-    {{ t(managing ? 'recent.done' : 'recent.manage') }}
+    {{ t(managing ? 'common.done' : 'common.manage') }}
   </button>
 </template>
