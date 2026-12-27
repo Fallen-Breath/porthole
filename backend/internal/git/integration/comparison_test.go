@@ -299,6 +299,22 @@ func TestStagedDeletionAndUntrackedReplacement(t *testing.T) {
 	r.checkDiff(t, "staged", committed, wantSide{"index", 1, replacement})
 }
 
+type versionCheck struct {
+	Same      *bool  `json:"same"`
+	OldCommit string `json:"oldCommit"`
+	Hunks     []any  `json:"hunks"`
+}
+
+func (r repository) checkVersion(t *testing.T, params url.Values, same bool) versionCheck {
+	t.Helper()
+	data := r.get(t, "diff", params, http.StatusOK)
+	var result versionCheck
+	if err := json.Unmarshal(data, &result); err != nil || result.Same == nil || *result.Same != same || len(result.Hunks) != 0 {
+		t.Fatalf("want same=%t without a patch, got %s (err=%v)", same, data, err)
+	}
+	return result
+}
+
 func TestRefreshUnstagedDiff(t *testing.T) {
 	r := newRepository(t)
 	r.write(t, "first edit\n")
@@ -307,24 +323,12 @@ func TestRefreshUnstagedDiff(t *testing.T) {
 		t.Fatal("missing version for the initial unstaged diff")
 	}
 	params := url.Values{"scope": {"unstaged"}, "file": {file}, "knownVersion": {version}}
-	type versionCheck struct {
-		Same  *bool `json:"same"`
-		Hunks []any `json:"hunks"`
-	}
-	check := func(same bool) {
-		t.Helper()
-		data := r.get(t, "diff", params, http.StatusOK)
-		var result versionCheck
-		if err := json.Unmarshal(data, &result); err != nil || result.Same == nil || *result.Same != same || len(result.Hunks) != 0 {
-			t.Fatalf("want same=%t without a patch, got %s (err=%v)", same, data, err)
-		}
-	}
-	check(true)
+	r.checkVersion(t, params, true)
 	params.Set("checkOnly", "1")
-	check(true)
+	r.checkVersion(t, params, true)
 	const updated = "second edit\n"
 	r.write(t, updated)
-	check(false)
+	r.checkVersion(t, params, false)
 
 	params.Del("checkOnly")
 	d := r.readDiff(t, params)
@@ -333,7 +337,7 @@ func TestRefreshUnstagedDiff(t *testing.T) {
 		t.Fatalf("expected a new version after editing, got %q", d.Version)
 	}
 	params.Set("knownVersion", d.Version)
-	check(true)
+	r.checkVersion(t, params, true)
 
 	r.git(t, "add", file)
 	data := r.get(t, "diff", params, http.StatusGone)
@@ -357,18 +361,26 @@ func TestCommitChangesOriginalWithoutChangingPatch(t *testing.T) {
 	if before.Old.Commit != "" {
 		t.Fatalf("staged original unexpectedly points at commit %s", before.Old.Commit)
 	}
+	params := url.Values{"scope": {"unstaged"}, "file": {file}, "knownVersion": {before.Version}}
+	if check := r.checkVersion(t, params, true); check.OldCommit != "" {
+		t.Fatalf("same-version refresh before commit unexpectedly points at commit %q", check.OldCommit)
+	}
 
 	r.commit(t, "commit staged version")
-	after := r.readDiff(t, url.Values{"scope": {"unstaged"}, "file": {file}, "knownVersion": {before.Version}})
-	after.checkPatch(t, "unstaged", old, next)
-	if want := r.git(t, "rev-parse", "HEAD"); after.Old.Commit != want {
+	after := r.checkDiff(t, "unstaged", old, next)
+	want := r.git(t, "rev-parse", "HEAD")
+	if after.Old.Commit != want {
 		t.Fatalf("original points at commit %q, want %q", after.Old.Commit, want)
 	}
 	if after.Old.ID == "" || after.Old.ID != before.Old.ID {
 		t.Fatalf("original object changed from %q to %q on commit", before.Old.ID, after.Old.ID)
 	}
-	if after.Version == "" || after.Version == before.Version {
-		t.Fatal("comparison version did not reflect the new original")
+	if after.Version == "" || after.Version != before.Version {
+		t.Fatalf("expected the same comparison version, got %q then %q", before.Version, after.Version)
+	}
+
+	if check := r.checkVersion(t, params, true); check.OldCommit != want {
+		t.Fatalf("same-version refresh points at commit %q, want %q", check.OldCommit, want)
 	}
 }
 

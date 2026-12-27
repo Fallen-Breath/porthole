@@ -8,7 +8,7 @@ import type { Location } from '../files/directory'
 import { newReview, type ReviewFilter } from '../git/reviewOrder'
 import { useNotices } from '../notices'
 import { preference } from '../preferences'
-import { contextSide, fillContext, refreshDiff, restoreBookmark, reusePatch, sameSides } from '../reader/context'
+import { contextSide, fillContext, refreshDiff, restoreBookmark, sameSides, updateOriginal } from '../reader/context'
 import {
   fileError, ignoreWhitespace, tabLabel, type DiffBookmark, type DiffPage, type DiffTarget, type Expansion,
   type ReadingPage, type Source, type SourceVersion,
@@ -269,8 +269,8 @@ export function useReadingPanes(
         pending.value = undefined
         if (response.content.kind === 'tooLarge') return notices.show(noticeKey, { message: 'git.diff.tooLarge' })
         page.elapsedMs = response.elapsedMs
-        if (!page.paused) page.updated = Date.now()
-        refreshDiff(page, response.content, response.context)
+        // Recompare the displayed files without refreshing the original target.
+        refreshDiff(page, { ...response.content, old: content.old }, response.context)
         return
       }
       if (request.from === 'context' || request.from === 'restoreContext') {
@@ -308,16 +308,16 @@ export function useReadingPanes(
       const result = 'same' in response ? previous : response.content
       if (!result) return fail('unavailable', 'git.error.diffFailed')
       pending.value = undefined
-      const timing = { updated: Date.now(), elapsedMs: response.elapsedMs }
-      const next = { root, repositoryPath, scope, path, content: result, ...timing }
+      const next = { root, repositoryPath, scope, path, content: result, updated: Date.now(), elapsedMs: response.elapsedMs }
+      if ('same' in response) updateOriginal(next, response.oldCommit)
       if (!('order' in request)) return restoreDiff(request, next, request.bookmark)
       const { order } = request
       // Reopening an unloaded tab from the list keeps its bookmark but uses the new review order.
       if (diff && !diff.content) {
         return restoreDiff(request, { ...next, order }, diff.bookmark)
       }
-      if (tab && page && group.find(key) === tab && reusePatch(page, result)) {
-        Object.assign(page, timing, { order, repositoryPath, changed: false, refreshError: undefined })
+      if (tab && page && group.find(key) === tab && 'same' in response) {
+        Object.assign(page, next, { order, changed: false, refreshError: undefined })
         group.activate(tab)
       } else {
         group.show({ ...next, order })

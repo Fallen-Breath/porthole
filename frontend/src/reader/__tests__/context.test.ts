@@ -3,7 +3,7 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
 
-import { fillContext, refreshDiff } from '../context.ts'
+import { fillContext, refreshDiff, updateOriginal } from '../context.ts'
 import type { DiffPage } from '../reader.ts'
 
 const original = 'one\ntwo\nthree\nfour\nfive\nsix\nold\n'
@@ -45,17 +45,17 @@ test('expanded lines follow their text when the old side of a diff changes', () 
   assert.ok(context.shown === 'all' || (context.shown[2] && context.shown[3]))
 })
 
-test('committing the index updates the original and version without losing expanded lines', () => {
+test('changing the commit for an index entry preserves the comparison and expanded lines', () => {
   const page = openedDiff()
-  refreshDiff(page, {
-    ...page.content, version: 'committed', old: { ...page.content.old, commit: 'head' },
-  })
 
-  assert.equal(page.content.old.commit, 'head')
-  assert.equal(page.content.old.id, 'staged')
-  assert.equal(page.content.version, 'committed')
-  const context = page.context
-  assert.ok(context?.shown)
-  assert.deepEqual(context.lines.slice(1, 3), ['two\n', 'three\n'])
-  assert.ok(context.shown === 'all' || (context.shown[1] && context.shown[2]))
+  for (const commit of ['head', undefined]) {
+    updateOriginal(page, commit)
+    assert.equal(page.content.old.commit, commit)
+    assert.equal(page.content.old.id, 'staged')
+    assert.equal(page.content.version, 'first')
+    assert.ok(page.context)
+    const { lines, shown } = page.context
+    assert.ok(shown && shown !== 'all')
+    assert.deepEqual(lines.filter((_, i) => shown[i]), ['two\n', 'three\n'])
+  }
 })

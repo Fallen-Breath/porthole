@@ -7,7 +7,7 @@ import { lastStatus, onLoginDismissed, session } from '../auth/session'
 import { foreground, reportConnectionFailure } from '../connection'
 import { pollGit } from '../git/refresh'
 import { autoRefreshEnabled } from '../preferences'
-import { contextSide, refreshDiff } from '../reader/context'
+import { contextSide, refreshDiff, updateOriginal } from '../reader/context'
 import { canRefresh, isIndexPage, type DiffPage, type IndexPage, type ReadingPage, type Source } from '../reader/reader'
 import { waitForIdle, watchTarget } from '../updates'
 import type { useReadingPanes } from './panes'
@@ -114,9 +114,10 @@ async function updateIndex(page: IndexPage, signal: AbortSignal, automatic: bool
 async function updateDiff(page: DiffPage, signal: AbortSignal, automatic: boolean) {
   const { root, repositoryPath: path, scope, content } = page
   const { version: knownVersion, ignoreWhitespace } = content
+  const checkOnly = automatic && page.paused
   const result = await readDiff(
     { root, path }, scope, page.path, signal,
-    automatic && page.paused && knownVersion
+    checkOnly && knownVersion
       ? { knownVersion, ignoreWhitespace, checkOnly: true }
       : { knownVersion, ignoreWhitespace, contextBase: page.context ? contextSide(content).id : undefined },
     automatic ? 'low' : 'auto',
@@ -136,9 +137,10 @@ async function updateDiff(page: DiffPage, signal: AbortSignal, automatic: boolea
     page.changed = true
     return
   }
-  if (!page.paused || !automatic) page.updated = Date.now()
+  if (!checkOnly) page.updated = Date.now()
   if ('content' in result) refreshDiff(page, result.content, result.context)
   else {
+    if (!checkOnly) updateOriginal(page, result.oldCommit)
     page.changed = false
     if (page.refreshError !== 'originalUnavailable' || !automatic) page.refreshError = undefined
   }

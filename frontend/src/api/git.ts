@@ -220,6 +220,8 @@ interface DiffResponse extends Comparison {
 
 interface DiffCheckResponse {
   same: boolean
+  // On a normal same-version read, absence clears an index entry's commit.
+  oldCommit?: string
   context?: string
   elapsedMs: number
 }

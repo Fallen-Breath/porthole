@@ -110,14 +110,16 @@ func (q *query) compare(req comparisonRequest, dir string) (comparison, error) {
 	return result, err
 }
 
-// An index entry can acquire a commit without changing its bytes. That
-// changes which original the reader can open, even with the same patch.
 func (c *comparison) version(root, scope string) string {
 	fields := []string{root, scope}
 	if c.IgnoreWhitespace {
 		fields = append(fields, "-w")
 	}
 	for _, v := range []diffSide{c.Old, c.New} {
+		// For an index entry the commit only selects where to open the original.
+		if v.Source == "index" {
+			v.Commit = ""
+		}
 		fields = append(fields, v.Source, v.Path, v.Commit, v.Mode, v.ID)
 	}
 	return fmt.Sprintf("%x", sha256.Sum256([]byte(strings.Join(fields, "\x00"))))

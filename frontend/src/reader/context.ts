@@ -97,23 +97,19 @@ export function samePatch(a: Comparison, b: Comparison) {
   return a === b || (a.kind === b.kind && a.ignoreWhitespace === b.ignoreWhitespace && sameSides(a, b))
 }
 
-// A commit can change where an index entry opens without changing the patch.
-export function reusePatch(page: DiffPage, result: Comparison) {
-  if (!samePatch(page.content, result)) return false
-  if (page.content.old.commit !== result.old.commit) {
-    page.content = { ...page.content, old: result.old, version: result.version }
-  }
-  return true
+export function updateOriginal(page: DiffPage, commit?: string) {
+  const { content } = page
+  if (content.old.source !== 'index' || content.old.commit === commit) return
+  // Another pane may still be reading the same comparison with its original target.
+  page.content = { ...content, old: { ...content.old, commit } }
 }
 
 export function refreshDiff(page: DiffPage, result: Comparison, text?: string) {
-  if (!reusePatch(page, result)) {
-    page.context = refreshContext(page, result, text)
-    page.content = result
-    // An inactive tab has no mounted editor to map its selection. Its source
-    // coordinates still locate nearby lines, but the editor offsets are stale.
-    if (page.position) page.position = { ...page.position, editor: undefined, side: undefined }
-  }
+  page.context = refreshContext(page, result, text)
+  page.content = result
+  // An inactive tab has no mounted editor to map its selection. Its source
+  // coordinates still locate nearby lines, but the editor offsets are stale.
+  if (page.position) page.position = { ...page.position, editor: undefined, side: undefined }
   page.changed = false
   page.refreshError = undefined
 }

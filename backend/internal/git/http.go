@@ -246,6 +246,7 @@ type diffResponse struct {
 
 type diffCheckResponse struct {
 	Same      bool   `json:"same"`
+	OldCommit string `json:"oldCommit,omitzero"`
 	Context   string `json:"context,omitzero"`
 	ElapsedMS int64  `json:"elapsedMs"`
 }
@@ -290,7 +291,11 @@ func (s *service) diff(w http.ResponseWriter, r *http.Request) {
 		same := req.knownVersion != "" && result.Version == req.knownVersion
 		logging.Trace("Git diff checked", "root", root, "file", file, "scope", scope, "same", same, "checkOnly", req.checkOnly)
 		if same || req.checkOnly {
-			response.WriteJSON(w, r, http.StatusOK, diffCheckResponse{Same: same, Context: result.Context, ElapsedMS: elapsed})
+			check := diffCheckResponse{Same: same, Context: result.Context, ElapsedMS: elapsed}
+			if !req.checkOnly && result.Old.Source == "index" {
+				check.OldCommit = result.Old.Commit
+			}
+			response.WriteJSON(w, r, http.StatusOK, check)
 		} else {
 			response.WriteJSON(w, r, http.StatusOK, diffResponse{comparison: result, ElapsedMS: elapsed})
 		}
