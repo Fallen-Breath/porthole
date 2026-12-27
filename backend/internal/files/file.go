@@ -8,19 +8,20 @@ import (
 	"fmt"
 	"io"
 	"os"
+	"time"
 	"unicode/utf8"
 
 	"golang.org/x/sys/unix"
 )
 
 var (
-	errChanged  = errors.New("file changed")
+	ErrChanged  = errors.New("file changed")
 	errBinary   = errors.New("binary file")
 	errEncoding = errors.New("invalid UTF-8")
 	ErrTooLarge = errors.New("file too large")
 )
 
-type regularFile struct {
+type RegularFile struct {
 	*os.File
 	metadata fileMetadata
 }
@@ -36,10 +37,13 @@ func metadataOf(stat *unix.Stat_t) fileMetadata {
 	return fileMetadata{identity(stat), stat.Size, stat.Mtim, stat.Ctim}
 }
 
-func openRegularFile(ctx context.Context, req fileRequest) (*regularFile, error) {
+func OpenRegularFile(ctx context.Context, root, relative string) (*RegularFile, error) {
+	if relative == "" {
+		return nil, errInvalidPath
+	}
 	var stat unix.Stat_t
 	ancestors := make(map[fileID]bool)
-	path, err := resolvePath(ctx, req, ancestors)
+	path, err := resolvePath(ctx, fileRequest{root, relative}, ancestors)
 	if err != nil {
 		return nil, err
 	}
@@ -66,34 +70,70 @@ func openRegularFile(ctx context.Context, req fileRequest) (*regularFile, error)
 		file.Close()
 		return nil, errInvalidPath
 	}
-	return &regularFile{file, metadataOf(&stat)}, nil
+	return &RegularFile{file, metadataOf(&stat)}, nil
+}
+
+func (f *RegularFile) Size() int64 {
+	return f.metadata.size
+}
+
+func (f *RegularFile) ModifiedMillis() int64 {
+	return time.Unix(f.metadata.modified.Unix()).UnixMilli()
 }
 
 // Equal-length edits within one filesystem timestamp tick can share this tag.
-func (f *regularFile) weakETag() string {
+func (f *RegularFile) WeakETag() string {
 	hash := sha256.New()
 	fmt.Fprint(hash, f.Name(), "\x00", f.metadata)
 	return fmt.Sprintf(`W/"%x"`, hash.Sum(nil))
 }
 
-func (f *regularFile) checkMetadata() error {
+func (f *RegularFile) CheckMetadata() error {
 	var stat unix.Stat_t
 	if err := unix.Fstat(int(f.Fd()), &stat); err != nil {
 		return err
 	}
 	if metadataOf(&stat) != f.metadata {
-		return errChanged
+		return ErrChanged
 	}
 	if err := unix.Stat(f.Name(), &stat); err != nil {
 		return err
 	}
 	if metadataOf(&stat) != f.metadata {
-		return errChanged
+		return ErrChanged
 	}
 	return nil
 }
 
-func (f *regularFile) readSource(ctx context.Context) ([]byte, error) {
+// Readers only request ranges within the size observed at open. Check each
+// block so a long search for a character boundary can stop on a change.
+func (f *RegularFile) ReadAt(p []byte, off int64) (int, error) {
+	n, err := f.File.ReadAt(p, off)
+	if err == io.EOF || err == io.ErrUnexpectedEOF {
+		return n, ErrChanged
+	}
+	if err != nil {
+		return n, err
+	}
+	return n, f.CheckMetadata()
+}
+
+func ContentDigest(data []byte) string {
+	return fmt.Sprintf("%x", sha256.Sum256(data))
+}
+
+func (f *RegularFile) CheckRange(start, end int64, digest string) error {
+	data := make([]byte, end-start)
+	if _, err := f.ReadAt(data, start); err != nil {
+		return err
+	}
+	if ContentDigest(data) != digest {
+		return ErrChanged
+	}
+	return nil
+}
+
+func (f *RegularFile) readSource(ctx context.Context) ([]byte, error) {
 	const maxSourceSize = 1 << 20
 	if f.metadata.size > maxSourceSize {
 		return nil, ErrTooLarge
@@ -111,18 +151,18 @@ func (f *regularFile) readSource(ctx context.Context) ([]byte, error) {
 	return data, nil
 }
 
-func (f *regularFile) readBytes(ctx context.Context) ([]byte, error) {
+func (f *RegularFile) readBytes(ctx context.Context) ([]byte, error) {
 	if err := ctx.Err(); err != nil {
 		return nil, err
 	}
 	data := make([]byte, f.metadata.size)
 	if _, err := io.ReadFull(f, data); err != nil {
 		if err == io.EOF || err == io.ErrUnexpectedEOF {
-			err = errChanged
+			err = ErrChanged
 		}
 		return nil, err
 	}
-	if err := f.checkMetadata(); err != nil {
+	if err := f.CheckMetadata(); err != nil {
 		return nil, err
 	}
 	return data, nil

@@ -264,7 +264,7 @@ func fileError(err error) string {
 		return "cycle"
 	case errors.Is(err, unix.ELOOP):
 		return "tooManyLinks"
-	case errors.Is(err, errChanged):
+	case errors.Is(err, ErrChanged):
 		return "changed"
 	case errors.Is(err, ErrTooLarge):
 		return "tooLarge"

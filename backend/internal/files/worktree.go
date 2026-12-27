@@ -48,7 +48,7 @@ func ReadWorktreeEntry(ctx context.Context, root, path string, maxBytes int64) (
 			return 0, nil, err
 		}
 		if err := unix.Lstat(full, &st); err != nil || metadataOf(&st) != before {
-			return 0, nil, errChanged
+			return 0, nil, ErrChanged
 		}
 		return fs.ModeSymlink, []byte(target), nil
 	}
@@ -66,10 +66,10 @@ func ReadWorktreeEntry(ctx context.Context, root, path string, maxBytes int64) (
 	if err != nil {
 		return 0, nil, err
 	}
-	f := regularFile{os.NewFile(uintptr(fd), full), before}
+	f := RegularFile{os.NewFile(uintptr(fd), full), before}
 	defer f.Close()
 	if err := unix.Fstat(fd, &st); err != nil || metadataOf(&st) != before {
-		return 0, nil, errChanged
+		return 0, nil, ErrChanged
 	}
 	data, err := f.readBytes(ctx)
 	return mode, data, err

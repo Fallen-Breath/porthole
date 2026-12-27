@@ -10,7 +10,6 @@ import (
 	"path/filepath"
 	"strconv"
 	"strings"
-	"time"
 
 	"github.com/Fallen-Breath/porthole/backend/internal/logging"
 	"github.com/Fallen-Breath/porthole/backend/internal/response"
@@ -62,15 +61,12 @@ func listDirectory(w http.ResponseWriter, r *http.Request, defaultDirectory stri
 	response.WriteJSON(w, r, http.StatusOK, listing)
 }
 
-func openRequestedFile(r *http.Request) (*regularFile, error) {
+func openRequestedFile(r *http.Request) (*RegularFile, error) {
 	query, err := url.ParseQuery(r.URL.RawQuery)
-	if err != nil || len(query["root"]) != 1 || len(query["path"]) != 1 || query.Get("path") == "" {
+	if err != nil || len(query["root"]) != 1 || len(query["path"]) != 1 {
 		return nil, errInvalidPath
 	}
-	return openRegularFile(r.Context(), fileRequest{
-		root: query.Get("root"),
-		path: query.Get("path"),
-	})
+	return OpenRegularFile(r.Context(), query.Get("root"), query.Get("path"))
 }
 
 func ReadFile(w http.ResponseWriter, r *http.Request) {
@@ -81,7 +77,7 @@ func ReadFile(w http.ResponseWriter, r *http.Request) {
 	}
 	defer file.Close()
 
-	tag := file.weakETag()
+	tag := file.WeakETag()
 	unchanged := r.Header.Get("If-None-Match") == tag
 	logging.Trace("File version checked", "path", file.Name(), "size", file.metadata.size, "unchanged", unchanged)
 	if unchanged {
@@ -91,7 +87,7 @@ func ReadFile(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	data, err := file.readSource(r.Context())
-	w.Header().Set("X-File-Modified", strconv.FormatInt(time.Unix(file.metadata.modified.Unix()).UnixMilli(), 10))
+	w.Header().Set("X-File-Modified", strconv.FormatInt(file.ModifiedMillis(), 10))
 	if err != nil {
 		writeFileError(w, r, err, fileFailure{Size: file.metadata.size})
 		return
@@ -114,7 +110,7 @@ func Download(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("Content-Type", "application/octet-stream")
 	w.Header().Set("Content-Disposition", "attachment; filename*=UTF-8''"+name)
 	w.Header().Set("Content-Length", strconv.FormatInt(file.metadata.size, 10))
-	w.Header().Set("ETag", file.weakETag())
+	w.Header().Set("ETag", file.WeakETag())
 	if r.Method == http.MethodHead {
 		return
 	}
@@ -128,6 +124,10 @@ func Download(w http.ResponseWriter, r *http.Request) {
 		}
 		panic(http.ErrAbortHandler)
 	}
+}
+
+func WriteError(w http.ResponseWriter, r *http.Request, err error) {
+	writeFileError(w, r, err, fileFailure{})
 }
 
 func writeFileError(w http.ResponseWriter, r *http.Request, err error, failure fileFailure) {

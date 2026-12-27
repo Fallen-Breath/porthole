@@ -17,7 +17,7 @@ type Observation struct {
 }
 
 func ObserveFile(ctx context.Context, root, path string) Observation {
-	f, err := openRegularFile(ctx, fileRequest{root, path})
+	f, err := OpenRegularFile(ctx, root, path)
 	if err != nil {
 		return Observation{failure: fileError(err)}
 	}

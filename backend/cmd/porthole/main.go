@@ -14,6 +14,7 @@ import (
 	"github.com/Fallen-Breath/porthole/backend/internal/git"
 	"github.com/Fallen-Breath/porthole/backend/internal/locations"
 	"github.com/Fallen-Breath/porthole/backend/internal/logging"
+	"github.com/Fallen-Breath/porthole/backend/internal/reading"
 	"github.com/Fallen-Breath/porthole/backend/internal/request"
 	"github.com/Fallen-Breath/porthole/backend/internal/search"
 	"github.com/Fallen-Breath/porthole/backend/internal/updates"
@@ -83,6 +84,7 @@ func run() error {
 	protected := http.NewServeMux()
 	protected.HandleFunc("GET /api/directory", files.ListDirectory(cfg.DefaultDirectory))
 	protected.HandleFunc("GET /api/file", files.ReadFile)
+	protected.HandleFunc("POST /api/file/segment", reading.ReadSegment)
 	protected.HandleFunc("GET /api/download", files.Download)
 	search.Register(protected, cfg.RgBinary)
 	notifications := new(updates.Handler)
