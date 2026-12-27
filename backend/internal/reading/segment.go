@@ -42,12 +42,14 @@ type segment struct {
 	HadReplacement bool       `json:"hadReplacement"`
 }
 
+func (b *segmentRef) valid() bool {
+	return b.Encoding.valid() && b.Start >= 0 && b.End >= b.Start && b.End-b.Start <= segmentSize &&
+		b.Tag != "" && b.Digest != ""
+}
+
 func (req segmentRequest) valid() bool {
-	if b := req.Base; b != nil {
-		if !b.Encoding.valid() || b.Start < 0 || b.End < b.Start || b.End-b.Start > segmentSize ||
-			b.Tag == "" || b.Digest == "" {
-			return false
-		}
+	if req.Base != nil && !req.Base.valid() {
+		return false
 	}
 	switch req.Mode {
 	case "at":
@@ -84,42 +86,63 @@ func (req segmentRequest) window(size int64) (int64, int64, textEncoding, error)
 	return 0, 0, "", errOutOfRange
 }
 
-func readSegment(ctx context.Context, req segmentRequest) (segment, error) {
-	file, err := files.OpenRegularFile(ctx, req.Root, req.Path)
+func (b *segmentRef) check(file *files.RegularFile, tag string) error {
+	// Truncation can make a previously valid range exceed the new size.
+	if b.Tag != tag {
+		return files.ErrChanged
+	}
+	size := file.Size()
+	if b.End > size || (size != 0 && b.Start == b.End) {
+		return errInvalidRequest
+	}
+	if (b.Encoding == utf16LE || b.Encoding == utf16BE) &&
+		(b.Start%2 != 0 || (b.End < size && b.End%2 != 0)) {
+		return errInvalidRequest
+	}
+	return file.CheckRange(b.Start, b.End, b.Digest)
+}
+
+func (part *segment) setMetadata(file *files.RegularFile, tag string) {
+	part.Size = file.Size()
+	part.Modified = file.ModifiedMillis()
+	part.Ref.Tag = tag
+}
+
+func (rd *reader) open(ctx context.Context, root, path string, base *segmentRef) (*files.RegularFile, string, error) {
+	file, err := files.OpenRegularFile(ctx, root, path)
+	if err != nil {
+		return nil, "", err
+	}
+	tag := file.WeakETag()
+	if base != nil {
+		if err := base.check(file, tag); err != nil {
+			file.Close()
+			// Even an ordinary page read can disprove the cached version.
+			if err == files.ErrChanged && base.Tag == tag {
+				rd.indexes.discard(tag)
+			}
+			return nil, "", err
+		}
+	}
+	return file, tag, nil
+}
+
+func (req segmentRequest) read(ctx context.Context, rd *reader) (segment, error) {
+	file, tag, err := rd.open(ctx, req.Root, req.Path, req.Base)
 	if err != nil {
 		return segment{}, err
 	}
 	defer file.Close()
-
-	size, tag := file.Size(), file.WeakETag()
-	if b := req.Base; b != nil {
-		// Truncation can make a previously valid range exceed the new size.
-		if b.Tag != tag {
-			return segment{}, files.ErrChanged
-		}
-		if b.End > size || (size != 0 && b.Start == b.End) {
-			return segment{}, errInvalidRequest
-		}
-		if (b.Encoding == utf16LE || b.Encoding == utf16BE) &&
-			(b.Start%2 != 0 || (b.End < size && b.End%2 != 0)) {
-			return segment{}, errInvalidRequest
-		}
-		if err := file.CheckRange(b.Start, b.End, b.Digest); err != nil {
-			return segment{}, err
-		}
-	}
 	if err := ctx.Err(); err != nil {
 		return segment{}, err
 	}
-	part, err := req.readWindow(ctx, file, size)
+	part, err := req.readWindow(ctx, file, file.Size())
 	if err != nil {
 		return segment{}, err
 	}
 	if err := file.CheckMetadata(); err != nil {
 		return segment{}, err
 	}
-	part.Size = size
-	part.Modified = file.ModifiedMillis()
-	part.Ref.Tag = tag
+	part.setMetadata(file, tag)
 	return part, nil
 }

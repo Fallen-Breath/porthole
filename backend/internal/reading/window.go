@@ -33,14 +33,18 @@ func (req segmentRequest) readWindow(ctx context.Context, src io.ReaderAt, size 
 			left += n
 		}
 	}
+	return enc.decodeSegment(data, offset, left, right, end == size || req.Mode == "before"), nil
+}
+
+func (e textEncoding) decodeSegment(data []byte, offset int64, left, right int, final bool) segment {
 	bom := 0
 	if offset == 0 {
-		bom = enc.bomSize(data[:right])
+		bom = e.bomSize(data[:right])
 	}
 	first := max(left, bom)
-	text, used, replaced := enc.decode(data[first:right], end == size || req.Mode == "before")
+	text, used, replaced := e.decode(data[first:right], final)
 	right = first + used
-	if n := enc.splitCRLF(data, right); n != 0 {
+	if n := e.splitCRLF(data, right); n != 0 {
 		right -= n
 		text = text[:len(text)-1]
 	}
@@ -48,14 +52,14 @@ func (req segmentRequest) readWindow(ctx context.Context, src io.ReaderAt, size 
 		Ref: segmentRef{
 			Start:    offset + int64(left),
 			End:      offset + int64(right),
-			Encoding: enc,
+			Encoding: e,
 			Digest:   files.ContentDigest(data[left:right]),
 		},
 		Text:           text,
 		BOM:            left < bom,
-		StartsMidLine:  left > bom && !enc.afterLF(data[:left]),
+		StartsMidLine:  left > bom && !e.afterLF(data[:left]),
 		HadReplacement: replaced,
-	}, nil
+	}
 }
 
 func (e textEncoding) afterLF(prefix []byte) bool {

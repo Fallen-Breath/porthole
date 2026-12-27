@@ -29,14 +29,34 @@ export interface FileSegment extends FileMetadata {
   hadReplacement: boolean
 }
 
-const segmentErrors = [...fileErrors, 'changed', 'invalidRequest', 'outOfRange', 'requestTooLarge', 'scanLimitExceeded'] as const
-interface SegmentFailure {
-  error: (typeof segmentErrors)[number]
+// One-based line and Unicode code point column in the decoded original.
+export interface TextPosition {
+  line: number
+  column: number
 }
 
-export type SegmentError = SegmentFailure['error'] | 'unauthenticated' | 'unavailable' | 'connection'
+export type LocateRequest = Required<DirectoryRequest> & (
+  | ({ mode: 'line'; encoding: TextEncoding; base?: SegmentRef } & TextPosition)
+  | { mode: 'start' | 'count'; base: SegmentRef }
+)
 
-function matchesRequest(part: FileSegment, request: SegmentRequest) {
+export interface LocateResult {
+  start?: TextPosition // Start of the requested or returned segment.
+  segment?: FileSegment
+  lines?: number
+}
+
+const readErrors = [
+  ...fileErrors, 'changed', 'invalidRequest', 'outOfRange', 'requestTooLarge', 'scanLimitExceeded', 'busy',
+] as const
+
+interface ReadFailure {
+  error: (typeof readErrors)[number]
+}
+
+export type SegmentError = ReadFailure['error'] | 'unauthenticated' | 'unavailable' | 'connection'
+
+function matchesRequest(part: FileSegment, request: SegmentRequest | Extract<LocateRequest, { mode: 'line' }>) {
   const { ref, size } = part
   if (!Number.isSafeInteger(size) || size < 0 || !Number.isInteger(part.modified) ||
     typeof part.text !== 'string' || typeof part.bom !== 'boolean' ||
@@ -47,6 +67,8 @@ function matchesRequest(part: FileSegment, request: SegmentRequest) {
 
   if (request.base && request.base.tag !== ref.tag) return false
   switch (request.mode) {
+    case 'line':
+      return ref.encoding === request.encoding
     case 'at':
       return ref.encoding === request.encoding && ref.start <= request.offset &&
         (request.offset < ref.end || (request.offset === size && ref.end === size))
@@ -59,9 +81,29 @@ function matchesRequest(part: FileSegment, request: SegmentRequest) {
   }
 }
 
-export async function readSegment(request: SegmentRequest, signal: AbortSignal): Promise<FileSegment | SegmentError> {
+export function readSegment(request: SegmentRequest, signal: AbortSignal) {
+  return read<FileSegment>('segment', request, signal, part => matchesRequest(part, request))
+}
+
+export function locate(request: LocateRequest, signal: AbortSignal) {
+  return read<LocateResult>('locate', request, signal, ({ start, segment, lines }) => {
+    if (request.mode === 'count') return Number.isSafeInteger(lines) && lines! > 0
+    if (!start || !Number.isSafeInteger(start.line) || start.line < 1 ||
+      !Number.isSafeInteger(start.column) || start.column < 1) return false
+    if (request.mode === 'line') {
+      return !!segment && matchesRequest(segment, request) && start.line <= request.line &&
+        (start.line < request.line || start.column <= request.column)
+    }
+    return true
+  })
+}
+
+async function read<T>(
+  operation: 'segment' | 'locate', request: SegmentRequest | LocateRequest, signal: AbortSignal,
+  matches: (result: T) => boolean,
+): Promise<T | SegmentError> {
   try {
-    const response = await fetch('/api/file/segment', {
+    const response = await fetch('/api/file/' + operation, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json', 'X-Porthole-Request': '1' },
       body: JSON.stringify(request),
@@ -72,11 +114,11 @@ export async function readSegment(request: SegmentRequest, signal: AbortSignal):
     if (response.status === 401) return 'unauthenticated'
     if (!response.headers.get('Content-Type')?.startsWith('application/json')) return 'unavailable'
     if (!response.ok) {
-      const failure: SegmentFailure = await response.json()
-      return segmentErrors.includes(failure?.error) ? failure.error : 'unavailable'
+      const failure: ReadFailure = await response.json()
+      return readErrors.includes(failure?.error) ? failure.error : 'unavailable'
     }
-    const part: FileSegment = await response.json()
-    return part && matchesRequest(part, request) ? part : 'unavailable'
+    const result: T = await response.json()
+    return result && matches(result) ? result : 'unavailable'
   } catch (error) {
     signal.throwIfAborted()
     return error instanceof SyntaxError ? 'unavailable' : 'connection'
