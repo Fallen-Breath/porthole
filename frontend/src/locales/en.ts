@@ -588,7 +588,7 @@ export default {
 
   modes: {
     choose: 'Language for this file',
-    search: 'Search languages or extensions',
+    search: 'Language or extension',
     noMatches: 'No languages found',
     automatic: 'Auto detect',
     manual: 'Temporary',
@@ -596,7 +596,7 @@ export default {
     pathRule: 'Path rule',
     configure: 'Set file association',
     association: 'File association',
-    manage: 'Manage all',
+    manage: 'Rules',
     rules: 'Association rules',
     ruleCount: '{count} rule | {count} rules',
     add: 'Add association',

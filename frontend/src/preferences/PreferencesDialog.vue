@@ -295,7 +295,8 @@ nav button svg { flex: none; color: var(--muted); }
   border: 0;
   border-radius: 9px;
 }
-nav button[aria-current] { color: var(--accent); background: var(--selected); font-weight: 600; }
+.wide nav button[data-group] { padding-block: 6px; line-height: 1.35; }
+nav button[aria-current] { color: var(--accent); background: var(--selected); }
 nav button[aria-current] svg { color: inherit; }
 .utilities { border-top: 1px solid var(--border); margin-top: 12px; padding-top: 5px; }
 .wide .utilities { margin-top: auto; padding-top: 10px; }

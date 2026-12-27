@@ -148,7 +148,7 @@ footer button:disabled { opacity: .5; cursor: default; }
   display: flex;
   align-items: center;
   justify-content: center;
-  min-width: 24px;
+  min-width: 44px;
   height: 44px;
   gap: 5px;
   font-size: 13px;
@@ -167,7 +167,13 @@ footer button:disabled { opacity: .5; cursor: default; }
   border-radius: 10px;
   box-shadow: 0 4px 24px rgb(0 13 40 / 18%);
 }
+@container (width < 25rem) {
+  .message:lang(en) span { position: absolute; clip-path: inset(50%); width: 1px; height: 1px; overflow: hidden; }
+}
 @container (width < 19rem) {
   .message span { position: absolute; clip-path: inset(50%); width: 1px; height: 1px; overflow: hidden; }
+}
+@container (width < 17rem) {
+  .import-actions .utility:lang(en) { padding-left: 4px; }
 }
 </style>

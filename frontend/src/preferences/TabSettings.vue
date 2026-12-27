@@ -88,6 +88,7 @@ header button { font-size: 15px; color: var(--accent); }
   font-size: 16px;
 }
 
-.custom.selected { color: var(--accent); border-color: currentColor; }
-.custom[aria-invalid="true"] { color: var(--error); }
+.custom.selected { color: var(--accent); }
+.custom[aria-invalid="true"] { color: var(--error); border-color: currentColor; }
+.custom:focus { outline: none; border-color: var(--accent); }
 </style>
