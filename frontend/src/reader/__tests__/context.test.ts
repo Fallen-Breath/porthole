@@ -3,7 +3,7 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
 
-import { fillContext, refreshDiff, updateOriginal } from '../context.ts'
+import { expanded, fillContext, hasContext, refreshDiff, updateOriginal } from '../context.ts'
 import type { DiffPage } from '../reader.ts'
 
 const original = 'one\ntwo\nthree\nfour\nfive\nsix\nold\n'
@@ -58,4 +58,41 @@ test('changing the commit for an index entry preserves the comparison and expand
     assert.ok(shown && shown !== 'all')
     assert.deepEqual(lines.filter((_, i) => shown[i]), ['two\n', 'three\n'])
   }
+})
+
+test('a fully expanded whitespace-only diff stays open across a switch through a patch with no gaps', () => {
+  const path = 'notes.txt'
+  const disk = '\tone\ntwo  \n'
+  const page: DiffPage = {
+    root: '/work', repositoryPath: '/work', path, scope: 'unstaged', updated: 0, elapsedMs: 0,
+    content: {
+      kind: 'text', version: 'filtered', ignoreWhitespace: true, whitespaceOnly: true,
+      old: { path, source: 'index', id: 'staged', lines: 2 },
+      new: { path, source: 'worktree', id: 'disk', lines: 2 },
+      added: 0, deleted: 0, hunks: [],
+    },
+  }
+  const filtered = page.content
+  assert.ok(hasContext(filtered))
+  fillContext(page, disk, { range: 'all' })
+  refreshDiff(page, {
+    kind: 'text', version: 'full', old: filtered.old, new: filtered.new, added: 2, deleted: 2,
+    hunks: [{
+      oldStart: 1, oldLines: 2, newStart: 1, newLines: 2,
+      lines: ['-one\n', '-two\n', '+\tone\n', '+two  \n'],
+    }],
+  })
+  refreshDiff(page, filtered, disk)
+
+  assert.ok(page.context && expanded(page.context))
+  assert.equal(page.context.shown, 'all')
+  assert.deepEqual(page.context.lines, ['\tone\n', 'two  \n'])
+})
+
+test('switching comparison rules folds a partially expanded gap without removing it', () => {
+  const page = openedDiff()
+  assert.ok(expanded(page.context))
+  refreshDiff(page, { ...page.content, version: 'filtered', ignoreWhitespace: true })
+  assert.ok(hasContext(page.content))
+  assert.equal(expanded(page.context), false)
 })

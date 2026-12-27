@@ -3,6 +3,7 @@ import { computed, onBeforeUnmount, reactive, ref, useTemplateRef, watch } from 
 import { useI18n } from 'vue-i18n'
 
 import { useNotices } from '../notices'
+import { associations, temporaryLanguages } from '../preferences/associations'
 import SourceEditor from './SourceEditor.vue'
 import { restorePosition, sourceDocument, type ViewPosition } from './editor'
 import { wrap, type ReadingTarget, type Source } from './reader'
@@ -23,7 +24,9 @@ const cursor = reactive({ line: 1, column: 1 })
 const selected = ref(0)
 const text = computed(() => props.file.text)
 const content = computed(() => sourceDocument(text.value))
-const mode = computed(() => languageMode(props.fullPath, content.value.doc.line(1).text))
+const mode = computed(() => languageMode(
+  props.fullPath, content.value.doc.line(1).text, associations.value, temporaryLanguages.value,
+))
 const lineEnding = computed(() => {
   const { newline } = content.value
   if (newline === 'none') return ''

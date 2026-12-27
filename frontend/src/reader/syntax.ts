@@ -4,7 +4,7 @@ import { Compartment } from '@codemirror/state'
 import type { EditorView } from '@codemirror/view'
 import { watch } from 'vue'
 
-import { associations, plainText, temporaryLanguages } from '../preferences/associations'
+import { plainText } from '../preferences/languageRules.ts'
 
 const byName = new Map(languages.map(language => [language.name, language]))
 export const languageOptions = [...languages].sort((a, b) => a.name.localeCompare(b.name, 'en'))
@@ -20,9 +20,10 @@ export function detectLanguage(path: string, firstLine: string) {
 
 export type LanguageMode = ReturnType<typeof languageMode>
 
-export function languageMode(path: string, firstLine: string) {
+export function languageMode(
+  path: string, firstLine: string, rules: ReadonlyMap<string, string>, temporary: ReadonlyMap<string, string>,
+) {
   const name = path.slice(path.lastIndexOf('/') + 1)
-  const rules = associations.value
   // Try the longest suffix first, e.g. *.d.ts before *.ts.
   let extension = ''
   for (let dot = name.indexOf('.', 1); dot > 0 && dot < name.length - 1; dot = name.indexOf('.', dot + 1)) {
@@ -31,7 +32,7 @@ export function languageMode(path: string, firstLine: string) {
   }
   const pattern = [path, name, extension].find(key => rules.has(key))
   const automatic = pattern ? rules.get(pattern)! : detectLanguage(name, firstLine)?.name ?? plainText
-  const manual = temporaryLanguages.value.get(path)
+  const manual = temporary.get(path)
   const language = manual ?? automatic
   return { path, name, extension, pattern, automatic, manual, language, syntax: byName.get(language) ?? null }
 }

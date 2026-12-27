@@ -4,7 +4,8 @@ import { computed, ref, useTemplateRef, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
 
 import { displayPath } from '../files/directory'
-import { languageName, plainText } from '../preferences/associations'
+import { languageName } from '../preferences/associations'
+import { plainText } from '../preferences/languageRules'
 import { languageOptions, type LanguageMode } from './syntax'
 
 const props = defineProps<{ selected: string; file?: LanguageMode }>()

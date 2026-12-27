@@ -180,14 +180,16 @@ type side struct {
 }
 
 type comparison struct {
-	Same    jsontext.Value `json:"same"`
-	Version string         `json:"version"`
-	Kind    string         `json:"kind"`
-	Old     side           `json:"old"`
-	New     side           `json:"new"`
-	Added   int            `json:"added"`
-	Deleted int            `json:"deleted"`
-	Hunks   []struct {
+	Same             jsontext.Value `json:"same"`
+	Version          string         `json:"version"`
+	Kind             string         `json:"kind"`
+	Old              side           `json:"old"`
+	New              side           `json:"new"`
+	Added            int            `json:"added"`
+	Deleted          int            `json:"deleted"`
+	IgnoreWhitespace bool           `json:"ignoreWhitespace"`
+	WhitespaceOnly   bool           `json:"whitespaceOnly"`
+	Hunks            []struct {
 		Lines []string `json:"lines"`
 	} `json:"hunks"`
 }
@@ -302,6 +304,7 @@ func TestStagedDeletionAndUntrackedReplacement(t *testing.T) {
 type versionCheck struct {
 	Same      *bool  `json:"same"`
 	OldCommit string `json:"oldCommit"`
+	Context   string `json:"context"`
 	Hunks     []any  `json:"hunks"`
 }
 
@@ -313,6 +316,49 @@ func (r repository) checkVersion(t *testing.T, params url.Values, same bool) ver
 		t.Fatalf("want same=%t without a patch, got %s (err=%v)", same, data, err)
 	}
 	return result
+}
+
+func TestWhitespaceOnlyContext(t *testing.T) {
+	r := newRepository(t)
+	const staged = "print(\"a b\")\n"
+	const disk = "\tprint(\"ab\")  \n"
+	r.write(t, staged)
+	r.git(t, "add", file)
+	r.write(t, disk)
+	full := r.checkDiff(t, "unstaged", wantSide{"index", 1, staged}, wantSide{"worktree", 1, disk})
+	params := url.Values{
+		"scope": {"unstaged"}, "file": {file}, "ignoreWhitespace": {"1"}, "knownVersion": {full.Version},
+	}
+	filtered := r.readDiff(t, params)
+	filtered.checkPatch(t, "unstaged", wantSide{"index", 1, ""}, wantSide{"worktree", 1, ""})
+	if !filtered.IgnoreWhitespace || !filtered.WhitespaceOnly || filtered.Hunks == nil || len(filtered.Hunks) != 0 {
+		t.Fatalf("expected a whitespace-only comparison with no hunks, got %+v", filtered)
+	}
+
+	params.Set("knownVersion", filtered.Version)
+	params.Set("checkOnly", "1")
+	params.Set("worktreeContext", "1")
+	if got := r.checkVersion(t, params, true).Context; got != disk {
+		t.Fatalf("expanded context = %q, want worktree text %q", got, disk)
+	}
+
+	// Both patches are empty, but the paused reader must not splice in the new text.
+	r.write(t, "  print(\"ab\")  \n")
+	if got := r.checkVersion(t, params, false).Context; got != "" {
+		t.Fatalf("received context for a different version: %q", got)
+	}
+}
+
+func TestIgnoreWhitespaceKeepsChangedLinesAndBlankLines(t *testing.T) {
+	r := newRepository(t)
+	r.write(t, "a b\n  old value\n")
+	r.git(t, "add", file)
+	r.write(t, "ab\n\tnew value  \n\n")
+	d := r.readDiff(t, url.Values{"scope": {"unstaged"}, "file": {file}, "ignoreWhitespace": {"1"}})
+	if !d.IgnoreWhitespace || d.WhitespaceOnly {
+		t.Fatalf("expected text changes with whitespace ignored, got %+v", d)
+	}
+	d.checkPatch(t, "unstaged", wantSide{"index", 2, "  old value\n"}, wantSide{"worktree", 3, "\tnew value  \n\n"})
 }
 
 func TestRefreshUnstagedDiff(t *testing.T) {

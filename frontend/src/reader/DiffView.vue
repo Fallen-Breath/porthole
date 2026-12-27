@@ -10,6 +10,7 @@ import type { DiffSide, Repository } from '../api/git'
 import FileActionPanel from '../files/FileActionPanel.vue'
 import { isTouch } from '../files/display'
 import { useNotices } from '../notices'
+import { associations, temporaryLanguages } from '../preferences/associations'
 import DiffSources from './DiffSources.vue'
 import { expand, expanded, hasContext, samePatch } from './context'
 import { contextChanges, diffDocument, diffPath } from './diff'
@@ -45,7 +46,8 @@ const mode = computed(() => {
   const first = result.hunks[0]
   const line = !result.new.lines ? first?.oldStart === 1 && first.lines[0]?.slice(1)
     : first?.newStart === 1 && first.lines.find(row => row[0] !== '-')?.slice(1)
-  return languageMode(props.fullPath, (line || props.page.context?.lines[0] || '').replace(/^\uFEFF/, ''))
+  const firstLine = (line || props.page.context?.lines[0] || '').replace(/^\uFEFF/, '')
+  return languageMode(props.fullPath, firstLine, associations.value, temporaryLanguages.value)
 })
 const worktreeLink = computed(() => diff.value.new.source === 'worktree' && diff.value.new.mode === '120000')
 const digits = computed(() => String(Math.max(diff.value.old.lines, diff.value.new.lines, 10)).length)

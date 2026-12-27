@@ -1,7 +1,6 @@
 import { displayPath } from '../files/directory'
 import { i18n, preference } from '.'
-
-export const plainText = 'Plain Text'
+import { plainText } from './languageRules'
 
 export function languageName(name: string) {
   return name === plainText ? i18n.global.t('reader.info.plainText') : name
@@ -21,13 +20,6 @@ function languageTable(key: string, storage: 'localStorage' | 'sessionStorage') 
 export const associations = languageTable('porthole.reader.fileAssociations', 'localStorage')
 // Switching folders clears the workspace snapshot, but keeps this browser tab's choices.
 export const temporaryLanguages = languageTable('porthole.reader.temporaryLanguages', 'sessionStorage')
-
-export function validPattern(key: string) {
-  if (key.startsWith('/')) return key.slice(1).split('/').every(part => part && part !== '.' && part !== '..')
-  const extension = key.startsWith('*.')
-  const value = extension ? key.slice(2) : key
-  return !!value && !/[/*?]/.test(value) && value !== '.' && value !== '..' && (!extension || !value.endsWith('.'))
-}
 
 export function setLanguage(table: typeof associations, key: string, language?: string, previousKey?: string) {
   const next = new Map(table.value)

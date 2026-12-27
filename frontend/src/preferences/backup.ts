@@ -2,7 +2,8 @@ import { descending, sortBy } from '../files/listing'
 import { languageOptions } from '../reader/syntax'
 import { tabLimit } from '../tabs/panes'
 import { i18n } from '.'
-import { associations, languageName, plainText, validPattern } from './associations'
+import { associations, languageName } from './associations'
+import { plainText, validPattern } from './languageRules'
 import { groups, groupSettings, sortDescription, type ChangeSection, type Preference } from './settings'
 
 const preferences = new Map<string, Preference>()
