@@ -105,6 +105,8 @@ export default {
     local: 'Local backup',
     server: 'Server backups',
     saveCurrent: 'Save settings',
+    refreshList: 'Refresh list',
+    stale: '{reason}. The list may be out of date.',
     empty: 'No backups yet',
     name: 'Backup name',
     title: {

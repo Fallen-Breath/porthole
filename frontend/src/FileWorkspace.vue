@@ -414,8 +414,9 @@ function rememberBeforeJump(tab: ReadingTab | undefined, before?: ViewPosition) 
   }
 }
 
-function showFile({ from, link, visit, jump }: {
+function showFile({ from, previous, link, visit, jump }: {
   from?: Sidebar | 'recent'
+  previous?: ReadingTab
   link?: FileLink & { pane: number }
   visit?: FileVisit
   jump?: { pane: number; foreground: boolean; position?: ReadingTarget['position']; origin?: DiffOrigin }
@@ -426,9 +427,15 @@ function showFile({ from, link, visit, jump }: {
   // changing the active visit or the other pane's destination.
   const background = jump && !jump.foreground
   if (!background && !split.value && pane !== current.value.index) return
-  if (!target) remember()
-  if (!background) page.value = 'source'
   const { source: file, id } = panes[pane]!.group.active!
+  if (!target) {
+    // Moving focus between panes doesn't record a visit. Remember the replaced
+    // tab only when history still points at the other pane, not a directory.
+    const last = navigation.displayed
+    if (previous && previous.id !== id && last && 'pane' in last && last.pane !== pane) rememberBeforeJump(previous)
+    else remember()
+  }
+  if (!background) page.value = 'source'
   if (file.scope) return recordDiff(pane, file, id, from)
   const { path, root, version } = fileTarget(file)
   const coordinates = jump?.position ?? link?.position
@@ -581,9 +588,11 @@ function showRecent() {
   page.value = 'recent'
 }
 
-function openPath(pane: Pane, path: string, from: 'files' | 'recent', item?: DirectoryEntry) {
+function openPath(path: string, from: 'files' | 'recent', aside: boolean, item?: DirectoryEntry) {
+  const pane = aside ? other(current.value) : current.value
   function choose(retrying = false) {
     cancelArrival()
+    const previous = aside ? undefined : pane.group.active
     if (pane !== current.value) solo.value = false
     activate(pane)
     pane.open({
@@ -593,7 +602,7 @@ function openPath(pane: Pane, path: string, from: 'files' | 'recent', item?: Dir
         if (recent || from === 'files') props.recent.recordOpen(path)
         if (!foreground) return
         if (recent) recentPopover.value = false
-        showFile({ from })
+        showFile({ from, previous })
       },
     })
   }
@@ -602,11 +611,11 @@ function openPath(pane: Pane, path: string, from: 'files' | 'recent', item?: Dir
 
 function openFile(path: string, item: DirectoryEntry, aside = false) {
   selectFile(path)
-  openPath(aside ? other(current.value) : current.value, path, 'files', item)
+  openPath(path, 'files', aside, item)
 }
 
 function openRecent(path: string, aside = false) {
-  openPath(aside ? other(current.value) : current.value, path, 'recent')
+  openPath(path, 'recent', aside)
 }
 
 function openResult({ path, position }: SearchTarget) {
@@ -635,12 +644,13 @@ function openChange(repository: Repository, target: ChangeTarget) {
   function choose(retrying = false) {
     cancelArrival()
     activate(pane)
+    const previous = pane.group.active
     const action = {
       retrying, retry: () => choose(true),
       resolved: () => git.selected.value?.root !== repository.root,
       opened(foreground: boolean) {
         if (local) props.recent.recordOpen(local)
-        if (foreground) showFile({ from: 'changes' })
+        if (foreground) showFile({ from: 'changes', previous })
       },
     }
     if (scope) {
@@ -661,6 +671,7 @@ function reviewChange(pane: Pane, page: DiffPage, entry: DiffEntry) {
   if (!order) return
   function choose(retrying = false) {
     cancelArrival()
+    const previous = pane.group.active
     pane.open({
       from: 'review', root, repositoryPath, order, ...entry,
       failed(reason) {
@@ -668,7 +679,7 @@ function reviewChange(pane: Pane, page: DiffPage, entry: DiffEntry) {
         git.readFailed(reason)
       },
       retrying, retry: () => choose(true), resolved: () => pane.group.active?.source !== page,
-      opened(foreground) { if (foreground) showFile() },
+      opened(foreground) { if (foreground) showFile({ previous }) },
     })
   }
   choose()

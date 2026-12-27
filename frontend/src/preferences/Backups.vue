@@ -20,7 +20,10 @@ type Panel = 'export' | 'import' | 'preview' | 'save' | 'rename' | 'overwrite' |
 const emit = defineEmits<{ limit: [limit: number] }>()
 const { t, locale } = useI18n()
 const list = shallowRef<Backup[]>()
+// Keep the last rows visible while reloading, but don't use stale names for overwrite decisions.
+const displayedList = computed<Backup[] | undefined>(previous => list.value ?? previous)
 const pending = shallowRef<AbortController>()
+const listReady = computed(() => !!list.value && !pending.value)
 const failure = ref<BackupError | 'unknownResult' | 'invalidBackup'>()
 const notice = ref('')
 const menu = ref<string>()
@@ -42,9 +45,14 @@ const nameError = computed(() => {
   if (/[\p{Cc}\p{Cs}]/u.test(target)) return t('backup.error.invalidName')
   if (panel.value === 'rename' && target !== active.value && duplicate.value) return t('backup.error.duplicate')
 })
-const canSubmit = computed(() => !pending.value && (!naming.value ||
-  (list.value && targetName.value && targetName.value !== active.value && !nameError.value)))
+const canSubmit = computed(() => listReady.value && (!naming.value ||
+  (targetName.value && targetName.value !== active.value && !nameError.value)))
 const canReturn = computed(() => panel.value === 'preview' && !active.value)
+const listError = computed(() => {
+  if (!failure.value || (panel.value && !filePanel.value && !canReturn.value)) return
+  const reason = t('backup.error.' + failure.value)
+  return !list.value && displayedList.value?.length ? t('backup.stale', { reason }) : reason
+})
 const heading = computed(() => {
   if (canReturn.value) return t('backup.reviewImport')
   return t('backup.title.' + panel.value, { name: active.value })
@@ -70,7 +78,7 @@ async function request<T extends object>(send: (signal: AbortSignal) => Promise<
     session.requestLogin()
     return
   }
-  failure.value = undefined
+  if (list.value) failure.value = undefined
   const controller = new AbortController()
   pending.value = controller
   const result = await send(controller.signal)
@@ -79,13 +87,19 @@ async function request<T extends object>(send: (signal: AbortSignal) => Promise<
   if (typeof result !== 'string') return result
   if (result === 'unauthenticated') session.requestLogin()
   // A dropped response does not tell us whether a write was committed.
-  failure.value = writing && (result === 'connection' || result === 'unavailable') ? 'unknownResult' : result
+  if (writing && (result === 'connection' || result === 'unavailable')) {
+    list.value = undefined
+    failure.value = 'unknownResult'
+  } else failure.value = result
 }
 
 async function load() {
   list.value = undefined
   const result = await request(signal => requestBackups(signal))
-  if (result) list.value = result
+  if (result) {
+    list.value = result
+    failure.value = undefined
+  }
 }
 void load()
 watch(() => session.state, (state, previous) => {
@@ -118,7 +132,7 @@ function close() {
     // Stopping a write only stops waiting for its response.
     const refresh = pending.value || failure.value === 'unknownResult' || failure.value === 'missing'
     stop()
-    if (list.value) failure.value = undefined
+    if (list.value || refresh) failure.value = undefined
     if (refresh) void load()
   }
   panel.value = undefined
@@ -190,23 +204,23 @@ async function change() {
     <header class="section-head">
       <h4>{{ t('backup.server') }}</h4>
       <LoaderCircle v-if="pending && !panel" class="animate-spin" :size="16" />
-      <button class="toolbar-button save" :disabled="!list || !!pending" @click="open('save')">
+      <button class="toolbar-button save" :disabled="!listReady" @click="open('save')">
         <Plus :size="17" />{{ t('backup.saveCurrent') }}
       </button>
     </header>
-    <div v-if="failure && (!panel || filePanel || canReturn)" class="load-error">
-      <span role="alert">{{ t('backup.error.' + failure) }}</span>
-      <button class="toolbar-button" @click="load">{{ t('common.retry') }}</button>
+    <div v-if="listError" class="load-error">
+      <span role="alert">{{ listError }}</span>
+      <button class="toolbar-button" :disabled="!!pending" @click="load">{{ t(list ? 'backup.refreshList' : 'common.retry') }}</button>
     </div>
     <p v-else-if="list && !list.length" class="empty">{{ t('backup.empty') }}</p>
-    <div v-for="item in list" :key="item.name" class="saved">
+    <div v-for="item in displayedList" :key="item.name" class="saved">
       <div class="meta">
         <div class="name">{{ item.name }}</div>
         <time :datetime="new Date(item.savedAt).toISOString()">{{ date.format(item.savedAt) }}</time>
       </div>
-      <button class="toolbar-button apply" :disabled="!!pending" @click="review(item.name, false)">{{ t('common.apply') }}</button>
+      <button class="toolbar-button apply" :disabled="!listReady" @click="review(item.name, false)">{{ t('common.apply') }}</button>
       <DropdownMenuRoot :open="menu === item.name" @update:open="menu = $event ? item.name : undefined">
-        <DropdownMenuTrigger class="toolbar-button more" :disabled="!!pending" :aria-label="item.name + ' ' + t('common.moreActions')">
+        <DropdownMenuTrigger class="toolbar-button more" :disabled="!listReady" :aria-label="item.name + ' ' + t('common.moreActions')">
           <Ellipsis :size="20" />
         </DropdownMenuTrigger>
         <DropdownMenuPortal>
@@ -252,7 +266,7 @@ async function change() {
             <footer>
               <DialogClose class="toolbar-button">{{ t(sections.length ? 'common.cancel' : 'common.close') }}</DialogClose>
               <button v-if="sections.length && panel === 'preview'" class="primary-button" @click="apply">{{ t('common.apply') }}</button>
-              <button v-else-if="sections.length" class="primary-button" :disabled="!!pending" @click="change">{{ t('backup.overwrite') }}</button>
+              <button v-else-if="sections.length" class="primary-button" :disabled="!canSubmit" @click="change">{{ t('backup.overwrite') }}</button>
             </footer>
           </template>
           <form v-else @submit.prevent="change">
@@ -287,6 +301,7 @@ h4 { font-weight: 650; line-height: 1.4; }
 .more { margin-right: -10px; }
 .saved + .saved { border-top: 1px solid var(--border); }
 .meta { flex: 1; min-width: 0; }
+.name, .feedback, h2 { white-space: pre-wrap; }
 .name { font-size: 16px; line-height: 1.4; overflow-wrap: anywhere; }
 .meta time { display: block; margin-top: 3px; color: var(--muted); font-size: 13px; }
 .more[data-state=open] { background: var(--soft); color: var(--accent); }

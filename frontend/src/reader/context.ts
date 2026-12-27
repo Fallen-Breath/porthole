@@ -66,11 +66,11 @@ export function restoreBookmark(page: DiffPage, saved?: DiffBookmark) {
   if (!saved) return { changed: false }
   const changed = !sameSides(saved, page.content)
   const position = changed && saved.position ? { ...saved.position, side: undefined } : saved.position
-  const shown = hasContext(page.content) && (saved.shown === 'all' || contextSide(saved).id === contextSide(page.content).id)
+  const shown = saved.shown === 'all' || contextSide(saved).id === contextSide(page.content).id
     ? saved.shown : undefined
   page.position = position
   if (page.context) page.context = restoreContext(page.context.lines, shown)
-  const missing = shown && !page.context ? { ...saved, position } : undefined
+  const missing = shown && !page.context && hasContext(page.content) ? { ...saved, position } : undefined
   return { changed, missing }
 }
 

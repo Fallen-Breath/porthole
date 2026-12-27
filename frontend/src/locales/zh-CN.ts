@@ -105,6 +105,8 @@ export default {
     local: '本地备份',
     server: '服务器备份',
     saveCurrent: '保存当前设置',
+    refreshList: '刷新列表',
+    stale: '{reason}，列表可能已过期',
     empty: '暂无备份',
     name: '备份名称',
     title: {
