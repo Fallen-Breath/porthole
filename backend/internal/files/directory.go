@@ -268,10 +268,6 @@ func fileError(err error) string {
 		return "changed"
 	case errors.Is(err, ErrTooLarge):
 		return "tooLarge"
-	case errors.Is(err, errBinary):
-		return "binary"
-	case errors.Is(err, errEncoding):
-		return "encoding"
 	default:
 		return "readFailed"
 	}

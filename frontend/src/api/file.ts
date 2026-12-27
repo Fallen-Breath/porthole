@@ -1,35 +1,52 @@
-import { fileErrors, type DirectoryRequest } from './directory'
+import { fileErrors, type DirectoryRequest } from './directory.ts'
+
+export const textEncodings = ['utf-8', 'utf-16le', 'utf-16be', 'gbk', 'gb18030'] as const
+export type TextEncoding = (typeof textEncodings)[number]
+
+export function isTextEncoding(value: unknown): value is TextEncoding {
+  return textEncodings.some(encoding => encoding === value)
+}
 
 export interface FileMetadata {
   modified: number // Unix milliseconds
-  size: number
+  size: number // Original byte length, including any BOM
 }
 
-export interface FileContent extends FileMetadata {
+interface FileResponse extends FileMetadata {
   text: string
+  encoding: TextEncoding
+  bom: boolean
+  hadReplacement: boolean
+  suspect?: boolean
+}
+
+export interface FileContent extends FileResponse {
   etag: string
+  manual: boolean
 }
 
 export interface UnsupportedFile extends FileMetadata {
-  error: 'binary' | 'encoding' | 'tooLarge'
+  error: 'binary' | 'tooLarge'
 }
 
 const readErrors = [...fileErrors, 'changed'] as const
 export type FileReadError = (typeof readErrors)[number]
 
 interface FileFailure {
-  error: FileReadError | UnsupportedFile['error']
-  size?: number
+  error: FileReadError
 }
 
 export async function readFile(
   { root, path }: Required<DirectoryRequest>,
   signal: AbortSignal,
-  etag?: string,
+  encoding?: TextEncoding,
+  cached?: FileContent,
 ): Promise<FileContent | UnsupportedFile | FileReadError | 'notModified' | 'unauthenticated' | 'unavailable' | 'connection'> {
   try {
+    // The weak tag describes the disk file, independently of how we decoded it.
+    const etag = (cached?.manual ? cached.encoding : undefined) === encoding ? cached?.etag : undefined
     const url = `/api/file?root=${encodeURIComponent(root)}&path=${encodeURIComponent(path)}`
-    const response = await fetch(url, {
+    const response = await fetch(encoding ? url + '&encoding=' + encoding : url, {
       headers: etag ? { 'If-None-Match': etag } : {},
       redirect: 'manual',
       cache: 'no-store',
@@ -37,25 +54,22 @@ export async function readFile(
     })
     if (response.status === 401) return 'unauthenticated'
     if (response.status === 304 && etag) return 'notModified'
-    const type = response.headers.get('Content-Type')
-    const modified = Number(response.headers.get('X-File-Modified') ?? NaN)
+    if (!response.headers.get('Content-Type')?.startsWith('application/json')) return 'unavailable'
     if (!response.ok) {
-      if (!type?.startsWith('application/json')) return 'unavailable'
-      const failure: FileFailure = await response.json()
-      const error = failure?.error
-      if (error === 'binary' || error === 'encoding' || error === 'tooLarge') {
-        if (failure.size === undefined || !Number.isInteger(modified)) return 'unavailable'
-        return { error, size: failure.size, modified }
+      const failure: FileFailure | UnsupportedFile = await response.json()
+      if (failure?.error === 'binary' || failure?.error === 'tooLarge') {
+        if (!Number.isSafeInteger(failure.size) || !Number.isInteger(failure.modified)) return 'unavailable'
+        return failure
       }
-      return readErrors.includes(error) ? error : 'unavailable'
+      return readErrors.includes(failure?.error) ? failure.error : 'unavailable'
     }
-    if (response.status !== 200 || !type?.startsWith('text/plain')) return 'unavailable'
-    const tag = response.headers.get('ETag')
-    if (!tag || !Number.isInteger(modified)) return 'unavailable'
-    const bytes = await response.arrayBuffer()
-    // Preserve even the leading BOM for the reader's encoding and position mapping.
-    const text = new TextDecoder('utf-8', { ignoreBOM: true }).decode(bytes)
-    return { text, etag: tag, modified, size: bytes.byteLength }
+    const file: FileResponse = await response.json()
+    const etagHeader = response.headers.get('ETag')
+    if (!etagHeader || typeof file?.text !== 'string' || !isTextEncoding(file.encoding) ||
+      (encoding && file.encoding !== encoding) || !Number.isSafeInteger(file.size) ||
+      !Number.isInteger(file.modified) || typeof file.bom !== 'boolean' ||
+      typeof file.hadReplacement !== 'boolean') return 'unavailable'
+    return { ...file, etag: etagHeader, manual: !!encoding }
   } catch (cause) {
     signal.throwIfAborted()
     if (cause instanceof URIError) return 'invalidPath'

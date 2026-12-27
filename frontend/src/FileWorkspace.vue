@@ -10,6 +10,7 @@ import { useI18n } from 'vue-i18n'
 
 import HistoryActions from './HistoryActions.vue'
 import type { DirectoryEntry } from './api/directory'
+import type { TextEncoding } from './api/file'
 import type { Repository } from './api/git'
 import { onLoginDismissed, session } from './auth/session'
 import DirectoryList from './files/DirectoryList.vue'
@@ -718,6 +719,23 @@ function expandContext(pane: Pane, page: DiffPage, range: Expansion) {
   pane.open({ from: 'context', page, range, ...diffTarget(page), failed: git.readFailed })
 }
 
+function reopenWithEncoding(pane: Pane, encoding?: TextEncoding) {
+  const file = pane.group.active?.source
+  function open(retrying = false) {
+    if (!file || file.scope || file.version || file !== pane.group.active?.source) return
+    cancelArrival()
+    // Both panes write the same temporary choice. A slower earlier
+    // selection must not replace the user's last choice for this path.
+    const peer = other(pane)
+    const pending = peer.pending
+    if (pending?.from === 'encoding' && pending.encoding !== encoding && tabKey(pending) === tabKey(file)) {
+      peer.cancelOpening()
+    }
+    pane.open({ from: 'encoding', page: file, path: file.path, root: file.root, encoding, retrying, retry: () => open(true) })
+  }
+  open()
+}
+
 function toggleWhitespace(pane: Pane, page: DiffPage) {
   pane.open({ from: 'whitespace', page, ...diffTarget(page), failed: git.readFailed })
 }
@@ -892,7 +910,7 @@ onMounted(() => {
   else if (file) {
     const pane = current.value
     pane.open({
-      path: file.path, from: 'navigation',
+      path: file.path, from: 'navigation', encoding: file.encoding,
       opened() {
         props.recent.recordOpen(file.path)
         showFile({ link: { ...file, pane: pane.index } })
@@ -989,6 +1007,7 @@ function followButton(event: MouseEvent, selector: string) {
                              @open="(page, choice) => openSource(pane, page, choice)"
                              @review="(page, entry) => reviewChange(pane, page, entry)"
                              @refresh="refreshTab"
+                             @encoding="reopenWithEncoding(pane, $event)"
                              @expand="(file, range) => expandContext(pane, file, range)"
                              @toggle-whitespace="toggleWhitespace(pane, $event)"
                              @activate="activate(pane)" @select="selectTab(pane, $event)"

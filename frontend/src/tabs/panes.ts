@@ -1,13 +1,14 @@
 import { computed, onScopeDispose, proxyRefs, shallowRef, useId, watch, type Ref } from 'vue'
 import { useI18n } from 'vue-i18n'
 
-import { readFile } from '../api/file'
+import { readFile, type TextEncoding } from '../api/file'
 import { readBlob, readDiff, readIndex } from '../api/git'
 import { onLoginDismissed, session } from '../auth/session'
 import type { Location } from '../files/directory'
 import { newReview, type ReviewFilter } from '../git/reviewOrder'
 import { useNotices } from '../notices'
 import { preference } from '../preferences'
+import { encodingFor, rememberEncoding } from '../preferences/encodings'
 import { contextSide, fillContext, refreshDiff, restoreBookmark, sameSides, updateOriginal } from '../reader/context'
 import {
   fileError, ignoreWhitespace, tabLabel, type DiffBookmark, type DiffPage, type DiffTarget, type Expansion,
@@ -25,7 +26,8 @@ type OpenFile = Pick<Source, 'path' | 'root' | 'scope' | 'item'> & { version?: n
   | { from: 'files' | 'recent' | 'search' | 'tab' } & OpenAction
   | { from: 'conflict' | 'diff'; location: Location } & OpenAction
   | { from: 'resume' }
-  | { from: 'navigation'; tab?: symbol; opened: () => void }
+  | { from: 'navigation'; tab?: symbol; encoding?: TextEncoding; opened: () => void }
+  | { from: 'encoding'; page: Source; encoding?: TextEncoding; retry: () => void }
 )
 
 type Restore = { from: 'resume' } | { from: 'navigation' | 'tab'; retrying?: boolean } & OpenAction
@@ -108,14 +110,15 @@ export function useReadingPanes(
     function open(request: OpenFile | OpenOriginal | OpenDiff) {
       const current = pending.value
       const key = tabKey(request)
-      if (current?.from === request.from && tabKey(current) === key && current.version?.blob === request.version?.blob) {
+      if (request.from !== 'encoding' && current?.from === request.from &&
+        tabKey(current) === key && current.version?.blob === request.version?.blob) {
         // A later choice changes the destination and retry, not the bytes in flight.
         Object.assign(current, request)
         return
       }
       cancel()
       // Use what is already in the pane before entering the authenticated read loop.
-      if (request.from === 'navigation' || (request.version?.commit && request.from === 'diff')) {
+      if ((request.from === 'navigation' && !('encoding' in request)) || (request.version?.commit && request.from === 'diff')) {
         const tab = group.find(key, 'tab' in request ? request.tab : undefined)
         if (tab?.source.content) {
           if (request.scope && tab.source.scope) return restoreDiff(request, tab.source, request.bookmark, tab)
@@ -357,16 +360,37 @@ export function useReadingPanes(
         const previous = tab && !tab.source.scope ? tab.source : undefined
         const cached = previous?.content
         const reuse = (from === 'files' || from === 'recent') && !previous?.changed
-        const etag = reuse && cached && 'etag' in cached ? cached.etag : undefined
-        const location = from === 'conflict' || from === 'diff' ? request.location : { root: request.root ?? root, path }
-        const result = await readFile(location, signal, etag)
+        const reusable = reuse && cached && 'etag' in cached ? cached : undefined
+        const accessPath = { root: request.root ?? root, path }
+        const location = from === 'conflict' || from === 'diff' ? request.location : accessPath
+        const encoding = from === 'encoding' ? request.encoding
+          : (from === 'navigation' && request.encoding) || encodingFor(accessPath)
+        const result = await readFile(location, signal, encoding, reusable)
         if (signal.aborted || pending.value !== request) return
         if (result === 'unauthenticated') return session.expire()
 
         pending.value = undefined
         const destination = group.find(key)?.source
         const content = result === 'notModified' ? cached! : result
+        if (from === 'encoding') {
+          const { page } = request
+          if (page !== group.active?.source) return
+          // Returning to Auto can intentionally restore the binary file view.
+          if (typeof content === 'string' || ('error' in content && content.error !== 'binary')) {
+            notices.show(noticeKey, {
+              path: readingPath(request), message: fileError(typeof content === 'string' ? content : content.error),
+              retry: request.retry, resolved: () => page !== group.active?.source,
+            })
+            return
+          }
+          rememberEncoding(location, encoding)
+          page.content = content
+          page.changed = false
+          page.refreshError = undefined
+          return
+        }
         if (typeof content !== 'string') {
+          if (from === 'navigation' && request.encoding && 'text' in content) rememberEncoding(location, request.encoding)
           if (from === 'resume') return group.restore({ root: request.root, path, content })
           const position = 'error' in content || destination?.scope ? undefined : destination?.position
           group.show({ content, root: request.root, path, item: request.item, position })

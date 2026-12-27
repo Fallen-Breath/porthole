@@ -40,14 +40,19 @@ type contentFile struct {
 }
 
 type contentLine struct {
-	Line          int         `json:"line"`
-	Column        int         `json:"column,omitzero"`
-	Length        int         `json:"length"`
-	Matches       int         `json:"matches,omitzero"`
-	Preview       string      `json:"preview"`
-	PreviewColumn int         `json:"previewColumn"`
-	ClippedEnd    bool        `json:"clippedEnd,omitzero"`
-	Highlights    []highlight `json:"highlights"`
+	Line          int           `json:"line"`
+	FirstMatch    *contentMatch `json:"firstMatch,omitzero"`
+	Matches       int           `json:"matches,omitzero"`
+	Preview       string        `json:"preview"`
+	PreviewColumn int           `json:"previewColumn"`
+	ClippedEnd    bool          `json:"clippedEnd,omitzero"`
+	Highlights    []highlight   `json:"highlights"`
+}
+
+type contentMatch struct {
+	Column        int    `json:"column"`
+	Length        int    `json:"length"`
+	FirstNonASCII string `json:"firstNonAscii,omitzero"`
 }
 
 type contentSearchEnd struct {

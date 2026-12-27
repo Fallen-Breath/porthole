@@ -11,6 +11,7 @@ import (
 	"testing"
 
 	"github.com/Fallen-Breath/porthole/backend/internal/files"
+	"github.com/Fallen-Breath/porthole/backend/internal/reading"
 )
 
 func request(handler http.HandlerFunc, root, path, version string) *httptest.ResponseRecorder {
@@ -22,6 +23,17 @@ func request(handler http.HandlerFunc, root, path, version string) *httptest.Res
 	w := httptest.NewRecorder()
 	handler(w, r)
 	return w
+}
+
+func sourceText(t *testing.T, w *httptest.ResponseRecorder) string {
+	t.Helper()
+	var file struct {
+		Text string `json:"text"`
+	}
+	if err := json.Unmarshal(w.Body.Bytes(), &file); err != nil {
+		t.Fatal(err)
+	}
+	return file.Text
 }
 
 func checkFailure(t *testing.T, w *httptest.ResponseRecorder, want string) {
@@ -98,8 +110,8 @@ func TestRootThroughSymlink(t *testing.T) {
 	first.checkEntry(t, "child", "directory", false, "")
 	list(t, first.Root, "").checkEntry(t, "child", "directory", false, "")
 	for _, path := range []string{root, first.Root} {
-		w := request(files.ReadFile, path, "marker", "")
-		if w.Code != http.StatusOK || w.Body.String() != "target" {
+		w := request(reading.ReadFile, path, "marker", "")
+		if w.Code != http.StatusOK || sourceText(t, w) != "target" {
 			t.Fatalf("reading under %q returned HTTP %d, body=%q", path, w.Code, w.Body)
 		}
 	}
@@ -127,7 +139,7 @@ func TestDirectoryCycles(t *testing.T) {
 		list(t, root, name).checkEntry(t, "back", "", true, "cycle")
 	}
 	checkFailure(t, request(files.ListDirectory(""), root, "a/back", ""), "cycle")
-	checkFailure(t, request(files.ReadFile, root, "a/back/source", ""), "cycle")
+	checkFailure(t, request(reading.ReadFile, root, "a/back/source", ""), "cycle")
 	list(t, root+"/a/back", "").checkEntry(t, "a", "directory", true, "")
 }
 
@@ -158,10 +170,10 @@ func TestDirectoryEntries(t *testing.T) {
 	}
 	got.checkEntry(t, "broken", "", true, "notFound")
 	got.checkEntry(t, name, "file", false, "")
-	if w := request(files.ReadFile, root, name, ""); w.Code != http.StatusOK || w.Body.String() != "ok" {
+	if w := request(reading.ReadFile, root, name, ""); w.Code != http.StatusOK || sourceText(t, w) != "ok" {
 		t.Fatalf("reading %q returned HTTP %d, body=%q", name, w.Code, w.Body)
 	}
-	checkFailure(t, request(files.ReadFile, root, badName, ""), "invalidPath")
+	checkFailure(t, request(reading.ReadFile, root, badName, ""), "invalidPath")
 }
 
 func TestInvalidPaths(t *testing.T) {
@@ -169,7 +181,7 @@ func TestInvalidPaths(t *testing.T) {
 	writeFile(t, root+"/source", "ok")
 	for _, path := range []string{"/source", "./source", "../source"} {
 		t.Run(path, func(t *testing.T) {
-			checkFailure(t, request(files.ReadFile, root, path, ""), "invalidPath")
+			checkFailure(t, request(reading.ReadFile, root, path, ""), "invalidPath")
 		})
 	}
 	checkFailure(t, request(files.ListDirectory(""), root, ".", ""), "invalidPath")

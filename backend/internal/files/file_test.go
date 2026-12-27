@@ -12,6 +12,7 @@ import (
 	"golang.org/x/sys/unix"
 
 	"github.com/Fallen-Breath/porthole/backend/internal/files"
+	"github.com/Fallen-Breath/porthole/backend/internal/reading"
 )
 
 func TestReopenSource(t *testing.T) {
@@ -19,9 +20,9 @@ func TestReopenSource(t *testing.T) {
 	path := root + "/source"
 	read := func(previousTag, want string) string {
 		t.Helper()
-		w := request(files.ReadFile, root, "source", previousTag)
+		w := request(reading.ReadFile, root, "source", previousTag)
 		tag := w.Result().Header.Get("ETag")
-		if w.Code != http.StatusOK || w.Body.String() != want || tag == "" || tag == previousTag {
+		if w.Code != http.StatusOK || sourceText(t, w) != want || tag == "" || tag == previousTag {
 			t.Fatalf("got HTTP %d, body=%q, ETag=%q, want %q with a tag different from %q", w.Code, w.Body, tag, want, previousTag)
 		}
 
@@ -37,7 +38,7 @@ func TestReopenSource(t *testing.T) {
 
 	writeFile(t, path, "first")
 	tag := read("", "first")
-	w := request(files.ReadFile, root, "source", tag)
+	w := request(reading.ReadFile, root, "source", tag)
 	if w.Code != http.StatusNotModified || w.Body.Len() != 0 {
 		t.Fatalf("unchanged source returned HTTP %d, body=%q", w.Code, w.Body)
 	}
@@ -64,11 +65,11 @@ func TestReopenSource(t *testing.T) {
 	if err := os.Remove(path); err != nil {
 		t.Fatal(err)
 	}
-	checkFailure(t, request(files.ReadFile, root, "source", tag), "notFound")
+	checkFailure(t, request(reading.ReadFile, root, "source", tag), "notFound")
 	if err := os.Mkdir(path, 0700); err != nil {
 		t.Fatal(err)
 	}
-	if w := request(files.ReadFile, root, "source", tag); w.Code < 400 {
+	if w := request(reading.ReadFile, root, "source", tag); w.Code < 400 {
 		t.Fatalf("source replaced with a directory returned HTTP %d", w.Code)
 	}
 }
@@ -121,8 +122,8 @@ func TestDownloadOriginal(t *testing.T) {
 	download(name, "<svg/>")
 	download("index.html", "<html></html>")
 
-	w := request(files.ReadFile, root, name, "")
-	if w.Code != http.StatusOK || w.Body.String() != "<svg/>" {
+	w := request(reading.ReadFile, root, name, "")
+	if w.Code != http.StatusOK || sourceText(t, w) != "<svg/>" {
 		t.Fatalf("reading %q returned HTTP %d, body=%q", name, w.Code, w.Body)
 	}
 	const raw = "\x00\xff\r\n"
@@ -138,7 +139,7 @@ func TestRejectFIFOWithoutWriter(t *testing.T) {
 	if err := unix.Mkfifo(root+"/pipe", 0600); err != nil {
 		t.Fatal(err)
 	}
-	for name, handler := range map[string]http.HandlerFunc{"read": files.ReadFile, "download": files.Download} {
+	for name, handler := range map[string]http.HandlerFunc{"read": reading.ReadFile, "download": files.Download} {
 		t.Run(name, func(t *testing.T) {
 			done := make(chan int, 1)
 			go func() {

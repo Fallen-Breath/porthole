@@ -1,20 +1,22 @@
 <script setup lang="ts">
-import { WrapText } from '@lucide/vue'
+import { ChevronDown, TriangleAlert, WrapText } from '@lucide/vue'
 import { DialogClose, DialogTitle } from 'reka-ui'
 import { computed, nextTick, ref, useTemplateRef } from 'vue'
 import { useI18n } from 'vue-i18n'
 
 import { displayPath } from '../files/directory'
 import { fileIcon } from '../files/display'
+import EncodingButton from './EncodingButton.vue'
 import LanguageButton from './LanguageButton.vue'
 import ReaderTool from './ReaderTool.vue'
 import type SourceView from './SourceView.vue'
-import { wrap } from './reader'
+import { wrap, type EncodingControl } from './reader'
 
 const props = defineProps<{
   wide: boolean
   reader: InstanceType<typeof SourceView>
   name: string
+  encoding?: EncodingControl
 }>()
 const { t } = useI18n()
 const lineInput = useTemplateRef('lineInput')
@@ -95,7 +97,15 @@ function afterJump(event: Event) {
   </div>
   <span class="format">
     <LanguageButton :wide :mode="reader.mode" />
-    <span>{{ reader.encoding }}</span>
+    <EncodingButton v-if="encoding" :control="encoding" :wide>
+      <button class="toolbar-button encoding" :title="encoding.warning || t('reader.encoding.reopen')"
+              :aria-label="t('reader.info.encoding') + ' ' + reader.encoding" :aria-description="encoding.warning"
+              :disabled="encoding.busy">
+        <TriangleAlert v-if="encoding.warning" class="text-(--warning)" :size="15" aria-hidden="true" />
+        {{ reader.encoding }}<ChevronDown :size="13" />
+      </button>
+    </EncodingButton>
+    <span v-else>{{ reader.encoding }}</span>
     <span v-if="reader.lineEnding">{{ reader.lineEnding }}</span>
   </span>
   <button class="toolbar-button" :aria-pressed="wrap" :title="t('reader.wrap')"
@@ -147,14 +157,21 @@ function afterJump(event: Event) {
 }
 
 .format {
+  /* Share extra room between the labels and their spacing as the bar grows. */
+  --spacing: clamp(4px, (100cqi - 610px) / 8, 16px);
   display: none;
-  flex-wrap: wrap;
+  min-width: 0;
   align-items: center;
-  gap: 4px 12px;
-  margin: 0 16px;
+  gap: min(12px, var(--spacing));
+  margin-inline: var(--spacing);
+  white-space: nowrap;
 }
 
+.encoding { flex: none; font-size: 13px; color: var(--accent); gap: 4px; }
+
 @container (min-width: 610px) {
+  /* Let the language name shorten before it crowds out the jump button. */
+  .position-space { flex-basis: 8em; }
   .format { display: flex; }
 }
 

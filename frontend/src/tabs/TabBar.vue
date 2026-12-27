@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { X } from '@lucide/vue'
+import { TriangleAlert, X } from '@lucide/vue'
 import { computed, nextTick, onMounted, onUnmounted, ref, useTemplateRef, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
 
@@ -9,7 +9,9 @@ import { scrollHorizontally } from '../scroll'
 import TabIcon from './TabIcon.vue'
 import type { ReadingTab } from './tabs'
 
-const props = defineProps<{ root: string; tabs: ReadingTab[]; otherTabs: ReadingTab[]; active: ReadingTab }>()
+const props = defineProps<{
+  root: string; tabs: ReadingTab[]; otherTabs: ReadingTab[]; active: ReadingTab; activeWarning?: string
+}>()
 const emit = defineEmits<{
   select: [tab: ReadingTab]
   close: [tab: ReadingTab]
@@ -40,10 +42,11 @@ const labels = computed(() => {
     const directory = depth ? parts.slice(-1 - depth, -1).join('/') || '.' : ''
     const scope = tabLabel(tab.source, t)
     const change = pausedChange(tab.source, t)
+    const warning = tab === props.active ? props.activeWarning : undefined
     const missing = !tab.source.scope && tab.source.refreshError === 'notFound'
     return {
-      tab, missing, name: displayPath(parts.at(-1)!), scope, change, directory: displayPath(directory),
-      path: [displayPath(path), scope, tab.source.paused && t('reader.paused'), change].filter(Boolean).join(' '),
+      tab, missing, name: displayPath(parts.at(-1)!), scope, change, warning, directory: displayPath(directory),
+      path: [displayPath(path), scope, tab.source.paused && t('reader.paused'), change, warning].filter(Boolean).join(' '),
     }
   })
 })
@@ -135,7 +138,7 @@ function drop(event: DragEvent) {
 <template>
   <nav ref="bar" class="tab-bar" :aria-label="t('tabs.title')" @wheel="scrollHorizontally"
        @dragover="dragOver" @drop="drop" @dragend="endDrag">
-    <div v-for="({ tab, name, directory, scope, change, path, missing }, index) in labels" :key="tab.id"
+    <div v-for="({ tab, name, directory, scope, change, warning, path, missing }, index) in labels" :key="tab.id"
          class="tab" :class="{ active: tab === active, before: insertion === index, after: insertion === index + 1 }"
          @mousedown.right.prevent @contextmenu.prevent="emit('menu', tab, $event)" @keydown="keydown($event, index)">
       <button class="select" :aria-current="tab === active || undefined" :tabindex="tab === active ? 0 : -1"
@@ -146,6 +149,7 @@ function drop(event: DragEvent) {
         <span>
           <span class="name">
             <bdi :class="{ 'line-through': missing }">{{ name }}</bdi>
+            <TriangleAlert v-if="warning" class="text-(--warning)" :size="15" aria-hidden="true" />
             <svg v-if="tab.source.paused" width="16" height="16" aria-hidden="true">
               <path d="M2 4v8 M7 4v8" stroke="var(--muted)" stroke-width="2" stroke-linecap="round" />
               <circle v-if="change" cx="13.5" cy="3.5" r="2.5" fill="var(--warning)" />

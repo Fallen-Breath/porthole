@@ -7,6 +7,7 @@ import { computed, nextTick, ref, useTemplateRef } from 'vue'
 import { useI18n } from 'vue-i18n'
 
 import type { DirectoryEntry } from '../api/directory'
+import type { TextEncoding } from '../api/file'
 import { copyText } from '../clipboard'
 import { fileLink } from '../router/links'
 import { absolutePath, displayPath, isFolder, missingLinkTarget, type Location } from './directory'
@@ -23,6 +24,7 @@ const props = defineProps<{
   mark?: { kind: string; label: string }
   location: Location
   position?: { line: number; column: number }
+  encoding?: TextEncoding
   size?: number
 }>()
 const emit = defineEmits<{ close: []; split: [] }>()
@@ -41,7 +43,7 @@ const paths = [
   { kind: 'relative', icon: FolderTree, value: props.location.path },
 ]
 if (props.item?.link?.target) paths.push({ kind: 'target', icon: FileSymlink, value: props.item.link.target })
-const url = computed(() => props.version?.diffLink ?? (diskFile.value ? fileLink(props.location) : ''))
+const url = computed(() => props.version?.diffLink ?? (diskFile.value ? fileLink(props.location, undefined, props.encoding) : ''))
 const copies = computed(() => {
   const items = paths.map(item => ({ ...item, preview: displayPath(item.value) }))
   if (props.version?.diffLink) {
@@ -54,7 +56,7 @@ const copies = computed(() => {
     items.push({
       kind: 'positionLink',
       icon: MapPin,
-      value: fileLink(props.location, props.position),
+      value: fileLink(props.location, props.position, props.encoding),
       preview: t('reader.position', props.position),
     })
   }

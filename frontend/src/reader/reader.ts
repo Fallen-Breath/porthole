@@ -1,5 +1,6 @@
+import type { ContentLine } from '../api/contentSearch'
 import type { DirectoryEntry } from '../api/directory'
-import type { FileContent, FileReadError, UnsupportedFile } from '../api/file'
+import type { FileContent, FileReadError, TextEncoding, UnsupportedFile } from '../api/file'
 import type { Comparison, DiffScope, DiffSide, GitReadError } from '../api/git'
 import { absolutePath, relativePath } from '../files/directory'
 import type { ReviewFilter, ReviewOrder } from '../git/reviewOrder'
@@ -32,7 +33,20 @@ function numberPreference(key: string, initial: number, min: number, max: number
   return Object.assign(value, { min, max, step })
 }
 
-export type SourcePosition = { line: number; column: number; length?: number }
+export type SourcePosition = { line: number; column: number } | Pick<ContentLine, 'line' | 'firstMatch'>
+
+export interface EncodingControl {
+  name: string
+  file?: FileContent
+  warning?: string
+  paused?: boolean
+  busy: boolean
+  select: (encoding?: TextEncoding) => void
+}
+
+export function encodingLabel(file: Pick<FileContent, 'encoding' | 'bom'>) {
+  return file.encoding.toUpperCase() + (file.bom ? ' BOM' : '')
+}
 
 export interface ReadingTarget {
   position?: SourcePosition | ViewPosition
@@ -130,7 +144,7 @@ export function refreshLabel(page: ReadingPage) {
 }
 
 export function canPause(page: ReadingPage) {
-  return page.scope ? !!page.content?.version : !page.version?.commit && !!page.content && 'text' in page.content
+  return page.scope ? !!page.content?.version : !page.version?.commit && !!page.content && ('text' in page.content || !!page.paused)
 }
 
 export function refreshKind(page: ReadingPage): RefreshKind {
@@ -192,7 +206,6 @@ export function fileError(error: ReadError) {
     case 'changed': return 'reader.error.changed'
     case 'tooLarge': return 'reader.error.tooLarge'
     case 'binary': return 'reader.error.binary'
-    case 'encoding': return 'reader.error.encoding'
     case 'invalidPath': return 'reader.error.notFile'
     case 'notFound': return 'reader.error.notFound'
     default: return 'files.error.' + error

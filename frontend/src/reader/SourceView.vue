@@ -2,18 +2,19 @@
 import { computed, onBeforeUnmount, reactive, ref, useTemplateRef, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
 
+import type { TextEncoding } from '../api/file'
 import { useNotices } from '../notices'
 import { associations, temporaryLanguages } from '../preferences/associations'
 import SourceEditor from './SourceEditor.vue'
 import { restorePosition, sourceDocument, type ViewPosition } from './editor'
-import { wrap, type ReadingTarget, type Source } from './reader'
+import { encodingLabel, wrap, type ReadingTarget, type Source } from './reader'
 import { languageMode } from './syntax'
 
 const props = defineProps<{
   tabId: symbol
   fullPath: string
   source: Source
-  file: { text: string }
+  file: { text: string; encoding?: TextEncoding; bom?: boolean; manual?: boolean }
   target?: ReadingTarget
 }>()
 const emit = defineEmits<{ jump: [before: ViewPosition, after: ViewPosition] }>()
@@ -23,7 +24,9 @@ const editor = useTemplateRef('editor')
 const cursor = reactive({ line: 1, column: 1 })
 const selected = ref(0)
 const text = computed(() => props.file.text)
-const content = computed(() => sourceDocument(text.value))
+const encoding = computed(() => props.file.encoding)
+const manual = computed(() => props.file.manual)
+const content = computed(() => sourceDocument(text.value, encoding.value, manual.value))
 const mode = computed(() => languageMode(
   props.fullPath, content.value.doc.line(1).text, associations.value, temporaryLanguages.value,
 ))
@@ -33,8 +36,10 @@ const lineEnding = computed(() => {
   return newline === 'mixed' ? t('reader.info.mixed') : newline
 })
 const saved = props.source.position
-const viewport = saved && 'top' in saved ? saved : undefined
-const initial = saved && !('top' in saved) ? restorePosition(saved, content.value) : undefined
+const snapshot = saved && !('top' in saved) ? saved : undefined
+const redecoded = snapshot && snapshot.manualEncoding !== content.value.manualEncoding && snapshot.text !== text.value
+const viewport = saved && 'top' in saved ? saved : redecoded ? snapshot.viewport : undefined
+const initial = !redecoded && snapshot ? restorePosition(snapshot, content.value) : undefined
 props.source.position = undefined
 
 watch(content, document => {
@@ -61,7 +66,7 @@ defineExpose({
   tabId: props.tabId,
   path: props.source.path,
   cursor, selected, mode, lineEnding,
-  encoding: computed(() => content.value.encoding),
+  encoding: computed(() => encodingLabel({ encoding: content.value.encoding, bom: props.file.bom ?? text.value.startsWith('\uFEFF') })),
   lineCount: computed(() => content.value.doc.lines),
   jump,
   focus: () => editor.value?.focus(),

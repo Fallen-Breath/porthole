@@ -11,13 +11,11 @@ import (
 	"strconv"
 	"strings"
 
-	"github.com/Fallen-Breath/porthole/backend/internal/logging"
 	"github.com/Fallen-Breath/porthole/backend/internal/response"
 )
 
 type fileFailure struct {
 	Root  string `json:"root,omitzero"`
-	Size  int64  `json:"size,omitzero"`
 	Error string `json:"error"`
 }
 
@@ -61,44 +59,17 @@ func listDirectory(w http.ResponseWriter, r *http.Request, defaultDirectory stri
 	response.WriteJSON(w, r, http.StatusOK, listing)
 }
 
-func openRequestedFile(r *http.Request) (*RegularFile, error) {
+func OpenRequestedFile(r *http.Request) (*RegularFile, url.Values, error) {
 	query, err := url.ParseQuery(r.URL.RawQuery)
 	if err != nil || len(query["root"]) != 1 || len(query["path"]) != 1 {
-		return nil, errInvalidPath
+		return nil, nil, errInvalidPath
 	}
-	return OpenRegularFile(r.Context(), query.Get("root"), query.Get("path"))
-}
-
-func ReadFile(w http.ResponseWriter, r *http.Request) {
-	file, err := openRequestedFile(r)
-	if err != nil {
-		writeFileError(w, r, err, fileFailure{})
-		return
-	}
-	defer file.Close()
-
-	tag := file.WeakETag()
-	unchanged := r.Header.Get("If-None-Match") == tag
-	logging.Trace("File version checked", "path", file.Name(), "size", file.metadata.size, "unchanged", unchanged)
-	if unchanged {
-		w.Header().Set("ETag", tag)
-		w.Header().Add("Vary", "Accept-Encoding")
-		w.WriteHeader(http.StatusNotModified)
-		return
-	}
-	data, err := file.readSource(r.Context())
-	w.Header().Set("X-File-Modified", strconv.FormatInt(file.ModifiedMillis(), 10))
-	if err != nil {
-		writeFileError(w, r, err, fileFailure{Size: file.metadata.size})
-		return
-	}
-	w.Header().Set("ETag", tag)
-	w.Header().Set("Content-Type", "text/plain; charset=utf-8")
-	response.WriteBytes(w, r, data)
+	file, err := OpenRegularFile(r.Context(), query.Get("root"), query.Get("path"))
+	return file, query, err
 }
 
 func Download(w http.ResponseWriter, r *http.Request) {
-	file, err := openRequestedFile(r)
+	file, _, err := OpenRequestedFile(r)
 	if err != nil {
 		writeFileError(w, r, err, fileFailure{})
 		return
@@ -144,7 +115,7 @@ func writeFileError(w http.ResponseWriter, r *http.Request, err error, failure f
 		status = http.StatusConflict
 	case "changed":
 		status = http.StatusPreconditionFailed
-	case "tooLarge", "binary", "encoding":
+	case "tooLarge":
 		status = http.StatusUnprocessableEntity
 	default:
 		if r.Context().Err() == nil {

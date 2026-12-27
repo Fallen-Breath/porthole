@@ -1,7 +1,6 @@
 package files
 
 import (
-	"bytes"
 	"context"
 	"crypto/sha256"
 	"errors"
@@ -9,15 +8,12 @@ import (
 	"io"
 	"os"
 	"time"
-	"unicode/utf8"
 
 	"golang.org/x/sys/unix"
 )
 
 var (
 	ErrChanged  = errors.New("file changed")
-	errBinary   = errors.New("binary file")
-	errEncoding = errors.New("invalid UTF-8")
 	ErrTooLarge = errors.New("file too large")
 )
 
@@ -133,25 +129,7 @@ func (f *RegularFile) CheckRange(start, end int64, digest string) error {
 	return nil
 }
 
-func (f *RegularFile) readSource(ctx context.Context) ([]byte, error) {
-	const maxSourceSize = 1 << 20
-	if f.metadata.size > maxSourceSize {
-		return nil, ErrTooLarge
-	}
-	data, err := f.readBytes(ctx)
-	if err != nil {
-		return nil, err
-	}
-	if bytes.IndexByte(data, 0) >= 0 {
-		return nil, errBinary
-	}
-	if !utf8.Valid(data) {
-		return nil, errEncoding
-	}
-	return data, nil
-}
-
-func (f *RegularFile) readBytes(ctx context.Context) ([]byte, error) {
+func (f *RegularFile) ReadBytes(ctx context.Context) ([]byte, error) {
 	if err := ctx.Err(); err != nil {
 		return nil, err
 	}

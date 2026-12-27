@@ -80,13 +80,28 @@ function navigate(target?: ReadingTarget) {
   const position = target.position
   if (position) {
     if ('top' in position) revisit(view, position)
-    else if (position.length !== undefined) jumpToMatch(view, position.line, position.column, position.length)
-    else if (!jump(position.line, position.column)) return target.arrived()
+    else if ('column' in position) {
+      if (!jump(position.line, position.column)) return target.arrived()
+    } else {
+      const match = position.firstMatch
+      const { encoding } = props.source
+      const nonAscii = (encoding === 'gbk' || encoding === 'gb18030') && match?.firstNonAscii
+      const column = !match || nonAscii === 'before' ? 1 : match.column
+      jumpToMatch(view, position.line, column, !match || nonAscii ? 0 : match.length)
+    }
   }
   target.arrived(viewPosition(view, props.source))
 }
 
-function refresh(source: typeof props.source) {
+function refresh(source: typeof props.source, previous: typeof props.source) {
+  // An automatic guess can change just because a comment was added.
+  // Keep normal edit mapping unless the decoding choice changed too.
+  if (source.manualEncoding !== previous.manualEncoding && source.text !== previous.text) {
+    const position = viewPosition(view, previous)
+    view.dispatch({ changes: { from: 0, to: view.state.doc.length, insert: source.doc }, selection: { anchor: 0 } })
+    revisit(view, position)
+    return
+  }
   if (!updateDocument(view, source.doc)) {
     // A change to line endings can affect the selection count without changing the editor document.
     emit('position', ...source.cursorPosition(view.state))

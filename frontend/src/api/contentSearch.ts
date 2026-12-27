@@ -11,12 +11,17 @@ export interface ContentSearchRequest extends SearchScope {
   regex?: boolean
 }
 
+export interface ContentMatch {
+  // One-based column and length in Unicode code points of the search text.
+  column: number
+  length: number
+  // Omitted when the line is ASCII through the end of the first match.
+  firstNonAscii?: 'before' | 'inside'
+}
+
 export interface ContentLine {
   line: number
-  // Original positions start at 1. Columns and the first match length count Unicode code points.
-  // Without a reliable first range only the line can be targeted.
-  column?: number
-  length: number
+  firstMatch?: ContentMatch
   // The number of ranges reported by ripgrep, absent for a line-only hit.
   matches?: number
   preview: string

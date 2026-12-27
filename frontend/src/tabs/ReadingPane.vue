@@ -2,6 +2,7 @@
 import { computed, nextTick, shallowRef, useTemplateRef, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
 
+import type { TextEncoding } from '../api/file'
 import type { Repository } from '../api/git'
 import { session } from '../auth/session'
 import FileActionPanel from '../files/FileActionPanel.vue'
@@ -17,7 +18,7 @@ import type { ViewPosition } from '../reader/editor'
 import { views } from '../reader/loadViews'
 import {
   fileError, pausedChange, tabLabel, tabPath, versionLabel, type DiffPage, type Expansion, type ReadingPage,
-  type ReadingTarget, type SourceChoice,
+  type EncodingControl, type ReadingTarget, type SourceChoice,
 } from '../reader/reader'
 import OpenFiles from './OpenFiles.vue'
 import TabActions from './TabActions.vue'
@@ -46,6 +47,7 @@ const emit = defineEmits<{
   locate: [path: string]
   resume: [file: ReadingPage]
   refresh: [tab: ReadingTab]
+  encoding: [choice?: TextEncoding]
   expand: [file: DiffPage, range: Expansion]
   toggleWhitespace: [page: DiffPage]
   review: [page: DiffPage, entry: DiffEntry]
@@ -59,6 +61,21 @@ const access = computed(() => props.gitAccess(page.value))
 const refreshing = computed(() => !!props.group.active?.refreshing)
 const file = computed(() => page.value?.scope ? undefined : page.value)
 const content = computed(() => file.value?.content)
+const encoding = computed<EncodingControl | undefined>(() => {
+  const current = file.value
+  const value = current?.content
+  if (!current || current.version || !value || !('modified' in value)) return
+  if ('error' in value && value.error !== 'binary') return
+  const decoded = 'text' in value ? value : undefined
+  return {
+    name: current.path.split('/').pop()!,
+    file: decoded,
+    warning: decoded?.hadReplacement ? t('reader.encoding.damaged') : decoded?.suspect ? t('reader.encoding.suspect') : undefined,
+    paused: current.paused,
+    busy: refreshing.value,
+    select: choice => emit('encoding', choice),
+  }
+})
 const diff = computed(() => page.value?.scope && page.value.content ? page.value : undefined)
 const refreshed = computed(() => !!props.group.active?.refreshConfirmation &&
   !refreshing.value && !file.value?.refreshError && !diff.value?.refreshError)
@@ -142,7 +159,7 @@ watch(() => props.group.tabs, tabs => {
                         @pin="group.togglePin" @move="group.move" @close="closeTab" />
           </OpenFiles>
           <TabBar ref="tabBar" :root="actualFolder" :tabs="group.tabs" :other-tabs="otherTabs" :active="group.active"
-                  :class="{ inactive: split && !current }" @select="selectTab"
+                  :active-warning="split ? encoding?.warning : undefined" :class="{ inactive: split && !current }" @select="selectTab"
                   @move="group.move" @close="closeTab" @menu="showMenu" />
         </template>
       </div>
@@ -162,7 +179,7 @@ watch(() => props.group.tabs, tabs => {
                  @open="choice => emit('open', diff!, choice)"
                  @expand="range => emit('expand', diff!, range)" />
       <UnsupportedView v-else-if="content && 'error' in content" :location="{ root: page.root ?? root, path: page.path }"
-                       :file="content" :target="target" />
+                       :file="content" :target="target" :wide :encoding />
       <component v-else-if="file && content && views" :is="views.SourceView" ref="reader"
                  :tab-id="group.active!.id" :full-path="fullPath" :source="file" :file="content" :target="target"
                  @jump="(before, after) => emit('jump', before, after)" />
@@ -180,9 +197,10 @@ watch(() => props.group.tabs, tabs => {
         </button>
       </div>
       <span v-else-if="page.paused" class="sr-only" role="status">{{ t('reader.paused') }} {{ pausedChange(page, t) }}</span>
+      <span v-if="encoding?.warning" class="sr-only" role="status">{{ encoding.warning }} {{ t('reader.encoding.reopen') }}</span>
 
       <Teleport v-if="current && tools" :to="tools">
-        <ReaderBar :root="root" :actual-folder="actualFolder" :source="page" :wide="wide" :position="activeReader?.cursor" :mode="mode"
+        <ReaderBar :root="root" :actual-folder="actualFolder" :source="page" :wide="wide" :position="activeReader?.cursor" :mode="mode" :encoding
                    :access="access" :refreshing="refreshing" :refreshed="refreshed"
                    @refresh="emit('refresh', group.active!)" @toggle-pause="page.paused = !page.paused"
                    @locate="emit('locate', $event)" @open="emit('open', diff!, $event)"
@@ -192,10 +210,12 @@ watch(() => props.group.tabs, tabs => {
                        @review="entry => emit('review', diff!, entry)" />
           </template>
           <template v-else-if="activeReader" #default="{ filename }">
-            <TextTools :wide="wide" :reader="activeReader" :name="filename" />
+            <TextTools :wide="wide" :reader="activeReader" :name="filename" :encoding />
           </template>
           <template v-if="activeReader" #info>
-            <dt>{{ t('reader.info.encoding') }}</dt><dd>{{ activeReader.encoding }}</dd>
+            <template v-if="!encoding">
+              <dt>{{ t('reader.info.encoding') }}</dt><dd>{{ activeReader.encoding }}</dd>
+            </template>
             <dt>{{ t('reader.info.lineEnding') }}</dt><dd>{{ activeReader.lineEnding || t('reader.info.noLineEnding') }}</dd>
             <dt>{{ t('reader.info.lineCount') }}</dt><dd>{{ activeReader.lineCount }}</dd>
           </template>

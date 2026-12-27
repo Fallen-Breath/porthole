@@ -130,11 +130,28 @@ func (msg *rgMessage) hit() (contentHit, bool) {
 	anchor := characterStart(text, first.Start)
 	anchorColumn := 1 + utf8.RuneCountInString(text[:anchor])
 	if len(spans) != 0 && anchor == first.Start && characterStart(text, first.End) == first.End {
-		line.Column = anchorColumn
-		line.Length = utf8.RuneCountInString(text[first.Start:first.End])
+		line.FirstMatch = &contentMatch{
+			Column:        anchorColumn,
+			Length:        utf8.RuneCountInString(text[first.Start:first.End]),
+			FirstNonASCII: firstNonASCII(text, first),
+		}
 	}
 	line.setPreview(text, anchor, anchorColumn, spans)
 	return contentHit{path: strings.TrimPrefix(data.Path.Text, "./"), line: line}, true
+}
+
+// The reader may decode the file differently. Check the original result,
+// including bytes before the clipped preview and invalid UTF-8 bytes.
+func firstNonASCII(text string, match rgRange) string {
+	for i := 0; i < match.End; i++ {
+		if text[i] >= utf8.RuneSelf {
+			if i < match.Start {
+				return "before"
+			}
+			return "inside"
+		}
+	}
+	return ""
 }
 
 func characterStart(text string, pos int) int {

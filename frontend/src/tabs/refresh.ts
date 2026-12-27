@@ -7,6 +7,7 @@ import { lastStatus, onLoginDismissed, session } from '../auth/session'
 import { foreground, reportConnectionFailure } from '../connection'
 import { pollGit } from '../git/refresh'
 import { autoRefreshEnabled } from '../preferences'
+import { encodingFor } from '../preferences/encodings'
 import { contextSide, refreshDiff, updateOriginal } from '../reader/context'
 import { canRefresh, isIndexPage, type DiffPage, type IndexPage, type ReadingPage, type Source } from '../reader/reader'
 import { waitForIdle, watchTarget } from '../updates'
@@ -50,12 +51,12 @@ function watchFile(root: string, pane: Pane, file: Source) {
       // the only evidence of an equal-length edit within one timestamp tick.
       if (event.type === 'changed') file.changed = true
       const cached = file.content
-      const tag = cached && 'etag' in cached ? cached.etag : undefined
+      const content = cached && 'etag' in cached ? cached : undefined
       let superseded = false
       const stop = watch(busy, () => { superseded = true }, { once: true })
       const result = await (file.paused
         ? checkDiskFile(target, signal)
-        : readFile(target, signal, file.changed ? undefined : tag)).finally(stop)
+        : readFile(target, signal, encodingFor(target), file.changed ? undefined : content)).finally(stop)
       if (signal.aborted) return
       if (result === 'unauthenticated') return session.expire()
       // The user read can itself be cancelled without leaving this tab.
@@ -68,8 +69,8 @@ function watchFile(root: string, pane: Pane, file: Source) {
         continue
       }
       if (typeof result === 'object' && 'url' in result) {
-        if (result.etag !== tag) file.changed = true
-        if (file.refreshError !== 'tooLarge' && file.refreshError !== 'binary' && file.refreshError !== 'encoding') {
+        if (content && result.etag !== content.etag) file.changed = true
+        if (file.refreshError !== 'tooLarge' && file.refreshError !== 'binary') {
           file.refreshError = undefined
         }
         return
@@ -220,7 +221,8 @@ export function useTabRefresh(
         if (signal.aborted) return
         if (error === 'unauthenticated') return session.expire()
       } else {
-        const result = await readFile({ root: page.root ?? root, path: page.path }, signal)
+        const location = { root: page.root ?? root, path: page.path }
+        const result = await readFile(location, signal, encodingFor(location))
         if (signal.aborted || tab.source !== page) return
         if (result === 'unauthenticated') return session.expire()
         applyFileRefresh(page, result)

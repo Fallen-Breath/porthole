@@ -1,7 +1,7 @@
 import { fileErrors, type DirectoryRequest } from './directory.ts'
-import type { FileMetadata } from './file'
+import type { FileMetadata, TextEncoding } from './file'
 
-export type TextEncoding = 'utf-8' | 'utf-16le' | 'utf-16be' | 'gbk' | 'gb18030'
+export type { TextEncoding } from './file'
 
 export interface SegmentRef {
   // Half-open range in the original file, including any BOM or CRLF.

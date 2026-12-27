@@ -24,6 +24,7 @@ type reader struct {
 
 func Register(mux *http.ServeMux) {
 	rd := &reader{admitted: make(chan struct{}, 16), running: make(chan struct{}, 2)}
+	mux.HandleFunc("GET /api/file", ReadFile)
 	mux.HandleFunc("POST /api/file/segment", rd.readSegment)
 	mux.HandleFunc("POST /api/file/locate", rd.locate)
 }

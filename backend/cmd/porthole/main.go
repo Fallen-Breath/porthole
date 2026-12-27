@@ -83,7 +83,6 @@ func run() error {
 	}
 	protected := http.NewServeMux()
 	protected.HandleFunc("GET /api/directory", files.ListDirectory(cfg.DefaultDirectory))
-	protected.HandleFunc("GET /api/file", files.ReadFile)
 	protected.HandleFunc("GET /api/download", files.Download)
 	reading.Register(protected)
 	search.Register(protected, cfg.RgBinary)

@@ -85,14 +85,19 @@ func files(t *testing.T, params map[string]any, matched int) []candidate {
 	return result.Files
 }
 
+type contentMatch struct {
+	Column        int    `json:"column"`
+	Length        int    `json:"length"`
+	FirstNonASCII string `json:"firstNonAscii"`
+}
+
 type hit struct {
-	Line          int         `json:"line"`
-	Column        int         `json:"column"`
-	Length        int         `json:"length"`
-	Matches       int         `json:"matches"`
-	Preview       string      `json:"preview"`
-	PreviewColumn int         `json:"previewColumn"`
-	Highlights    []highlight `json:"highlights"`
+	Line          int           `json:"line"`
+	FirstMatch    *contentMatch `json:"firstMatch"`
+	Matches       int           `json:"matches"`
+	Preview       string        `json:"preview"`
+	PreviewColumn int           `json:"previewColumn"`
+	Highlights    []highlight   `json:"highlights"`
 }
 
 func content(t *testing.T, params map[string]any) map[string][]hit {
@@ -273,11 +278,12 @@ func TestContentMatches(t *testing.T) {
 	}
 	line := got["example.txt"][0]
 	column := utf8.RuneCountInString(prefix) + 1
-	if line.Line != 3 || line.Matches != 2 || line.Column != column || line.Length != 5 {
-		t.Fatalf("want two matches on line 3 starting at column %d with length 5, got %+v", column, line)
+	want := contentMatch{Column: column, Length: 5, FirstNonASCII: "before"}
+	if line.Line != 3 || line.Matches != 2 || line.FirstMatch == nil || *line.FirstMatch != want {
+		t.Fatalf("want two matches on line 3 with first match %+v, got %+v", want, line.FirstMatch)
 	}
 	start := line.PreviewColumn - 1
-	if start <= 0 || start >= line.Column || !strings.HasPrefix(string([]rune(text)[start:]), line.Preview) {
+	if start <= 0 || start >= line.FirstMatch.Column || !strings.HasPrefix(string([]rune(text)[start:]), line.Preview) {
 		t.Fatalf("want a clipped preview aligned with the original, got column %d and %.80q", line.PreviewColumn, line.Preview)
 	}
 	units := utf16.Encode([]rune(line.Preview))

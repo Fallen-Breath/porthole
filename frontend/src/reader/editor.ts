@@ -5,6 +5,8 @@ import {
 import { BlockType, Decoration, EditorView, lineNumbers, ViewPlugin, type ViewUpdate } from '@codemirror/view'
 import { diffLines, type Change } from 'diff'
 
+import type { TextEncoding } from '../api/file'
+
 export function readOnly(current: () => EditorView) {
   return [
     EditorState.readOnly.of(true),
@@ -97,6 +99,7 @@ export function readingPosition(view: EditorView, source: ReturnType<typeof sour
   return {
     ...snapshot,
     text: source.text,
+    manualEncoding: source.manualEncoding,
     viewport: viewPosition(view, source, snapshot.firstVisible),
     folds: foldedRanges(view.state),
     center: readingCenter(view),
@@ -112,7 +115,7 @@ export function restorePosition(position: ReadingPosition | undefined, source: R
   if (!position || position.text === source.text) return position
 
   // Compare in CodeMirror's coordinates, without the BOM or extra CR in CRLF.
-  const before = position.text.replace(/^\uFEFF/, '').replaceAll('\r\n', '\n')
+  const before = position.text.replaceAll('\r\n', '\n')
   const mapped = mapReadingPosition(before, source.doc, position)
   if (!mapped) return { ...position, text: source.text }
   const { changes, ...next } = mapped
@@ -186,9 +189,9 @@ export function needsNarrowTabs(line: string) {
   return false
 }
 
-export function sourceDocument(text: string) {
-  const bom = text.startsWith('\uFEFF')
-  const source = bom ? text.slice(1) : text
+export function sourceDocument(text: string, encoding?: TextEncoding, manual = false) {
+  // Disk text is already decoded without its signature. Git originals still include it.
+  const source = !encoding && text.startsWith('\uFEFF') ? text.slice(1) : text
   const lines = source.split(/\r?\n/)
   const doc = Text.of(lines)
   const crlf = source.length - doc.length
@@ -232,7 +235,8 @@ export function sourceDocument(text: string) {
   }
 
   return {
-    text, doc, encoding: bom ? 'UTF-8 BOM' : 'UTF-8', newline, cursorPosition, copyText,
+    text: source, doc, encoding: encoding ?? 'utf-8', manualEncoding: manual ? encoding : undefined,
+    newline, cursorPosition, copyText,
     limitedTabs: lines.some(needsNarrowTabs),
   } as const
 }

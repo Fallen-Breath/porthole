@@ -71,6 +71,6 @@ func ReadWorktreeEntry(ctx context.Context, root, path string, maxBytes int64) (
 	if err := unix.Fstat(fd, &st); err != nil || metadataOf(&st) != before {
 		return 0, nil, ErrChanged
 	}
-	data, err := f.readBytes(ctx)
+	data, err := f.ReadBytes(ctx)
 	return mode, data, err
 }

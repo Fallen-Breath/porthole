@@ -12,7 +12,8 @@ function batch(line: number): ContentSearchBatch {
     files: [{
       path: '😀.txt',
       lines: [{
-        line, column: 1, length: 3, matches: 1, preview: 'abc', previewColumn: 1, highlights: [{ start: 0, end: 3 }],
+        line, firstMatch: { column: 1, length: 3 }, matches: 1,
+        preview: 'abc', previewColumn: 1, highlights: [{ start: 0, end: 3 }],
       }],
     }],
   }

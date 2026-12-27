@@ -79,7 +79,7 @@ function focusResults(event: KeyboardEvent) {
 
 function open(path: string, hit?: ContentLine) {
   const position = hit
-    ? { line: hit.line, column: hit.column ?? 1, length: hit.length }
+    ? { line: hit.line, firstMatch: hit.firstMatch }
     : fileTarget(props.search.input.query).position
   emit('open', { path, position })
 }

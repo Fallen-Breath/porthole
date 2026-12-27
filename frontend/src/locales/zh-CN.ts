@@ -614,6 +614,13 @@ export default {
 
   reader: {
     source: '源码',
+    encoding: {
+      reopen: '按编码重新打开',
+      choose: '选择编码',
+      paused: '将读取磁盘上的当前文件，此标签仍会暂停。',
+      damaged: '部分文字无法解码',
+      suspect: '文字可能有乱码',
+    },
     wrap: '自动折行',
     refresh: '刷新文件',
     pause: '暂停此标签',
@@ -656,8 +663,7 @@ export default {
       notFound: '文件不存在',
       changed: '读取时文件发生变化',
       tooLarge: '文件过大，无法预览',
-      binary: '无法预览二进制文件',
-      encoding: '暂不支持此编码',
+      binary: '可能是二进制文件',
       notFile: '无法作为文件打开',
       syntax: '语言模式加载失败',
     },

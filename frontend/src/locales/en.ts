@@ -614,6 +614,13 @@ export default {
 
   reader: {
     source: 'Source code',
+    encoding: {
+      reopen: 'Reopen with encoding',
+      choose: 'Choose encoding',
+      paused: 'This will load the current file from disk and keep this tab paused.',
+      damaged: 'Some text could not be decoded',
+      suspect: 'Text may be garbled',
+    },
     wrap: 'Word wrap',
     refresh: 'Refresh file',
     pause: 'Pause tab',
@@ -656,8 +663,7 @@ export default {
       notFound: 'File not found',
       changed: 'File changed while reading',
       tooLarge: 'File too large to preview',
-      binary: 'Cannot preview binary files',
-      encoding: 'Unsupported text encoding',
+      binary: 'This file may be binary',
       notFile: 'Cannot open as a file',
       syntax: 'Could not load language support',
     },

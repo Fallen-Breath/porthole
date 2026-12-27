@@ -7,9 +7,12 @@ import type { UnsupportedFile } from '../api/file'
 import type { Location } from '../files/directory'
 import { formatSize } from '../files/display'
 import { useDownload } from '../files/download'
-import { fileError, type ReadingTarget } from './reader'
+import EncodingButton from './EncodingButton.vue'
+import { fileError, type EncodingControl, type ReadingTarget } from './reader'
 
-const props = defineProps<{ location: Location; file: UnsupportedFile; target?: ReadingTarget }>()
+const props = defineProps<{
+  location: Location; file: UnsupportedFile; target?: ReadingTarget; wide: boolean; encoding?: EncodingControl
+}>()
 const { t } = useI18n()
 const { downloading, downloadLabel, failure } = useDownload(props.location)
 
@@ -21,6 +24,9 @@ watch(() => props.target, target => target?.arrived(), { immediate: true })
     <div class="m-auto">
       <FileExclamationPoint class="file-icon" :size="48" :stroke-width="1.5" />
       <p>{{ t(fileError(file.error)) }}</p>
+      <EncodingButton v-if="encoding" :wide :control="encoding">
+        <button class="toolbar-button mt-1.5" :disabled="encoding.busy">{{ t('reader.encoding.reopen') }}</button>
+      </EncodingButton>
       <button class="toolbar-button mt-1.5" :aria-busy="downloading" @click="downloading = !downloading">
         <LoaderCircle v-if="downloading" class="animate-spin" :size="17" />
         <Download v-else :size="17" />
