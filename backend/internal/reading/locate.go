@@ -28,7 +28,7 @@ func (req locateRequest) valid() bool {
 	}
 	switch req.Mode {
 	case "line":
-		return req.Encoding.valid() && req.Line > 0 && req.Column > 0
+		return (req.Encoding == "" || req.Encoding.valid()) && req.Line > 0 && req.Column > 0
 	case "start", "count":
 		return req.Base != nil && req.Encoding == "" && req.Line == 0 && req.Column == 0
 	}
@@ -41,8 +41,13 @@ func (req locateRequest) locate(ctx context.Context, rd *reader) (locateResult, 
 		return locateResult{}, err
 	}
 	defer file.Close()
-	enc := req.Encoding
-	if enc == "" {
+	var enc, bom textEncoding
+	if req.Mode == "line" {
+		enc, bom, err = fileEncoding(file, req.Encoding, req.Base)
+		if err != nil {
+			return locateResult{}, err
+		}
+	} else {
 		enc = req.Base.Encoding
 	}
 	key := indexKey{tag, enc}
@@ -67,7 +72,7 @@ func (req locateRequest) locate(ctx context.Context, rd *reader) (locateResult, 
 		if err != nil {
 			return locateResult{}, err
 		}
-		part.setMetadata(file, tag)
+		part.setMetadata(file, tag, bom)
 		result.Start, result.Segment = &start, &part
 	case "start":
 		mark, err := idx.scan(ctx, file, enc, req.Base.Start, 0)

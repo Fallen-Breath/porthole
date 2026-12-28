@@ -63,16 +63,20 @@ func (e textEncoding) gbDecoder() *encoding.Decoder {
 
 // A non-final cut can leave part of the next character for the next segment.
 // At a known boundary (including the end of the file), all bytes belong here.
+func completeUTF8Prefix(src []byte) []byte {
+	for i := max(0, len(src)-3); i < len(src); i++ {
+		if !utf8.FullRune(src[i:]) {
+			return src[:i]
+		}
+	}
+	return src
+}
+
 func (e textEncoding) decode(src []byte, final bool) (text string, consumed int, replaced bool) {
 	switch e {
 	case utf8Text:
 		if !final {
-			for i := max(0, len(src)-3); i < len(src); i++ {
-				if !utf8.FullRune(src[i:]) {
-					src = src[:i]
-					break
-				}
-			}
+			src = completeUTF8Prefix(src)
 		}
 		if utf8.Valid(src) {
 			return string(src), len(src), false

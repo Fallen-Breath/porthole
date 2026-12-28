@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { ChevronDown, TriangleAlert, WrapText } from '@lucide/vue'
+import { ChevronDown, TriangleAlert, WrapText, X } from '@lucide/vue'
 import { DialogClose, DialogTitle } from 'reka-ui'
 import { computed, nextTick, ref, useTemplateRef } from 'vue'
 import { useI18n } from 'vue-i18n'
@@ -11,29 +11,46 @@ import LanguageButton from './LanguageButton.vue'
 import ReaderTool from './ReaderTool.vue'
 import type SourceView from './SourceView.vue'
 import { wrap, type EncodingControl } from './reader'
+import SegmentSlider from './segments/SegmentSlider.vue'
+import type SegmentView from './segments/SegmentView.vue'
 
 const props = defineProps<{
   wide: boolean
-  reader: InstanceType<typeof SourceView>
+  reader: InstanceType<typeof SourceView> | InstanceType<typeof SegmentView>
   name: string
   encoding?: EncodingControl
 }>()
-const { t } = useI18n()
+const { t, n } = useI18n()
 const lineInput = useTemplateRef('lineInput')
-const positionText = computed(() => t('reader.position', props.reader.cursor))
+const segment = computed(() => 'segment' in props.reader ? props.reader.segment : undefined)
+const positionText = computed(() => props.reader.cursor ? t('reader.position', { ...props.reader.cursor }) : '')
+const title = computed(() => t(segment.value ? 'reader.segment.jumpTitle' : 'reader.jump.title'))
 const selectionText = computed(() => props.reader.selected ? t('reader.selectedCharacters', props.reader.selected) : '')
 const targetLine = ref('')
 const targetColumn = ref('')
 const invalid = ref(false)
+const summary = computed(() => {
+  if (invalid.value) return t('reader.jump.outOfRange')
+  const count = props.reader.lineCount
+  return count ? t('reader.jump.lines', { count: segment.value ? n(count) : count }, count) : ''
+})
 let jumped = false
 
 function showJump(event: Event) {
-  event.preventDefault()
   jumped = false
-  targetLine.value = String(props.reader.cursor.line)
+  targetLine.value = props.reader.cursor ? String(props.reader.cursor.line) : ''
   targetColumn.value = ''
   invalid.value = false
-  nextTick(() => lineInput.value?.select())
+  if (!segment.value) {
+    event.preventDefault()
+    nextTick(() => lineInput.value?.select())
+  }
+}
+
+function jumpPercent(value: number, close: () => void) {
+  segment.value!.percent(value)
+  jumped = true
+  close()
 }
 
 function jump(close: () => void) {
@@ -57,10 +74,13 @@ function afterJump(event: Event) {
     <ReaderTool :wide="wide" align="start" :aria-describedby="undefined"
                 @open-auto-focus="showJump" @close-auto-focus="afterJump">
       <template #trigger>
-        <button class="toolbar-button position" :title="t('reader.jump.title')" :aria-label="t('reader.jump.title')"
-                :aria-description="reader.selected ? positionText + ' ' + selectionText : positionText">
-          <span class="coordinates">{{ positionText }}</span>
-          <span class="compact-coordinates">{{ reader.cursor.line }}:{{ reader.cursor.column }}</span>
+        <button class="toolbar-button position" :title :aria-label="title"
+                :aria-description="[segment?.place, positionText, selectionText].filter(Boolean).join(' ')">
+          <span v-if="segment">{{ segment.place }}</span>
+          <template v-if="reader.cursor">
+            <span v-if="!segment" class="coordinates">{{ positionText }}</span>
+            <span :class="{ 'compact-coordinates': !segment }">{{ reader.cursor.line }}:{{ reader.cursor.column }}</span>
+          </template>
           <template v-if="reader.selected">
             <span class="selection">{{ selectionText }}</span>
             <span class="compact-selection">{{ t('reader.selectedShort', reader.selected) }}</span>
@@ -68,29 +88,46 @@ function afterJump(event: Event) {
         </button>
       </template>
       <template #default="{ popover, close }">
-        <form class="jump" :class="{ 'panel panel-body': !popover }" @submit.prevent="jump(close)" @input="invalid = false">
-          <DialogTitle v-if="!popover" class="font-semibold">{{ t('reader.jump.title') }}</DialogTitle>
-          <div class="jump-fields">
+        <form class="jump" :class="{ segmented: segment, 'panel panel-body': !popover && !segment }"
+              @submit.prevent="jump(close)">
+          <header v-if="popover || segment" class="jump-heading">
+            <template v-if="popover">
+              <component :is="fileIcon(reader.path)" :size="16" aria-hidden="true" />
+              <bdi :title="displayPath(reader.path)">{{ name }}</bdi>
+            </template>
+            <DialogTitle v-else>{{ title }}</DialogTitle>
+            <button v-if="segment && !reader.cursor" type="button" class="calculate" @click="segment.resolve(); close()">
+              {{ t('reader.segment.calculate') }}
+            </button>
+            <span v-else-if="!segment || !invalid" aria-live="polite" :class="{ 'text-(--error)': invalid }">{{ summary }}</span>
+            <DialogClose v-if="!popover" class="toolbar-button dismiss" type="button" :aria-label="t('common.close')">
+              <X :size="19" />
+            </DialogClose>
+          </header>
+          <DialogTitle v-else class="font-semibold">{{ title }}</DialogTitle>
+          <SegmentSlider v-if="segment" :percentage="segment.percentage" @jump="jumpPercent($event, close)" />
+          <div class="jump-fields" @input="invalid = false">
             <label>{{ t('reader.jump.line') }}
-              <input ref="lineInput" v-model="targetLine" required pattern="[0-9]+" inputmode="numeric">
+              <input ref="lineInput" v-model="targetLine" required pattern="[0-9]+" inputmode="numeric"
+                     @focus="segment && lineInput?.select()">
             </label>
             <label>{{ t('reader.jump.column') }}
               <input v-model="targetColumn" placeholder="1" pattern="[0-9]+" inputmode="numeric">
             </label>
           </div>
-          <div class="jump-summary">
-            <template v-if="popover">
-              <component :is="fileIcon(reader.path)" :size="16" aria-hidden="true" />
-              <bdi :title="displayPath(reader.path)">{{ name }}</bdi>
-            </template>
-            <span aria-live="polite" :class="{ 'text-(--error)': invalid }">
-              {{ invalid ? t('reader.jump.outOfRange') : t('reader.jump.lines', { count: reader.lineCount }) }}
-            </span>
-          </div>
-          <div class="flex gap-3">
-            <DialogClose v-if="!popover" class="secondary-button" type="button">{{ t('common.cancel') }}</DialogClose>
-            <button :class="popover ? 'toolbar-button go' : 'primary-button'" type="submit">{{ t('common.go') }}</button>
-          </div>
+          <template v-if="popover || segment">
+            <button class="toolbar-button go" type="submit">{{ t('common.go') }}</button>
+            <span v-if="segment && invalid" class="invalid" role="alert">{{ summary }}</span>
+          </template>
+          <template v-else>
+            <div class="jump-summary" aria-live="polite">
+              <span :class="{ 'text-(--error)': invalid }">{{ summary }}</span>
+            </div>
+            <div class="flex gap-3">
+              <DialogClose class="secondary-button" type="button">{{ t('common.cancel') }}</DialogClose>
+              <button class="primary-button" type="submit">{{ t('common.go') }}</button>
+            </div>
+          </template>
         </form>
       </template>
     </ReaderTool>
@@ -218,19 +255,20 @@ input {
   font-size: 14px;
 }
 
-.workspace-popover .jump-summary {
+.jump-heading {
   grid-area: 1 / 1 / 2 / -1;
   display: flex;
   align-items: center;
   min-height: var(--control-size);
   gap: 8px;
-  margin: 0;
+  color: var(--muted);
+  font-size: 14px;
   padding-inline: 10px;
   border-bottom: 1px solid var(--border);
 }
 
-.jump-summary svg { flex: none; }
-.jump-summary bdi {
+.jump-heading svg { flex: none; }
+.jump-heading bdi, .jump-heading h2 {
   min-width: 0;
   flex: 1;
   font-weight: 650;
@@ -240,7 +278,7 @@ input {
   text-overflow: ellipsis;
 }
 
-.workspace-popover .jump-summary span { font-size: 13px; }
+.workspace-popover .jump-heading span, .workspace-popover .calculate { font-size: 13px; }
 
 .workspace-popover .jump-fields {
   margin: 0 0 0 10px;
@@ -280,4 +318,54 @@ input {
   font-weight: 600;
   padding-inline: 10px;
 }
+
+.jump.segmented {
+  --inset: 20px;
+  --field: max(36px, var(--control-size));
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  align-items: end;
+  gap: 0 14px;
+  width: min(380px, 100vw - 28px);
+  max-height: calc(100dvh - 28px);
+  padding: 0 var(--inset) 20px;
+  font-size: 15px;
+  font-variant-numeric: tabular-nums;
+}
+
+.workspace-popover.segmented {
+  --inset: 16px;
+  width: min(352px, 100vw - 20px);
+  max-height: var(--reka-popover-content-available-height);
+  padding-bottom: 16px;
+  font-size: 14px;
+}
+
+.segmented .jump-heading { margin-inline: calc(-1 * var(--inset)); padding: 4px var(--inset); }
+.dialog .jump-heading { padding-block: 6px 5px; }
+.dialog .jump-heading h2 { font-size: 17px; }
+.dismiss { margin-inline: -3px -11px; }
+.calculate {
+  min-height: var(--control-size);
+  margin-inline-end: -8px;
+  padding-inline: 8px;
+  border-radius: 7px;
+  color: var(--accent);
+  font-weight: 500;
+}
+@media (hover: hover) {
+  .calculate:hover { background: var(--soft); }
+}
+
+.segmented .jump-fields {
+  display: grid;
+  grid-template-columns: minmax(0, 1.1fr) minmax(0, 1fr);
+  gap: 14px;
+  margin: 14px 0 0;
+  color: var(--muted);
+}
+.segmented .jump-fields input { height: var(--field); color: var(--ink); }
+.dialog.segmented input { padding-inline: 8px; }
+.segmented .go { min-height: var(--field); margin-right: -8px; padding-inline: 8px; font-size: inherit; }
+.invalid { grid-column: 1 / -1; margin-top: 10px; font-size: 14px; color: var(--error); }
 </style>

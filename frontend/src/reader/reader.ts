@@ -37,7 +37,7 @@ export type SourcePosition = { line: number; column: number } | Pick<ContentLine
 
 export interface EncodingControl {
   name: string
-  file?: FileContent
+  file?: Pick<FileContent, 'encoding' | 'manual' | 'bom'>
   warning?: string
   paused?: boolean
   busy: boolean

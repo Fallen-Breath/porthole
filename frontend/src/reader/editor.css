@@ -111,3 +111,43 @@
 .code-editor .cm-selectionBackground {
   background: color-mix(in srgb, var(--accent) 24%, transparent) !important;
 }
+
+.source-editor.hide-line-numbers .cm-lineNumbers {
+  /* CodeMirror's base theme sets display: flex !important on each gutter. */
+  display: none !important;
+}
+
+.source-editor .cm-lineNumbers .cm-gutterElement {
+  min-width: 34px;
+  padding: 0 3px 0 8px;
+  cursor: pointer;
+}
+
+.source-editor .cm-foldGutter span {
+  display: block;
+  width: 23px;
+  text-align: center;
+}
+
+.source-editor .cm-foldPlaceholder {
+  border-color: var(--border);
+  background: var(--soft);
+  color: var(--accent);
+  padding-inline: 4px;
+}
+
+.source-editor .cm-activeLineGutter {
+  color: var(--accent);
+}
+
+.source-editor .cm-activeLineGutter,
+.source-editor .cm-activeLine {
+  /* CodeMirror paints the selection behind the line. */
+  background-color: color-mix(in srgb, var(--accent) 7%, transparent);
+}
+
+.source-editor .cm-selectionMatch,
+.source-editor .cm-matchingBracket {
+  background: var(--selected);
+  outline: 1px solid var(--input-border);
+}

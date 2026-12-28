@@ -74,6 +74,14 @@ export function restoreHorizontal(view: EditorView, center: number, left: number
   view.scrollDOM.scrollLeft = left
 }
 
+export function focusSource(view: EditorView) {
+  // Before the jump's scroll event fires, CodeMirror can mistake reaching
+  // the top for a focus-induced scroll and restore both previous offsets.
+  const { scrollLeft, scrollTop } = view.scrollDOM
+  view.focus()
+  view.scrollDOM.scrollTo(scrollLeft, scrollTop)
+}
+
 export function updateDocument(view: EditorView, doc: Text, effects: StateEffect<unknown>[] = []) {
   const mapped = mapReadingPosition(view.state.doc.toString(), doc, {
     center: readingCenter(view), selection: view.state.selection, scrollLeft: view.scrollDOM.scrollLeft,
@@ -219,13 +227,18 @@ export function sourceDocument(text: string, encoding?: TextEncoding, manual = f
     return offset - left
   }
 
+  function positionAt(offset: number) {
+    const line = doc.lineAt(offset)
+    const cursor = codePointOffset(originalOffset(offset, line))
+    const column = cursor - codePointOffset(starts[line.number - 1]!) + 1
+    return { line: line.number, column, cursor }
+  }
+
   function cursorPosition(state: EditorState) {
     const { head, anchor } = state.selection.main
-    const line = doc.lineAt(head)
-    const cursor = codePointOffset(originalOffset(head, line))
-    const column = cursor - codePointOffset(starts[line.number - 1]!) + 1
+    const { line, column, cursor } = positionAt(head)
     const selected = anchor === head ? 0 : Math.abs(cursor - codePointOffset(originalOffset(anchor)))
-    return [line.number, column, selected] as const
+    return [line, column, selected] as const
   }
 
   function copyText(state: EditorState) {
@@ -236,12 +249,12 @@ export function sourceDocument(text: string, encoding?: TextEncoding, manual = f
 
   return {
     text: source, doc, encoding: encoding ?? 'utf-8', manualEncoding: manual ? encoding : undefined,
-    newline, cursorPosition, copyText,
+    newline, positionAt, cursorPosition, copyText,
     limitedTabs: lines.some(needsNarrowTabs),
   } as const
 }
 
-function columnOffset(doc: Text, number: number, column: number, clamp = false) {
+export function columnOffset(doc: Text, number: number, column: number, clamp = false) {
   if (!Number.isInteger(number) || number < 1 || number > doc.lines) return
   const line = doc.line(number)
   let anchor = line.from
@@ -303,26 +316,29 @@ function wholeLine(state: EditorState, position: number) {
   return { from: line.from, to: Math.min(state.doc.length, line.to + 1) }
 }
 
-export const numberGutter = lineNumbers({
-  domEventHandlers: {
-    click(view, line, event) {
-      // A drag between two gutter cells targets their shared container on release.
-      if (event.target === event.currentTarget) return false
-      const { state } = view
-      const target = wholeLine(state, line.from)
-      const { anchor, head } = state.selection.main
-      const start = event instanceof MouseEvent && event.shiftKey
-        ? wholeLine(state, anchor > head ? anchor - 1 : anchor)
-        : target
-      const selection = target.from > start.from
-        ? { anchor: start.from, head: target.to }
-        : { anchor: start.to, head: target.from }
-      view.dispatch({ selection })
-      view.focus()
-      return true
+export function numberGutter(first = 1) {
+  return lineNumbers({
+    formatNumber: number => String(number + first - 1),
+    domEventHandlers: {
+      click(view, line, event) {
+        // A drag between two gutter cells targets their shared container on release.
+        if (event.target === event.currentTarget) return false
+        const { state } = view
+        const target = wholeLine(state, line.from)
+        const { anchor, head } = state.selection.main
+        const start = event instanceof MouseEvent && event.shiftKey
+          ? wholeLine(state, anchor > head ? anchor - 1 : anchor)
+          : target
+        const selection = target.from > start.from
+          ? { anchor: start.from, head: target.to }
+          : { anchor: start.to, head: target.from }
+        view.dispatch({ selection })
+        view.focus()
+        return true
+      },
     },
-  },
-})
+  })
+}
 
 // CodeMirror sizes long-line spacers in single character widths. Large runs of
 // tabs can otherwise keep the editor remeasuring without reaching the cursor.

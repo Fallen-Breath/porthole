@@ -4,6 +4,8 @@ import (
 	"bytes"
 	"strings"
 	"unicode/utf8"
+
+	"github.com/Fallen-Breath/porthole/backend/internal/files"
 )
 
 func byteOrderMark(data []byte) textEncoding {
@@ -15,17 +17,50 @@ func byteOrderMark(data []byte) textEncoding {
 	return ""
 }
 
+type binaryFileError struct {
+	file unsupportedFile
+}
+
+func (e *binaryFileError) Error() string { return "binary file" }
+
+// Only a new automatic opening needs a sample. An explicit choice
+// still needs the file signature even when reading from the middle.
+func fileEncoding(file *files.RegularFile, enc textEncoding, base *segmentRef) (textEncoding, textEncoding, error) {
+	if enc == "" && base != nil {
+		enc = base.Encoding
+	}
+	n := 3
+	if enc == "" {
+		n = segmentSize
+	}
+	head := make([]byte, min(file.Size(), int64(n)))
+	if _, err := file.ReadAt(head, 0); err != nil {
+		return "", "", err
+	}
+	bom := byteOrderMark(head)
+	if enc == "" {
+		enc = guessEncoding(head, bom, int64(len(head)) == file.Size())
+		if enc == "" {
+			return "", "", &binaryFileError{unsupportedFile{"binary", file.Size(), file.ModifiedMillis()}}
+		}
+	}
+	return enc, bom, nil
+}
+
+func guessEncoding(data []byte, bom textEncoding, final bool) textEncoding {
+	if bom != "" {
+		return bom
+	}
+	if zeros := bytes.Count(data, []byte{0}); zeros > 0 {
+		return guessUTF16(data, zeros)
+	}
+	return guessUnmarked(data, final)
+}
+
 func decodeFile(data []byte, enc textEncoding) fileContent {
 	bom := byteOrderMark(data)
 	if enc == "" {
-		enc = bom
-	}
-	if enc == "" {
-		zeros := bytes.Count(data, []byte{0})
-		if zeros == 0 {
-			return decodeUnmarked(data)
-		}
-		enc = guessUTF16(data, zeros)
+		enc = guessEncoding(data, bom, true)
 		if enc == "" {
 			return fileContent{}
 		}
@@ -63,24 +98,24 @@ func guessUTF16(data []byte, zeros int) textEncoding {
 
 // Only non-ASCII characters distinguish these encodings. Preserve
 // mostly valid text despite local damage (cf. ICU's UTF-8 recognizer).
-func decodeUnmarked(data []byte) fileContent {
-	if utf8.Valid(data) {
-		return fileContent{Encoding: utf8Text, Text: string(data)}
+func guessUnmarked(data []byte, final bool) textEncoding {
+	prefix := data
+	if !final {
+		prefix = completeUTF8Prefix(data)
 	}
-	if !likelyUTF8(data) {
-		// Test GB18030, which also decodes GBK. A truncated character
-		// alone should not change the encoding of an otherwise clean prefix.
-		text, used, replaced := gb18030.decode(data, false)
-		cleanPrefix := !replaced
-		if used < len(data) {
-			text, _, replaced = gb18030.decode(data, true)
-		}
-		if !replaced || likelyGB(text, cleanPrefix) {
-			return fileContent{Encoding: gb18030, Text: text, HadReplacement: replaced}
-		}
+	if utf8.Valid(prefix) || likelyUTF8(prefix) {
+		return utf8Text
 	}
-	text, _, replaced := utf8Text.decode(data, true)
-	return fileContent{Encoding: utf8Text, Text: text, HadReplacement: replaced}
+	// GB18030 also covers GBK. Only a real EOF can be a damaged tail.
+	text, used, replaced := gb18030.decode(data, false)
+	cleanPrefix := !replaced
+	if final && used < len(data) {
+		text, _, replaced = gb18030.decode(data, true)
+	}
+	if !replaced || likelyGB(text, cleanPrefix) {
+		return gb18030
+	}
+	return utf8Text
 }
 
 func likelyUTF8(data []byte) bool {

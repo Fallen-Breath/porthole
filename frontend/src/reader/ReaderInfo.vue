@@ -70,7 +70,7 @@ function back() {
                 <ChevronRight v-if="!popover" :size="16" />
               </button>
             </div>
-            <slot name="info" />
+            <slot name="info" :close />
           </dl>
         </template>
       </section>

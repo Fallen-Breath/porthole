@@ -3,6 +3,7 @@ package reading
 import (
 	"context"
 	"errors"
+	"strings"
 
 	"github.com/Fallen-Breath/porthole/backend/internal/files"
 )
@@ -40,6 +41,7 @@ type segment struct {
 	BOM            bool       `json:"bom"`
 	StartsMidLine  bool       `json:"startsMidLine"`
 	HadReplacement bool       `json:"hadReplacement"`
+	Suspect        bool       `json:"suspect,omitzero"`
 }
 
 func (b *segmentRef) valid() bool {
@@ -53,9 +55,9 @@ func (req segmentRequest) valid() bool {
 	}
 	switch req.Mode {
 	case "at":
-		return req.Encoding.valid() && req.Offset != nil && *req.Offset >= 0
+		return (req.Encoding == "" || req.Encoding.valid()) && req.Offset != nil && *req.Offset >= 0
 	case "end":
-		return req.Encoding.valid() && req.Offset == nil
+		return (req.Encoding == "" || req.Encoding.valid()) && req.Offset == nil
 	case "before", "after":
 		return req.Base != nil && req.Offset == nil && req.Encoding == ""
 	}
@@ -102,10 +104,12 @@ func (b *segmentRef) check(file *files.RegularFile, tag string) error {
 	return file.CheckRange(b.Start, b.End, b.Digest)
 }
 
-func (part *segment) setMetadata(file *files.RegularFile, tag string) {
+func (part *segment) setMetadata(file *files.RegularFile, tag string, bom textEncoding) {
 	part.Size = file.Size()
 	part.Modified = file.ModifiedMillis()
 	part.Ref.Tag = tag
+	part.BOM = bom == part.Ref.Encoding
+	part.Suspect = (bom != "" && !part.BOM) || strings.IndexByte(part.Text, 0) >= 0
 }
 
 func (rd *reader) open(ctx context.Context, root, path string, base *segmentRef) (*files.RegularFile, string, error) {
@@ -136,6 +140,11 @@ func (req segmentRequest) read(ctx context.Context, rd *reader) (segment, error)
 	if err := ctx.Err(); err != nil {
 		return segment{}, err
 	}
+	enc, bom, err := fileEncoding(file, req.Encoding, req.Base)
+	if err != nil {
+		return segment{}, err
+	}
+	req.Encoding = enc
 	part, err := req.readWindow(ctx, file, file.Size())
 	if err != nil {
 		return segment{}, err
@@ -143,6 +152,6 @@ func (req segmentRequest) read(ctx context.Context, rd *reader) (segment, error)
 	if err := file.CheckMetadata(); err != nil {
 		return segment{}, err
 	}
-	part.setMetadata(file, tag)
+	part.setMetadata(file, tag, bom)
 	return part, nil
 }

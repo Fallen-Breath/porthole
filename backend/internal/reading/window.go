@@ -56,7 +56,6 @@ func (e textEncoding) decodeSegment(data []byte, offset int64, left, right int, 
 			Digest:   files.ContentDigest(data[left:right]),
 		},
 		Text:           text,
-		BOM:            left < bom,
 		StartsMidLine:  left > bom && !e.afterLF(data[:left]),
 		HadReplacement: replaced,
 	}

@@ -106,6 +106,10 @@ func (rd *reader) scan(ctx context.Context, req locateRequest) (locateResult, er
 }
 
 func writeError(w http.ResponseWriter, r *http.Request, err error, root, path, mode string) {
+	if binary, ok := err.(*binaryFileError); ok {
+		response.WriteJSON(w, r, http.StatusUnprocessableEntity, binary.file)
+		return
+	}
 	switch err {
 	case errInvalidRequest:
 		response.WriteJSON(w, r, http.StatusBadRequest, readFailure{"invalidRequest"})

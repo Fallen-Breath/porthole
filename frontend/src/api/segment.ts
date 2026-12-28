@@ -1,5 +1,5 @@
 import { fileErrors, type DirectoryRequest } from './directory.ts'
-import type { FileMetadata, TextEncoding } from './file'
+import { isTextEncoding, type FileMetadata, type TextEncoding } from './file'
 
 export type { TextEncoding } from './file'
 
@@ -16,8 +16,8 @@ export type SegmentRequest = Required<DirectoryRequest> & {
   // Only for an explicit retry of this request after scanLimitExceeded.
   allowLongScan?: boolean
 } & (
-  | { mode: 'at'; offset: number; encoding: TextEncoding; base?: SegmentRef }
-  | { mode: 'end'; encoding: TextEncoding; base?: SegmentRef }
+  | { mode: 'at'; offset: number; encoding?: TextEncoding; base?: SegmentRef }
+  | { mode: 'end'; encoding?: TextEncoding; base?: SegmentRef }
   | { mode: 'before' | 'after'; base: SegmentRef }
 )
 
@@ -27,6 +27,7 @@ export interface FileSegment extends FileMetadata {
   bom: boolean
   startsMidLine: boolean
   hadReplacement: boolean
+  suspect?: boolean
 }
 
 // One-based line and Unicode code point column in the decoded original.
@@ -36,7 +37,7 @@ export interface TextPosition {
 }
 
 export type LocateRequest = Required<DirectoryRequest> & (
-  | ({ mode: 'line'; encoding: TextEncoding; base?: SegmentRef } & TextPosition)
+  | ({ mode: 'line'; encoding?: TextEncoding; base?: SegmentRef } & TextPosition)
   | { mode: 'start' | 'count'; base: SegmentRef }
 )
 
@@ -55,6 +56,9 @@ interface ReadFailure {
 }
 
 export type SegmentError = ReadFailure['error'] | 'unauthenticated' | 'unavailable' | 'connection'
+export interface BinaryFile extends FileMetadata {
+  error: 'binary'
+}
 
 function matchesRequest(part: FileSegment, request: SegmentRequest | Extract<LocateRequest, { mode: 'line' }>) {
   const { ref, size } = part
@@ -63,21 +67,24 @@ function matchesRequest(part: FileSegment, request: SegmentRequest | Extract<Loc
     typeof part.startsMidLine !== 'boolean' || typeof part.hadReplacement !== 'boolean' ||
     !ref || !Number.isSafeInteger(ref.start) || !Number.isSafeInteger(ref.end) ||
     ref.start < 0 || ref.end > size || (size ? ref.start >= ref.end : ref.start !== ref.end) ||
-    typeof ref.tag !== 'string' || !ref.tag || typeof ref.digest !== 'string' || !ref.digest) return false
+    typeof ref.tag !== 'string' || !ref.tag || typeof ref.digest !== 'string' || !ref.digest ||
+    !isTextEncoding(ref.encoding)) return false
 
   if (request.base && request.base.tag !== ref.tag) return false
+  const encoding = ('encoding' in request && request.encoding) || request.base?.encoding
+  if (encoding && ref.encoding !== encoding) return false
   switch (request.mode) {
     case 'line':
-      return ref.encoding === request.encoding
+      return true
     case 'at':
-      return ref.encoding === request.encoding && ref.start <= request.offset &&
+      return ref.start <= request.offset &&
         (request.offset < ref.end || (request.offset === size && ref.end === size))
     case 'end':
-      return ref.encoding === request.encoding && ref.end === size
+      return ref.end === size
     case 'before':
-      return ref.encoding === request.base.encoding && ref.end === request.base.start
+      return ref.end === request.base.start
     case 'after':
-      return ref.encoding === request.base.encoding && ref.start === request.base.end
+      return ref.start === request.base.end
   }
 }
 
@@ -101,7 +108,7 @@ export function locate(request: LocateRequest, signal: AbortSignal) {
 async function read<T>(
   operation: 'segment' | 'locate', request: SegmentRequest | LocateRequest, signal: AbortSignal,
   matches: (result: T) => boolean,
-): Promise<T | SegmentError> {
+): Promise<T | BinaryFile | SegmentError> {
   try {
     const response = await fetch('/api/file/' + operation, {
       method: 'POST',
@@ -114,7 +121,10 @@ async function read<T>(
     if (response.status === 401) return 'unauthenticated'
     if (!response.headers.get('Content-Type')?.startsWith('application/json')) return 'unavailable'
     if (!response.ok) {
-      const failure: ReadFailure = await response.json()
+      const failure: ReadFailure | BinaryFile = await response.json()
+      if (failure?.error === 'binary') {
+        return Number.isSafeInteger(failure.size) && Number.isInteger(failure.modified) ? failure : 'unavailable'
+      }
       return readErrors.includes(failure?.error) ? failure.error : 'unavailable'
     }
     const result: T = await response.json()
