@@ -711,7 +711,6 @@ export default {
     reloadPage: '重新加载页面',
     error: {
       notFound: '文件不存在',
-      changed: '读取时文件发生变化',
       tooLarge: '文件过大，无法预览',
       binary: '可能是二进制文件',
       notFile: '无法作为文件打开',

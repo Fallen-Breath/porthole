@@ -711,7 +711,6 @@ export default {
     reloadPage: 'Reload page',
     error: {
       notFound: 'File not found',
-      changed: 'File changed while reading',
       tooLarge: 'File too large to preview',
       binary: 'This file may be binary',
       notFile: 'Cannot open as a file',

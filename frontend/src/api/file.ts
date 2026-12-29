@@ -1,4 +1,4 @@
-import { fileErrors, type DirectoryRequest } from './directory.ts'
+import { fileErrors, type DirectoryRequest, type FileError } from './directory.ts'
 
 export const textEncodings = ['utf-8', 'utf-16le', 'utf-16be', 'gbk', 'gb18030'] as const
 export type TextEncoding = (typeof textEncodings)[number]
@@ -21,7 +21,7 @@ interface FileResponse extends FileMetadata {
 }
 
 export interface FileContent extends FileResponse {
-  etag: string
+  etag: string | null // A length change during the read rules out reuse.
   manual: boolean
 }
 
@@ -29,11 +29,8 @@ export interface UnsupportedFile extends FileMetadata {
   error: 'binary' | 'tooLarge'
 }
 
-const readErrors = [...fileErrors, 'changed'] as const
-export type FileReadError = (typeof readErrors)[number]
-
 interface FileFailure {
-  error: FileReadError
+  error: FileError
 }
 
 export async function readFile(
@@ -41,7 +38,7 @@ export async function readFile(
   signal: AbortSignal,
   encoding?: TextEncoding,
   cached?: FileContent,
-): Promise<FileContent | UnsupportedFile | FileReadError | 'notModified' | 'unauthenticated' | 'unavailable' | 'connection'> {
+): Promise<FileContent | UnsupportedFile | FileError | 'notModified' | 'unauthenticated' | 'unavailable' | 'connection'> {
   try {
     // The weak tag describes the disk file, independently of how we decoded it.
     const etag = (cached?.manual ? cached.encoding : undefined) === encoding ? cached?.etag : undefined
@@ -61,15 +58,14 @@ export async function readFile(
         if (!Number.isSafeInteger(failure.size) || !Number.isInteger(failure.modified)) return 'unavailable'
         return failure
       }
-      return readErrors.includes(failure?.error) ? failure.error : 'unavailable'
+      return fileErrors.includes(failure?.error) ? failure.error : 'unavailable'
     }
     const file: FileResponse = await response.json()
-    const etagHeader = response.headers.get('ETag')
-    if (!etagHeader || typeof file?.text !== 'string' || !isTextEncoding(file.encoding) ||
+    if (typeof file?.text !== 'string' || !isTextEncoding(file.encoding) ||
       (encoding && file.encoding !== encoding) || !Number.isSafeInteger(file.size) ||
       !Number.isInteger(file.modified) || typeof file.bom !== 'boolean' ||
       typeof file.hadReplacement !== 'boolean') return 'unavailable'
-    return { ...file, etag: etagHeader, manual: !!encoding }
+    return { ...file, etag: response.headers.get('ETag'), manual: !!encoding }
   } catch (cause) {
     signal.throwIfAborted()
     if (cause instanceof URIError) return 'invalidPath'

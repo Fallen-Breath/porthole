@@ -61,11 +61,10 @@ function watchFile(root: string, pane: Pane, file: Source) {
       if (result === 'unauthenticated') return session.expire()
       // The user read can itself be cancelled without leaving this tab.
       if (superseded) continue
-      const offline = result === 'connection' || result === 'unavailable'
-      if (!retried && (offline || result === 'changed')) {
+      if (!retried && (result === 'connection' || result === 'unavailable')) {
         retried = true
-        if (offline) reportConnectionFailure()
-        await new Promise(resolve => setTimeout(resolve, offline ? 2000 : 250))
+        reportConnectionFailure()
+        await new Promise(resolve => setTimeout(resolve, 2000))
         continue
       }
       if (typeof result === 'object' && 'url' in result) {

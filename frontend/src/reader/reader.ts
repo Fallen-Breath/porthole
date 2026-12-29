@@ -1,6 +1,6 @@
 import type { ContentLine } from '../api/contentSearch'
-import type { DirectoryEntry } from '../api/directory'
-import type { FileContent, FileReadError, TextEncoding, UnsupportedFile } from '../api/file'
+import type { DirectoryEntry, FileError } from '../api/directory'
+import type { FileContent, TextEncoding, UnsupportedFile } from '../api/file'
 import type { Comparison, DiffScope, DiffSide, GitReadError } from '../api/git'
 import { absolutePath, relativePath } from '../files/directory'
 import type { ReviewFilter, ReviewOrder } from '../git/reviewOrder'
@@ -199,11 +199,10 @@ export function tabPath(page: Pick<Source, 'root' | 'path'>, folder: string) {
   return relativePath(folder, full) ?? full
 }
 
-type ReadError = FileReadError | UnsupportedFile['error'] | GitReadError
+type ReadError = FileError | UnsupportedFile['error'] | GitReadError
 
 export function fileError(error: ReadError) {
   switch (error) {
-    case 'changed': return 'reader.error.changed'
     case 'tooLarge': return 'reader.error.tooLarge'
     case 'binary': return 'reader.error.binary'
     case 'invalidPath': return 'reader.error.notFile'
