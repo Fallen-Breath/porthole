@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { ChevronDown, TriangleAlert, WrapText, X } from '@lucide/vue'
+import { ChevronDown, GalleryVertical, TriangleAlert, WrapText, X } from '@lucide/vue'
 import { DialogClose, DialogTitle } from 'reka-ui'
 import { computed, nextTick, ref, useTemplateRef } from 'vue'
 import { useI18n } from 'vue-i18n'
@@ -23,6 +23,7 @@ const props = defineProps<{
 const { t, n } = useI18n()
 const lineInput = useTemplateRef('lineInput')
 const segment = computed(() => 'segment' in props.reader ? props.reader.segment : undefined)
+const partial = computed(() => segment.value?.partial ? t('reader.segment.partial') : undefined)
 const positionText = computed(() => props.reader.cursor ? t('reader.position', { ...props.reader.cursor }) : '')
 const title = computed(() => t(segment.value ? 'reader.segment.jumpTitle' : 'reader.jump.title'))
 const selectionText = computed(() => props.reader.selected ? t('reader.selectedCharacters', props.reader.selected) : '')
@@ -75,8 +76,11 @@ function afterJump(event: Event) {
                 @open-auto-focus="showJump" @close-auto-focus="afterJump">
       <template #trigger>
         <button class="toolbar-button position" :title :aria-label="title"
-                :aria-description="[segment?.place, positionText, selectionText].filter(Boolean).join(' ')">
-          <span v-if="segment">{{ segment.place }}</span>
+                :aria-description="[partial, segment?.place, positionText, selectionText].filter(Boolean).join(' ')">
+          <span v-if="segment" class="place">
+            <GalleryVertical v-if="partial" :size="15" aria-hidden="true"><title>{{ partial }}</title></GalleryVertical>
+            {{ segment.place }}
+          </span>
           <template v-if="reader.cursor">
             <span v-if="!segment" class="coordinates">{{ positionText }}</span>
             <span :class="{ 'compact-coordinates': !segment }">{{ reader.cursor.line }}:{{ reader.cursor.column }}</span>
@@ -174,6 +178,8 @@ function afterJump(event: Event) {
   justify-content: start;
   scrollbar-width: none;
 }
+
+.place { display: inline-flex; align-items: center; gap: 5px; }
 
 .compact-coordinates, .compact-selection {
   display: none;

@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { GalleryVertical } from '@lucide/vue'
 import { useI18n } from 'vue-i18n'
 
 import type SegmentView from './SegmentView.vue'
@@ -10,6 +11,10 @@ const { t, n } = useI18n()
 
 <template>
   <template v-if="reader.segment">
+    <template v-if="reader.segment.partial">
+      <dt>{{ t('reader.segment.mode') }}</dt>
+      <dd class="mode"><GalleryVertical :size="15" aria-hidden="true" />{{ t('reader.segment.partial') }}</dd>
+    </template>
     <dt>{{ t('reader.info.lineCount') }}</dt>
     <dd v-if="reader.lineCount">{{ n(reader.lineCount) }}</dd>
     <dd v-else>
@@ -27,6 +32,8 @@ const { t, n } = useI18n()
 </template>
 
 <style scoped>
+.mode { display: flex; justify-content: end; align-items: center; gap: 5px; }
+.mode svg { flex: none; }
 .count { color: var(--accent); font-weight: 550; }
 .scope { grid-column: 1 / -1; text-align: start; color: var(--muted); font-size: 13px; }
 </style>

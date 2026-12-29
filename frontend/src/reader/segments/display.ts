@@ -1,11 +1,14 @@
 import { foldedRanges, unfoldEffect } from '@codemirror/language'
-import { ChangeSet, type StateEffect } from '@codemirror/state'
-import { EditorView } from '@codemirror/view'
+import { ChangeSet, EditorSelection, type StateEffect } from '@codemirror/state'
+import { Decoration, EditorView, WidgetType, type MouseSelectionStyle } from '@codemirror/view'
+import { shallowRef } from 'vue'
 
 import type { FileSegment } from '../../api/segment'
-import { numberGutter, restoreHorizontal } from '../editor'
+import { numberGutter } from '../editor'
+import { readDirection, type AdjacentRead } from './requests'
+import { captureAnchor, measureViewport, restoreAnchor } from './viewport'
 import {
-  approximatePosition, extendWindow, firstPart, lastPart, localPosition, maxParts,
+  approximatePosition, extendWindow, firstPart, lastPart, localPosition, longLineEdges,
   type Destination, type Direction, type TextWindow,
 } from './window'
 
@@ -13,16 +16,62 @@ export function gutter(window: TextWindow) {
   return window.start ? numberGutter(window.start.line) : []
 }
 
-export function atBottom(view: EditorView) {
-  const { scrollHeight, scrollTop, clientHeight } = view.scrollDOM
-  return scrollHeight - clientHeight - scrollTop <= view.documentPadding.bottom + view.defaultLineHeight / 2
+export const truncatedStart = EditorView.decorations.of(Decoration.set([
+  Decoration.line({ class: 'truncated-start' }).range(0),
+]))
+
+// CodeMirror maps the mouse anchor separately from the selection. At
+// position zero the anchor must follow the text when a prefix arrives.
+export function dragFromStart(view: EditorView, event: MouseEvent): MouseSelectionStyle | null {
+  if (event.button !== 0 || event.detail !== 1 || event.shiftKey || event.ctrlKey || event.altKey || event.metaKey ||
+      view.posAtCoords(event, false) !== 0) return null
+  let anchor = 0
+  return {
+    update({ changes }) {
+      anchor = changes.mapPos(anchor, 1)
+    },
+    get(pointer) {
+      const { pos, assoc } = view.posAndSideAtCoords(pointer, false)
+      if (pos === anchor) return EditorSelection.create([EditorSelection.cursor(pos, assoc)])
+      return EditorSelection.single(anchor, pos)
+    },
+  }
 }
 
-function alignEdge(view: EditorView, end: boolean) {
-  // CodeMirror aligns the glyph, which can leave some of the line box
-  // outside the viewport. Finish its pending layout before aligning the edge.
-  view.coordsAtPos(end ? view.state.doc.length : 0)
-  view.scrollDOM.scrollTop = end ? view.scrollDOM.scrollHeight : 0
+// CodeMirror places the row in the document. Vue owns its contents.
+class LineEdge extends WidgetType {
+  readonly host = shallowRef<HTMLElement>()
+
+  constructor(readonly side: 'above' | 'below' | 'both') { super() }
+
+  toDOM() {
+    const host = document.createElement('div')
+    host.className = 'line-edge ' + this.side
+    this.host.value = host
+    return host
+  }
+
+  destroy(host: HTMLElement) {
+    if (this.host.value === host) this.host.value = undefined
+  }
+}
+
+export function createLineEdges() {
+  const top = new LineEdge('above')
+  const bottom = new LineEdge('below')
+  const combined = new LineEdge('both')
+  function controls(window: TextWindow) {
+    const { above, below } = longLineEdges(window)
+    const both = above && below && window.source.doc.lines === 1
+    const rows = []
+    if (above && !both) rows.push(Decoration.widget({ widget: top, block: true, side: -1 }).range(0))
+    if (below) {
+      const widget = both ? combined : bottom
+      rows.push(Decoration.widget({ widget, block: true, side: 1 }).range(window.source.doc.length))
+    }
+    return EditorView.decorations.of(Decoration.set(rows))
+  }
+  return { controls, widgets: [top, bottom, combined] }
 }
 
 export function destinationOffset(window: TextWindow, target: Destination) {
@@ -30,15 +79,6 @@ export function destinationOffset(window: TextWindow, target: Destination) {
   if (target === 'end') return last.ref.end === last.size ? window.source.doc.length : undefined
   if ('offset' in target) return approximatePosition(window, target.offset)
   return localPosition(window, target)
-}
-
-export function reveal(view: EditorView, offset: number, target: Destination) {
-  const head = target !== 'end' && 'offset' in target && !target.offset
-  view.dispatch({
-    selection: { anchor: offset },
-    effects: EditorView.scrollIntoView(offset, { y: head ? 'start' : target === 'end' ? 'end' : 'center' }),
-  })
-  if (target === 'end' || head) alignEdge(view, !head)
 }
 
 // A folded block can survive a cut as a placeholder without its
@@ -56,12 +96,22 @@ function openBoundaryFolds(view: EditorView, direction: Direction, cut: number) 
   if (effects.length) view.dispatch({ effects })
 }
 
-export function appendChanges(view: EditorView, window: TextWindow, direction: Direction, part: FileSegment) {
+export interface WindowEdit {
+  changes: ChangeSet
+  anchor: ReturnType<typeof captureAnchor>
+}
+
+// Sample on arrival, since the reader can move while the request is in flight.
+export function appendChanges(view: EditorView, window: TextWindow, kind: AdjacentRead, part: FileSegment) {
+  const direction = readDirection(kind)
   const { selection, doc } = view.state
-  const { from, to } = selection.main
-  const visible = view.viewport
-  const keep = from === to ? visible : { from: Math.min(from, visible.from), to: Math.max(to, visible.to) }
-  const { next, cut, added } = extendWindow(window, direction, part, keep)
+  const range = selection.main
+  const { visible } = measureViewport(view)
+  const keep = !range.empty && (view.dom.matches(':active') || range.from <= visible.to && range.to >= visible.from)
+  // Reading left moves the other rows offscreen. Keeping them would
+  // also retain every piece of the long line between here and its end.
+  const reading = kind === 'readingLeft' && !view.lineWrapping && visible.from === 0 ? { from: 0, to: 0 } : visible
+  const { next, cut, added } = extendWindow(window, direction, part, reading, keep ? range : undefined)
   const updated = next.source.doc
   const changes = ChangeSet.of(direction === 'before' ? [
     { from: 0, insert: updated.slice(0, added) }, { from: doc.length - cut, to: doc.length },
@@ -69,51 +119,21 @@ export function appendChanges(view: EditorView, window: TextWindow, direction: D
     { from: 0, to: cut }, { from: doc.length, insert: updated.slice(updated.length - added) },
   ], doc.length)
   openBoundaryFolds(view, direction, cut)
-  return { next, changes }
+  // Locating visible text can flush a pending scroll. Measure the
+  // anchor after that and after unfolding, against the current layout.
+  const anchor = captureAnchor(view, window, kind)
+  return { next, edit: { changes, anchor } }
 }
 
-// Sample when the result arrives, since the user may have moved while
-// waiting. Adding a gutter can change wrapping even without any edits.
-export function updateWindow(
-  view: EditorView, window: TextWindow, effects: StateEffect<unknown>[], changes?: ChangeSet,
-) {
-  const last = lastPart(window)
-  const scroller = view.scrollDOM
-  const box = scroller.getBoundingClientRect()
-  const anchor = view.posAtCoords({ x: box.left + 2, y: box.top + view.defaultLineHeight / 2 }, false)
-  const top = view.coordsAtPos(anchor)?.top
-  const left = scroller.scrollLeft
-  const atEnd = last.ref.end === last.size && atBottom(view)
-  const mapped = changes ? changes.mapPos(anchor, 1) : anchor
-  // Let CodeMirror map nonempty selections without expanding folds.
+export function updateWindow(view: EditorView, window: TextWindow, effects: StateEffect<unknown>[], edit?: WindowEdit) {
+  // Adding a gutter can change wrapping even without any edits.
+  const anchor = edit?.anchor ?? captureAnchor(view, window)
+  const changes = edit?.changes
+  // Never leave a truncated selection after evicting one end of it.
   const cursor = view.state.selection.main
-  const selection = changes && cursor.empty && !cursor.head ? { anchor: changes.mapPos(0, 1) } : undefined
+  const moved = changes && cursor.map(changes, 1)
+  const selection = moved && (cursor.empty && !cursor.head || moved.to - moved.from < cursor.to - cursor.from)
+    ? { anchor: moved.head } : undefined
   view.dispatch({ changes, effects, selection })
-  if (atEnd) {
-    view.dispatch({ effects: EditorView.scrollIntoView(view.state.doc.length, { y: 'end' }) })
-    alignEdge(view, true)
-  }
-  else if (top !== undefined) {
-    view.dispatch({ effects: EditorView.scrollIntoView(mapped, { y: 'start', yMargin: Math.max(0, top - box.top) }) })
-  }
-  restoreHorizontal(view, mapped, left)
-}
-
-export function approachingEdge(view: EditorView, window: TextWindow): Direction | undefined {
-  const { scrollTop, scrollHeight, clientHeight } = view.scrollDOM
-  const distance = scrollHeight - clientHeight
-  if (clientHeight <= 0) return
-  const last = lastPart(window)
-  // A line jump near EOF may yield only the last few lines. Fill a
-  // short viewport without chasing a single unwrapped line indefinitely.
-  if (distance <= 0) {
-    if (window.parts.length >= maxParts) return
-    if (last.ref.end < last.size) return 'after'
-    if (firstPart(window).ref.start) return 'before'
-    return
-  }
-  const remaining = distance - scrollTop
-  const threshold = Math.min(distance / 3, clientHeight * 3)
-  if (scrollTop <= threshold && firstPart(window).ref.start > 0) return 'before'
-  if (remaining <= threshold && last.ref.end < last.size) return 'after'
+  restoreAnchor(view, anchor, changes)
 }

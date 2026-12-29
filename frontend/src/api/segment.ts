@@ -38,13 +38,16 @@ export interface TextPosition {
 
 export type LocateRequest = Required<DirectoryRequest> & (
   | ({ mode: 'line'; encoding?: TextEncoding; base?: SegmentRef } & TextPosition)
-  | { mode: 'start' | 'count'; base: SegmentRef }
+  | { mode: 'start' | 'count' | 'lineStart' | 'nextLine'; base: SegmentRef }
 )
 
 export interface LocateResult {
   start?: TextPosition // Start of the requested or returned segment.
   segment?: FileSegment
+  previous?: FileSegment // Context immediately before the nextLine target.
   lines?: number
+  lastLine?: boolean // No LF after the requested edge.
+  atEnd?: boolean // The target is the empty line after a final LF.
 }
 
 const readErrors = [
@@ -60,7 +63,7 @@ export interface BinaryFile extends FileMetadata {
   error: 'binary'
 }
 
-function matchesRequest(part: FileSegment, request: SegmentRequest | Extract<LocateRequest, { mode: 'line' }>) {
+function matchesRequest(part: FileSegment, request: SegmentRequest | LocateRequest) {
   const { ref, size } = part
   if (!Number.isSafeInteger(size) || size < 0 || !Number.isInteger(part.modified) ||
     typeof part.text !== 'string' || typeof part.bom !== 'boolean' ||
@@ -75,6 +78,8 @@ function matchesRequest(part: FileSegment, request: SegmentRequest | Extract<Loc
   if (encoding && ref.encoding !== encoding) return false
   switch (request.mode) {
     case 'line':
+    case 'lineStart':
+    case 'nextLine':
       return true
     case 'at':
       return ref.start <= request.offset &&
@@ -85,6 +90,8 @@ function matchesRequest(part: FileSegment, request: SegmentRequest | Extract<Loc
       return ref.end === request.base.start
     case 'after':
       return ref.start === request.base.end
+    default:
+      return false
   }
 }
 
@@ -93,8 +100,16 @@ export function readSegment(request: SegmentRequest, signal: AbortSignal) {
 }
 
 export function locate(request: LocateRequest, signal: AbortSignal) {
-  return read<LocateResult>('locate', request, signal, ({ start, segment, lines }) => {
+  return read<LocateResult>('locate', request, signal, ({ start, segment, previous, lines, lastLine, atEnd }) => {
     if (request.mode === 'count') return Number.isSafeInteger(lines) && lines! > 0
+    if (request.mode === 'lineStart' || request.mode === 'nextLine') {
+      if (lastLine) return request.mode === 'nextLine' && !segment && !previous
+      if (!segment || !matchesRequest(segment, request)) return false
+      if (request.mode === 'lineStart') return !previous && !segment.startsMidLine && segment.ref.start <= request.base.start
+      if (previous && !matchesRequest(previous, { ...request, mode: 'before', base: segment.ref })) return false
+      return atEnd ? segment.ref.end === segment.size && segment.text.endsWith('\n')
+        : !segment.startsMidLine && segment.ref.start > request.base.end
+    }
     if (!start || !Number.isSafeInteger(start.line) || start.line < 1 ||
       !Number.isSafeInteger(start.column) || start.column < 1) return false
     if (request.mode === 'line') {

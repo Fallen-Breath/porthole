@@ -5,12 +5,17 @@ import { session } from '../../auth/session'
 import { fileError } from '../reader'
 import type { Direction } from './window'
 
-type Operation = Direction | 'open' | 'jump' | 'jumpEnd' | 'resolve' | 'count'
+export type AdjacentRead = Direction | 'readingLeft'
+type Operation = AdjacentRead | 'open' | 'jump' | 'jumpEnd' | 'lineStart' | 'nextLine' | 'resolve' | 'count'
 type Read = (signal: AbortSignal, allowLongScan: boolean) => Promise<SegmentError | undefined>
+
+export function readDirection(kind: AdjacentRead): Direction {
+  return kind === 'readingLeft' ? 'before' : kind
+}
 
 export function messageFor(error: SegmentError, kind: Operation) {
   switch (error) {
-    case 'scanLimitExceeded': return 'reader.segment.scan.' + kind
+    case 'scanLimitExceeded': return 'reader.segment.scan.' + (kind === 'readingLeft' ? 'before' : kind)
     case 'busy':
     case 'changed': return 'reader.segment.' + error
     case 'unauthenticated': return 'files.error.readFailed'

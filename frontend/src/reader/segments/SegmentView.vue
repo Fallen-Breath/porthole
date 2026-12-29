@@ -1,8 +1,8 @@
 <script setup lang="ts">
 import { LoaderCircle, X } from '@lucide/vue'
-import { Compartment, EditorState, type ChangeSet } from '@codemirror/state'
+import { Compartment, EditorState } from '@codemirror/state'
 import { EditorView } from '@codemirror/view'
-import { computed, onBeforeUnmount, onMounted, ref, shallowRef, useTemplateRef } from 'vue'
+import { computed, onBeforeUnmount, onMounted, ref, shallowRef, useTemplateRef, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
 
 import type { TextEncoding } from '../../api/file'
@@ -13,16 +13,22 @@ import { useNotices } from '../../notices'
 import { associations, temporaryLanguages } from '../../preferences/associations'
 import { encodingFor, rememberEncoding } from '../../preferences/encodings'
 import UnsupportedView from '../UnsupportedView.vue'
-import { focusSource, readingCenter } from '../editor'
+import { focusSource } from '../editor'
 import { encodingLabel, wrap, type EncodingControl } from '../reader'
 import { useSourceExtensions } from '../sourceExtensions'
 import { languageMode } from '../syntax'
 import { editorClasses } from '../typography'
-import { appendChanges, approachingEdge, atBottom, destinationOffset, gutter, reveal, updateWindow } from './display'
-import { messageFor, useReadOperation } from './requests'
+import LineActions from './LineActions.vue'
 import {
-  firstPart, lastPart, locationAt, openWindow, originalPosition, resolveStart,
-  type Destination, type Direction, type TextWindow,
+  appendChanges, createLineEdges, destinationOffset, dragFromStart, gutter, truncatedStart, updateWindow, type WindowEdit,
+} from './display'
+import { messageFor, readDirection, useReadOperation, type AdjacentRead } from './requests'
+import {
+  approachingEdge, layoutViewport, measureViewport, readingTarget, reveal, segmentCenter, wrapPosition,
+} from './viewport'
+import {
+  firstPart, includesLastLine, isPartialLine, lastPart, loadedRange, locationAt, openWindow, originalPosition, resolveStart,
+  type Destination, type TextWindow,
 } from './window'
 
 const props = defineProps<{ location: Location; wide: boolean; initial?: Destination }>()
@@ -69,10 +75,33 @@ const lineEnding = computed(() => {
 let view: EditorView | undefined
 let frame: number | undefined
 const numbers = new Compartment()
+const layout = new Compartment()
+const edges = createLineEdges()
+const atLeft = ref(true)
+const lastLine = computed(() => !!current.value && includesLastLine(current.value))
+const pendingLineAction = computed(() => {
+  const op = action.state.value
+  return op?.controller && (op.kind === 'readingLeft' || op.kind === 'lineStart' || op.kind === 'nextLine')
+})
 const extensions = useSourceExtensions(
   () => view, () => current.value!.source, () => current.value ? mode.value.syntax : null,
-  () => wrap.value, () => notices.show('syntax', { message: 'reader.error.syntax' }),
+  () => notices.show('syntax', { message: 'reader.error.syntax' }),
 )
+
+function lineLayout(window: TextWindow) {
+  return [
+    wrap.value ? EditorView.lineWrapping : edges.controls(window),
+    firstPart(window).startsMidLine ? truncatedStart : [],
+  ]
+}
+
+watch(wrap, () => {
+  if (!view || !current.value) return
+  const anchor = wrapPosition(view, current.value)
+  view.dispatch({ effects: layout.reconfigure(lineLayout(current.value)) })
+  view.dispatch({ effects: EditorView.scrollIntoView(anchor, { y: 'center', x: 'center' }) })
+  schedule()
+})
 
 function updateCursor(state: EditorState) {
   const window = current.value!
@@ -82,7 +111,26 @@ function updateCursor(state: EditorState) {
   selected.value = count
 }
 
+function warnPartialLine() {
+  const { selection, doc } = view!.state
+  if (!selection.main.empty) return
+  if (isPartialLine(current.value!, doc.lineAt(selection.main.head))) {
+    notices.show('partialLine', { message: 'reader.segment.partialLine' })
+  }
+}
+
+function warnPartialSelection(state: EditorState) {
+  const { from, to } = state.selection.main
+  if (from || !to || to !== state.doc.length) return
+  if (loadedRange(current.value!).partial) {
+    notices.show('partialSelection', { message: 'reader.segment.partialSelection' })
+  }
+}
+
 function adopt(window: TextWindow) {
+  if (window.source.limitedTabs && !current.value?.source.limitedTabs) {
+    notices.show('tabs', { message: 'reader.narrowTabs' })
+  }
   if (!firstPart(window).ref.start) {
     const line = window.source.doc.line(1).text
     shebang.value = line.startsWith('#!') ? line : ''
@@ -100,9 +148,13 @@ function replace(window: TextWindow, target: Destination) {
     doc: window.source.doc, selection: { anchor: offset },
     extensions: [
       extensions(numbers.of(gutter(window))),
-      EditorView.domEventObservers({ scroll: schedule }),
+      layout.of(lineLayout(window)),
+      EditorView.mouseSelectionStyle.of((editor, event) =>
+        firstPart(current.value!).ref.start ? dragFromStart(editor, event) : null),
+      EditorView.domEventObservers({ scroll: schedule, copy: warnPartialLine }),
       EditorView.updateListener.of(update => {
         if (update.docChanged || update.selectionSet) updateCursor(update.state)
+        if (update.selectionSet && !update.docChanged) warnPartialSelection(update.state)
         if (update.viewportChanged || update.geometryChanged) schedule()
       }),
     ],
@@ -114,22 +166,20 @@ function replace(window: TextWindow, target: Destination) {
   schedule()
 }
 
-function apply(next: TextWindow, changes?: ChangeSet) {
+function apply(next: TextWindow, edit?: WindowEdit) {
   const previous = current.value!
   adopt(next)
   const effects = previous.start?.line === next.start?.line ? [] : [numbers.reconfigure(gutter(next))]
-  if (changes || effects.length) updateWindow(view!, previous, effects, changes)
+  if (edit && (!wrap.value || firstPart(previous).startsMidLine !== firstPart(next).startsMidLine)) {
+    effects.push(layout.reconfigure(lineLayout(next)))
+  }
+  if (edit || effects.length) updateWindow(view!, previous, effects, edit)
   updateCursor(view!.state)
   schedule()
 }
 
 function here() {
-  if (!view || !current.value) return { offset: 0 }
-  if (!firstPart(current.value).ref.start &&
-    view.scrollDOM.scrollTop <= view.documentPadding.top + view.defaultLineHeight / 2) return { offset: 0 }
-  const last = lastPart(current.value)
-  if (last.ref.end === last.size && atBottom(view)) return 'end' as const
-  return { offset: locationAt(current.value, readingCenter(view)).offset }
+  return view && current.value ? readingTarget(measureViewport(view), current.value) : { offset: 0 }
 }
 
 function open(target: Destination, encoding?: TextEncoding, remember = false, base?: SegmentRef) {
@@ -176,7 +226,8 @@ function navigate(target: Destination) {
     reveal(view!, offset, target)
     return
   }
-  open(target, undefined, false, locationAt(window, readingCenter(view!)).part.ref)
+  const center = segmentCenter(measureViewport(view!))
+  open(target, undefined, false, locationAt(window, center).part.ref)
 }
 
 function jump(line: number, column: number) {
@@ -207,15 +258,44 @@ function resolve(count = false) {
   })
 }
 
-function extend(direction: Direction) {
-  const base = (direction === 'before' ? firstPart : lastPart)(current.value!).ref
-  void adjacent.run(direction, async (signal, allowLongScan) => {
-    const part = await readSegment({ ...location, mode: direction, base, allowLongScan }, signal)
+function jumpFromEdge(mode: 'lineStart' | 'nextLine') {
+  focusSource(view!)
+  const window = current.value!
+  const next = mode === 'nextLine'
+  const base = (next ? lastPart : firstPart)(window).ref
+  void action.run(mode, async signal => {
+    const result = await locate({ ...location, mode, base }, signal)
+    if (signal.aborted) return
+    if (typeof result === 'string') return result
+    if ('error' in result) return 'unavailable'
+    if (result.lastLine) {
+      current.value = { ...current.value!, noBreakAfter: base.end }
+      return
+    }
+    const part = result.segment!
+    // At EOF the returned line break belongs to the preceding line.
+    const line = window.start && window.start.line + (next ? window.source.doc.lines : 0)
+    const start = line ? (result.atEnd ? { line: line - 1 } : { line, column: 1 }) : undefined
+    const opened = openWindow(part, !!window.source.manualEncoding, start, window.total, result.previous)
+    return replace(opened, result.atEnd ? 'end' : { offset: part.ref.start })
+  })
+}
+
+function extend(kind: AdjacentRead) {
+  const request = kind === 'readingLeft' ? action : adjacent
+  if (kind === 'readingLeft') {
+    focusSource(view!)
+    adjacent.clear()
+  }
+  const mode = readDirection(kind)
+  const base = (mode === 'before' ? firstPart : lastPart)(current.value!).ref
+  void request.run(kind, async (signal, allowLongScan) => {
+    const part = await readSegment({ ...location, mode, base, allowLongScan }, signal)
     if (signal.aborted) return
     if (typeof part === 'string') return part
     if ('error' in part) return 'unavailable'
-    const { next, changes } = appendChanges(view!, current.value!, direction, part)
-    apply(next, changes)
+    const { next, edit } = appendChanges(view!, current.value!, kind, part)
+    apply(next, edit)
   })
 }
 
@@ -225,11 +305,16 @@ function schedule() {
     frame = undefined
     const window = current.value
     if (!view || !window) return
-    const target = here()
+    const edgeHost = edges.widgets.some(row => row.host.value) ? host.value! : undefined
+    const viewport = layoutViewport(view, edgeHost)
+    if (edgeHost) atLeft.value = view.scrollDOM.scrollLeft < 1
+    const target = readingTarget(viewport, window)
     const offset = target === 'end' ? 0 : target.offset
     const size = firstPart(window).size
     percentage.value = target === 'end' ? 100 : offset ? Math.max(1, Math.min(99, Math.round(offset * 100 / size))) : 0
-    const direction = approachingEdge(view, window)
+    // A retry still needs the same first segment, even while showing an error.
+    if (action.state.value?.kind === 'readingLeft') return
+    const direction = approachingEdge(viewport, window)
     const edge = adjacent.state.value
     if (!direction && edge?.cancelled) adjacent.clear()
     if (direction && direction !== edge?.kind && session.state !== 'expired' && !changed.value) extend(direction)
@@ -261,8 +346,7 @@ defineExpose({
     const window = current.value
     if (!window) return
     return {
-      first: firstPart(window).ref.start, end: lastPart(window).ref.end, size: firstPart(window).size,
-      place: place.value, percentage: percentage.value, percent, resolve,
+      ...loadedRange(window), place: place.value, percentage: percentage.value, percent, resolve,
     }
   }),
 })
@@ -272,6 +356,13 @@ defineExpose({
   <div class="segment-view">
     <UnsupportedView v-if="binary" :location :file="binary" :wide :encoding="control" />
     <div v-show="!binary" ref="host" class="source-editor code-editor" :class="editorClasses" />
+    <template v-for="row in edges.widgets" :key="row.side">
+      <Teleport v-if="row.host.value" :to="row.host.value">
+        <LineActions :side="row.side" :at-left :last-line :line="current?.start?.line"
+                     :class="{ invisible: pendingLineAction }"
+                     @jump="jumpFromEdge" @read-left="extend('readingLeft')" />
+      </Teleport>
+    </template>
     <span v-if="control.warning" class="sr-only" role="status">{{ control.warning }} {{ t('reader.encoding.reopen') }}</span>
     <div v-if="status?.error === 'scanLimitExceeded'" class="scan-notice notice-card" role="status"
          :class="{ empty: !current && !binary }">
@@ -290,7 +381,7 @@ defineExpose({
       <template v-if="status.controller">
         <LoaderCircle class="animate-spin" :size="16" />
         {{ t('reader.segment.' + status.kind) }}
-        <button @click="cancel">{{ t('common.cancel') }}</button>
+        <button class="density-aware" @click="cancel">{{ t('common.cancel') }}</button>
       </template>
       <template v-else>
         <span>{{ status.cancelled ? t('reader.segment.stopped') : t(messageFor(status.error!, status.kind)) }}</span>
@@ -306,6 +397,26 @@ defineExpose({
 
 <style scoped>
 .segment-view { position: relative; display: flex; flex: 1; min-width: 0; min-height: 0; }
+/* A leading inline box can wrap onto its own row before a long token. */
+.segment-view :deep(.truncated-start)::before {
+  content: '';
+  float: inline-start;
+  width: 1.43em;
+  height: 1lh;
+  margin-inline-end: 1ch;
+  background: var(--muted);
+  mask: url("data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 20 14'><path d='M5.5 3 1.5 7l4 4' fill='none' stroke='black' stroke-width='1.55' stroke-linecap='round' stroke-linejoin='round'/><circle cx='9' cy='7' r='1.25'/><circle cx='13.5' cy='7' r='1.25'/><circle cx='18' cy='7' r='1.25'/></svg>") center / contain no-repeat;
+  pointer-events: none;
+  user-select: none;
+}
+/* Extend the controls across CodeMirror's sticky gutter, as in the Diff reader. */
+.segment-view :deep(.line-edge) {
+  position: relative;
+  margin-left: calc(-1 * var(--edge-inset, 0px));
+  z-index: 201;
+  user-select: none;
+  -webkit-user-select: none;
+}
 .scan-notice {
   position: absolute;
   inset-inline: 12px;
@@ -343,7 +454,11 @@ defineExpose({
   border-radius: 10px;
 }
 .empty { top: 0; bottom: 0; height: fit-content; }
-.pending:not(.empty) { animation: appear .15s step-end; }
+.pending:not(.empty) {
+  bottom: 8px;
+  padding-block: 0;
+  animation: appear .15s step-end;
+}
 @keyframes appear { from { visibility: hidden; } }
 .segment-status button { color: var(--accent); font-weight: 550; min-height: var(--control-size); flex: none; }
 </style>

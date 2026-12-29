@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import { foldState, type LanguageDescription } from '@codemirror/language'
+import { Compartment } from '@codemirror/state'
 import { EditorView } from '@codemirror/view'
 import { onBeforeUnmount, onMounted, useTemplateRef, watch } from 'vue'
 
@@ -27,8 +28,12 @@ const emit = defineEmits<{
 const host = useTemplateRef('host')
 let view: EditorView
 const extensions = useSourceExtensions(
-  () => view, () => props.source, () => props.syntax, () => props.wrap, () => emit('syntaxError'), props.preview,
+  () => view, () => props.source, () => props.syntax, () => emit('syntaxError'), props.preview,
 )
+const wrapping = new Compartment()
+watch(() => props.wrap, enabled => {
+  view?.dispatch({ effects: wrapping.reconfigure(enabled ? EditorView.lineWrapping : []) })
+})
 
 function jump(line: number, column: number) {
   return jumpTo(view, line, column)
@@ -90,6 +95,7 @@ onMounted(() => {
     scrollTo,
     extensions: [
       extensions(numberGutter()),
+      wrapping.of(props.wrap ? EditorView.lineWrapping : []),
       initial ? foldState.init(() => initial.folds) : [],
       EditorView.updateListener.of(update => {
         if (update.docChanged || update.selectionSet) emit('position', ...props.source.cursorPosition(update.state))

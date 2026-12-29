@@ -17,9 +17,12 @@ type locateRequest struct {
 }
 
 type locateResult struct {
-	Start   *textPosition `json:"start,omitzero"`
-	Segment *segment      `json:"segment,omitzero"`
-	Lines   int64         `json:"lines,omitzero"`
+	Start    *textPosition `json:"start,omitzero"`
+	Segment  *segment      `json:"segment,omitzero"`
+	Previous *segment      `json:"previous,omitzero"`
+	Lines    int64         `json:"lines,omitzero"`
+	LastLine bool          `json:"lastLine,omitzero"`
+	AtEnd    bool          `json:"atEnd,omitzero"`
 }
 
 func (req locateRequest) valid() bool {
@@ -29,7 +32,7 @@ func (req locateRequest) valid() bool {
 	switch req.Mode {
 	case "line":
 		return (req.Encoding == "" || req.Encoding.valid()) && req.Line > 0 && req.Column > 0
-	case "start", "count":
+	case "start", "count", "lineStart", "nextLine":
 		return req.Base != nil && req.Encoding == "" && req.Line == 0 && req.Column == 0
 	}
 	return false
@@ -42,15 +45,37 @@ func (req locateRequest) locate(ctx context.Context, rd *reader) (locateResult, 
 	}
 	defer file.Close()
 	var enc, bom textEncoding
-	if req.Mode == "line" {
+	if req.Mode == "start" || req.Mode == "count" {
+		enc = req.Base.Encoding
+	} else {
 		enc, bom, err = fileEncoding(file, req.Encoding, req.Base)
 		if err != nil {
 			return locateResult{}, err
 		}
-	} else {
-		enc = req.Base.Encoding
 	}
-	key := indexKey{tag, enc}
+	var result locateResult
+	if req.Mode == "lineStart" || req.Mode == "nextLine" {
+		result, err = req.relativeLine(ctx, file)
+		if err == nil {
+			err = file.CheckMetadata()
+		}
+	} else {
+		result, err = req.indexed(ctx, rd, file, indexKey{tag, enc})
+	}
+	if err != nil {
+		return locateResult{}, err
+	}
+	if result.Segment != nil {
+		result.Segment.setMetadata(file, tag, bom)
+	}
+	if result.Previous != nil {
+		result.Previous.setMetadata(file, tag, bom)
+	}
+	return result, nil
+}
+
+func (req locateRequest) indexed(ctx context.Context, rd *reader, file *files.RegularFile, key indexKey) (locateResult, error) {
+	tag, enc := key.tag, key.encoding
 	idx, generation := rd.indexes.get(key)
 	if len(idx.marks) > 0 {
 		// An index may have been built by another reader. A stale sample
@@ -72,7 +97,6 @@ func (req locateRequest) locate(ctx context.Context, rd *reader) (locateResult, 
 		if err != nil {
 			return locateResult{}, err
 		}
-		part.setMetadata(file, tag, bom)
 		result.Start, result.Segment = &start, &part
 	case "start":
 		mark, err := idx.scan(ctx, file, enc, req.Base.Start, 0)
