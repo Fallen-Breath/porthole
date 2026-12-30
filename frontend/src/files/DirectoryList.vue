@@ -246,7 +246,8 @@ function keydown(event: KeyboardEvent) {
 
 <template>
   <div class="directory-list">
-    <FileActions v-if="actions" :key="actions.location.path" v-bind="actions" :can-split="canSplit" :mark="actionMark"
+    <FileActions v-if="actions" :key="actions.location.path" v-bind="actions" :size="actions.item.info?.size"
+                 :can-split="canSplit" :mark="actionMark"
                  @split="emit('open', actions.location.path, actions.item, true)" @close="actions = undefined">
       <button v-if="searchableFolder" class="action" @click="emit('search', actions.location.path); actions = undefined">
         <TextSearch :size="17" />{{ t('search.inFolder') }}

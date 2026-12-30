@@ -12,7 +12,7 @@ import { DialogContent, PopoverContent } from '../overlays'
 import { displayPath } from './directory'
 import { fileIcon } from './display'
 
-const props = defineProps<{ anchor?: DOMRect; name: string; label?: string; item?: DirectoryEntry }>()
+const props = defineProps<{ anchor?: DOMRect; name: string; label?: string; item?: DirectoryEntry; onBack?: () => void }>()
 const emit = defineEmits<{ close: [] }>()
 const { t } = useI18n()
 const rect = props.anchor
@@ -20,6 +20,12 @@ const reference = rect && matchMedia('(min-width: 360px) and (min-height: 400px)
   ? { getBoundingClientRect: () => rect } : undefined
 const previousFocus = document.activeElement
 const panel = useTemplateRef('panel')
+
+function escape(event: KeyboardEvent) {
+  if (!props.onBack) return
+  event.preventDefault()
+  props.onBack()
+}
 
 function focusContextMenu(event: Event) {
   // Right clicks anchor at a point. Keyboard openings use the trigger's bounds
@@ -50,7 +56,7 @@ function restoreFocus(event: Event) {
     <PopoverPortal>
       <PopoverContent as-child :aria-label="[displayPath(name), label].filter(Boolean).join(' ')" :reference="reference"
                       align="start" :side-offset="2" :collision-padding="8" sticky="always" prioritize-position
-                      @open-auto-focus="focusContextMenu" @close-auto-focus="restoreFocus">
+                      @open-auto-focus="focusContextMenu" @close-auto-focus="restoreFocus" @escape-key-down="escape">
         <div ref="panel" class="actions action-popover density-aware" @pointermove="followPointer"><slot /></div>
       </PopoverContent>
     </PopoverPortal>
@@ -58,7 +64,7 @@ function restoreFocus(event: Event) {
   <DialogRoot v-else open @update:open="emit('close')">
     <DialogPortal>
       <DialogOverlay class="dialog-overlay" />
-      <DialogContent class="dialog actions" :aria-describedby="undefined" @open-auto-focus="focusContextMenu">
+      <DialogContent class="dialog actions" :aria-describedby="undefined" :on-back @open-auto-focus="focusContextMenu">
         <header>
           <component :is="fileIcon(item ?? name)" :size="20" class="shrink-0 text-(--accent)" />
           <DialogTitle class="flex min-w-0 flex-1 items-center gap-2">
@@ -135,7 +141,7 @@ bdi {
 
 :is(.action-list, .action-popover) :deep(:is(button, a):focus:is(:hover, :focus-visible)) {
   color: var(--accent);
-  background: var(--soft);
+  background-color: var(--soft);
   /* Forced colors replace the background, but keep the outline. */
   outline: 2px solid transparent;
   outline-offset: -2px;

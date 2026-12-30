@@ -9,7 +9,7 @@ export interface FileMetadata {
 }
 
 interface FileBytes extends FileMetadata {
-  bytes: Uint8Array
+  bytes: Uint8Array<ArrayBuffer>
   etag: string | null // A length change during the read rules out reuse.
 }
 

@@ -46,6 +46,10 @@ const separator = path.lastIndexOf('/')
 const name = displayPath(path.slice(separator + 1))
 const directory = displayPath(path.slice(0, separator) || '/')
 const file = computed(() => props.source.scope ? undefined : props.source)
+const fileBytes = computed(() => {
+  const content = file.value?.content
+  if (content && 'bytes' in content) return content.bytes
+})
 const diff = computed(() => props.source.scope ? props.source.content : undefined)
 const version = computed(() => {
   const page = props.source
@@ -122,7 +126,8 @@ const actionLocation = computed(() => (diff.value || file.value?.version) && tre
 
   <FileActions v-if="actions" :location="actionLocation" :version="version" :item="file?.item"
                :encoding="encoding?.file?.manual ? encoding.file.encoding : undefined"
-               :size="file?.content?.size" :paused="source.paused" can-split :position="position"
+               :bytes="fileBytes" :size="source.paused || file?.refreshError ? undefined : file?.content?.size"
+               :paused="source.paused" can-split :position="position"
                :anchor="actions.anchor" @close="actions = undefined" @split="emit('split')">
     <DiffSources v-if="diff && access === 'trusted'" :diff="diff" @open="actions = undefined; emit('open', $event)" />
   </FileActions>

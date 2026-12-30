@@ -5,6 +5,14 @@ import { checkDiskFile } from '../api/download'
 import { onLoginDismissed, session } from '../auth/session'
 import type { Location } from './directory'
 
+export function downloadFile(name: string, source: string | Blob) {
+  const link = document.createElement('a')
+  link.href = typeof source === 'string' ? source : URL.createObjectURL(source)
+  link.download = name
+  link.click()
+  if (source instanceof Blob) setTimeout(() => URL.revokeObjectURL(link.href), 5000)
+}
+
 export function useDownload(location: Location, onDownload?: () => void) {
   const { t } = useI18n()
   const downloading = ref(false)
@@ -30,10 +38,7 @@ export function useDownload(location: Location, onDownload?: () => void) {
         failure.value = result === 'unavailable' || result === 'invalidPath' ? 'downloadFailed' : result
         return
       }
-      const link = document.createElement('a')
-      link.href = result.url
-      link.download = location.path.split('/').pop()!
-      link.click()
+      downloadFile(location.path.split('/').pop()!, result.url)
       onDownload?.()
     } catch (error) {
       if (!signal.aborted) throw error
