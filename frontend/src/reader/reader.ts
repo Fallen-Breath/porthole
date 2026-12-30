@@ -39,7 +39,6 @@ export interface EncodingControl {
   name: string
   file?: Pick<FileContent, 'encoding' | 'manual' | 'bom'>
   warning?: string
-  paused?: boolean
   busy: boolean
   select: (encoding?: TextEncoding) => void
 }

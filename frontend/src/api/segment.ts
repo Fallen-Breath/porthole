@@ -1,33 +1,35 @@
 import { fileErrors, type DirectoryRequest } from './directory.ts'
-import { isTextEncoding, type FileMetadata, type TextEncoding } from './file'
+import { decodeText, guessEncoding, isTextEncoding, type DecodedText, type TextEncoding } from './encoding.ts'
+import { contentMetadata, type FileMetadata } from './file.ts'
 
-export type { TextEncoding } from './file'
+export type { TextEncoding } from './encoding.ts'
 
 export interface SegmentRef {
   // Half-open range in the original file, including any BOM or CRLF.
   start: number
   end: number
-  encoding: TextEncoding
   tag: string
   digest: string
 }
 
 export type SegmentRequest = Required<DirectoryRequest> & {
+  encoding: TextEncoding
   // Only for an explicit retry of this request after scanLimitExceeded.
   allowLongScan?: boolean
 } & (
-  | { mode: 'at'; offset: number; encoding?: TextEncoding; base?: SegmentRef }
-  | { mode: 'end'; encoding?: TextEncoding; base?: SegmentRef }
+  | { mode: 'at'; offset: number; base?: SegmentRef }
+  | { mode: 'end'; base?: SegmentRef }
   | { mode: 'before' | 'after'; base: SegmentRef }
 )
 
-export interface FileSegment extends FileMetadata {
+interface SegmentMetadata extends FileMetadata {
   ref: SegmentRef
-  text: string
-  bom: boolean
+  signature?: TextEncoding
   startsMidLine: boolean
-  hadReplacement: boolean
-  suspect?: boolean
+}
+
+export interface FileSegment extends SegmentMetadata, DecodedText {
+  encoding: TextEncoding
 }
 
 // One-based line and Unicode code point column in the decoded original.
@@ -36,15 +38,15 @@ export interface TextPosition {
   column: number
 }
 
-export type LocateRequest = Required<DirectoryRequest> & (
-  | ({ mode: 'line'; encoding?: TextEncoding; base?: SegmentRef } & TextPosition)
+export type LocateRequest = Required<DirectoryRequest> & { encoding: TextEncoding } & (
+  | ({ mode: 'line'; base?: SegmentRef } & TextPosition)
   | { mode: 'start' | 'count' | 'lineStart' | 'nextLine'; base: SegmentRef }
 )
 
-export interface LocateResult {
+export interface LocateResult<T = FileSegment> {
   start?: TextPosition // Start of the requested or returned segment.
-  segment?: FileSegment
-  previous?: FileSegment // Context immediately before the nextLine target.
+  segment?: T
+  previous?: T // Context immediately before the nextLine target.
   lines?: number
   lastLine?: boolean // No LF after the requested edge.
   atEnd?: boolean // The target is the empty line after a final LF.
@@ -63,19 +65,15 @@ export interface BinaryFile extends FileMetadata {
   error: 'binary'
 }
 
-function matchesRequest(part: FileSegment, request: SegmentRequest | LocateRequest) {
+function matchesRequest(part: SegmentMetadata, request: SegmentRequest | LocateRequest) {
   const { ref, size } = part
   if (!Number.isSafeInteger(size) || size < 0 || !Number.isInteger(part.modified) ||
-    typeof part.text !== 'string' || typeof part.bom !== 'boolean' ||
-    typeof part.startsMidLine !== 'boolean' || typeof part.hadReplacement !== 'boolean' ||
+    typeof part.startsMidLine !== 'boolean' || (part.signature !== undefined && !isTextEncoding(part.signature)) ||
     !ref || !Number.isSafeInteger(ref.start) || !Number.isSafeInteger(ref.end) ||
     ref.start < 0 || ref.end > size || (size ? ref.start >= ref.end : ref.start !== ref.end) ||
-    typeof ref.tag !== 'string' || !ref.tag || typeof ref.digest !== 'string' || !ref.digest ||
-    !isTextEncoding(ref.encoding)) return false
+    typeof ref.tag !== 'string' || !ref.tag || typeof ref.digest !== 'string' || !ref.digest) return false
 
   if (request.base && request.base.tag !== ref.tag) return false
-  const encoding = ('encoding' in request && request.encoding) || request.base?.encoding
-  if (encoding && ref.encoding !== encoding) return false
   switch (request.mode) {
     case 'line':
     case 'lineStart':
@@ -95,35 +93,86 @@ function matchesRequest(part: FileSegment, request: SegmentRequest | LocateReque
   }
 }
 
-export function readSegment(request: SegmentRequest, signal: AbortSignal) {
-  return read<FileSegment>('segment', request, signal, part => matchesRequest(part, request))
+function decodeSegment(part: SegmentMetadata, bytes: Uint8Array, encoding: TextEncoding): FileSegment {
+  return { ...part, encoding, ...decodeText(bytes, encoding, part.ref.start, part.signature) }
+}
+
+function segmentBytes(request: SegmentRequest, signal: AbortSignal) {
+  return read('segment', request, signal, async response => {
+    const part = contentMetadata<SegmentMetadata>(response)
+    if (!part || !matchesRequest(part, request)) return
+    const bytes = new Uint8Array(await response.arrayBuffer())
+    if (bytes.length === part.ref.end - part.ref.start) return { part, bytes }
+  })
+}
+
+export async function readSegment(request: SegmentRequest, signal: AbortSignal) {
+  const result = await segmentBytes(request, signal)
+  return typeof result === 'string' ? result : decodeSegment(result.part, result.bytes, request.encoding)
+}
+
+interface OpeningSample {
+  encoding: TextEncoding
+  first?: FileSegment
+}
+
+// Request a UTF-8 boundary so the common case can display the sample
+// directly. A different encoding may require a different cut.
+export async function readHead(
+  { root, path }: Required<DirectoryRequest>, signal: AbortSignal,
+): Promise<OpeningSample | BinaryFile | SegmentError> {
+  const result = await segmentBytes({ root, path, mode: 'at', offset: 0, encoding: 'utf-8' }, signal)
+  if (typeof result === 'string') return result
+  const { part, bytes } = result
+  const complete = part.ref.end === part.size
+  const encoding = guessEncoding(bytes, complete)
+  if (!encoding) return { error: 'binary', size: part.size, modified: part.modified }
+  if (!complete && encoding !== 'utf-8') return { encoding }
+  return { encoding, first: decodeSegment(part, bytes, encoding) }
+}
+
+function validStart(start?: TextPosition): start is TextPosition {
+  return !!start && Number.isSafeInteger(start.line) && start.line > 0 &&
+    Number.isSafeInteger(start.column) && start.column > 0
 }
 
 export function locate(request: LocateRequest, signal: AbortSignal) {
-  return read<LocateResult>('locate', request, signal, ({ start, segment, previous, lines, lastLine, atEnd }) => {
-    if (request.mode === 'count') return Number.isSafeInteger(lines) && lines! > 0
-    if (request.mode === 'lineStart' || request.mode === 'nextLine') {
-      if (lastLine) return request.mode === 'nextLine' && !segment && !previous
-      if (!segment || !matchesRequest(segment, request)) return false
-      if (request.mode === 'lineStart') return !previous && !segment.startsMidLine && segment.ref.start <= request.base.start
-      if (previous && !matchesRequest(previous, { ...request, mode: 'before', base: segment.ref })) return false
-      return atEnd ? segment.ref.end === segment.size && segment.text.endsWith('\n')
-        : !segment.startsMidLine && segment.ref.start > request.base.end
+  return read<LocateResult>('locate', request, signal, async response => {
+    if (response.headers.get('Content-Type')?.startsWith('application/json')) {
+      const result: LocateResult = await response.json()
+      if (request.mode === 'count' && Number.isSafeInteger(result?.lines) && result.lines! > 0) return result
+      if (request.mode === 'start' && validStart(result?.start)) return result
+      if (request.mode === 'nextLine' && result?.lastLine) return result
+      return
     }
-    if (!start || !Number.isSafeInteger(start.line) || start.line < 1 ||
-      !Number.isSafeInteger(start.column) || start.column < 1) return false
+    const metadata = contentMetadata<LocateResult<SegmentMetadata>>(response)
+    if (!metadata?.segment || !matchesRequest(metadata.segment, request)) return
+    const { start, previous, segment, atEnd } = metadata
+    if (previous && (request.mode !== 'nextLine' ||
+      !matchesRequest(previous, { ...request, mode: 'before', base: segment.ref }))) return
+
+    // A next-line jump may include the preceding range in the same body.
+    const split = previous ? previous.ref.end - previous.ref.start : 0
+    const bytes = new Uint8Array(await response.arrayBuffer())
+    if (bytes.length !== split + segment.ref.end - segment.ref.start) return
+    const part = decodeSegment(segment, bytes.subarray(split), request.encoding)
     if (request.mode === 'line') {
-      return !!segment && matchesRequest(segment, request) && start.line <= request.line &&
-        (start.line < request.line || start.column <= request.column)
+      if (validStart(start) && (start.line < request.line ||
+        (start.line === request.line && start.column <= request.column))) return { segment: part, start }
+    } else if (request.mode === 'lineStart') {
+      if (!part.startsMidLine && part.ref.start <= request.base.start) return { segment: part }
+    } else if (request.mode === 'nextLine') {
+      if (atEnd ? part.ref.end !== part.size || !part.text.endsWith('\n')
+        : part.startsMidLine || part.ref.start <= request.base.end) return
+      return { segment: part, previous: previous && decodeSegment(previous, bytes.subarray(0, split), request.encoding), atEnd }
     }
-    return true
   })
 }
 
 async function read<T>(
   operation: 'segment' | 'locate', request: SegmentRequest | LocateRequest, signal: AbortSignal,
-  matches: (result: T) => boolean,
-): Promise<T | BinaryFile | SegmentError> {
+  parse: (response: Response) => Promise<T | undefined>,
+): Promise<T | SegmentError> {
   try {
     const response = await fetch('/api/file/' + operation, {
       method: 'POST',
@@ -134,16 +183,12 @@ async function read<T>(
       signal,
     })
     if (response.status === 401) return 'unauthenticated'
-    if (!response.headers.get('Content-Type')?.startsWith('application/json')) return 'unavailable'
     if (!response.ok) {
-      const failure: ReadFailure | BinaryFile = await response.json()
-      if (failure?.error === 'binary') {
-        return Number.isSafeInteger(failure.size) && Number.isInteger(failure.modified) ? failure : 'unavailable'
-      }
+      if (!response.headers.get('Content-Type')?.startsWith('application/json')) return 'unavailable'
+      const failure: ReadFailure = await response.json()
       return readErrors.includes(failure?.error) ? failure.error : 'unavailable'
     }
-    const result: T = await response.json()
-    return result && matches(result) ? result : 'unavailable'
+    return await parse(response) ?? 'unavailable'
   } catch (error) {
     signal.throwIfAborted()
     return error instanceof SyntaxError ? 'unavailable' : 'connection'

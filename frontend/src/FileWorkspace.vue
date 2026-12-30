@@ -10,7 +10,7 @@ import { useI18n } from 'vue-i18n'
 
 import HistoryActions from './HistoryActions.vue'
 import type { DirectoryEntry } from './api/directory'
-import type { TextEncoding } from './api/file'
+import { decodeFile, type TextEncoding } from './api/file'
 import type { Repository } from './api/git'
 import { onLoginDismissed, session } from './auth/session'
 import DirectoryList from './files/DirectoryList.vue'
@@ -30,6 +30,7 @@ import type { RecentFiles as FileHistory } from './history'
 import { useNotices } from './notices'
 import { PopoverContent } from './overlays'
 import { autoRefreshEnabled } from './preferences'
+import { rememberEncoding } from './preferences/encodings'
 import { bookmark, contextSide } from './reader/context'
 import type { ViewPosition } from './reader/editor'
 import {
@@ -719,21 +720,14 @@ function expandContext(pane: Pane, page: DiffPage, range: Expansion) {
   pane.open({ from: 'context', page, range, ...diffTarget(page), failed: git.readFailed })
 }
 
-function reopenWithEncoding(pane: Pane, encoding?: TextEncoding) {
+function selectEncoding(pane: Pane, encoding?: TextEncoding) {
   const file = pane.group.active?.source
-  function open(retrying = false) {
-    if (!file || file.scope || file.version || file !== pane.group.active?.source) return
-    cancelArrival()
-    // Both panes write the same temporary choice. A slower earlier
-    // selection must not replace the user's last choice for this path.
-    const peer = other(pane)
-    const pending = peer.pending
-    if (pending?.from === 'encoding' && pending.encoding !== encoding && tabKey(pending) === tabKey(file)) {
-      peer.cancelOpening()
-    }
-    pane.open({ from: 'encoding', page: file, path: file.path, root: file.root, encoding, retrying, retry: () => open(true) })
-  }
-  open()
+  if (!file || file.scope || !file.content || !('bytes' in file.content)) return
+  cancelArrival()
+  pane.cancelOpening()
+  // The other pane may share the bytes, but keeps its own reading result.
+  file.content = decodeFile(file.content, encoding)
+  rememberEncoding({ root: file.root ?? root, path: file.path }, encoding)
 }
 
 function toggleWhitespace(pane: Pane, page: DiffPage) {
@@ -1007,7 +1001,7 @@ function followButton(event: MouseEvent, selector: string) {
                              @open="(page, choice) => openSource(pane, page, choice)"
                              @review="(page, entry) => reviewChange(pane, page, entry)"
                              @refresh="refreshTab"
-                             @encoding="reopenWithEncoding(pane, $event)"
+                             @encoding="selectEncoding(pane, $event)"
                              @expand="(file, range) => expandContext(pane, file, range)"
                              @toggle-whitespace="toggleWhitespace(pane, $event)"
                              @activate="activate(pane)" @select="selectTab(pane, $event)"

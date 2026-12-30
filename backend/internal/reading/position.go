@@ -26,12 +26,7 @@ func (m lineMark) position(ctx context.Context, src io.ReaderAt, enc textEncodin
 		if _, err := src.ReadAt(data, off); err != nil {
 			return textPosition{}, err
 		}
-		if off == 0 {
-			bom := enc.bomSize(data)
-			off += int64(bom)
-			data = data[bom:]
-		}
-		text, used, _ := enc.decode(data, int64(len(data)) == end-off)
+		text, used := enc.decodePrefix(data, off, int64(len(data)) == end-off)
 		pos.Column += int64(utf8.RuneCountInString(text))
 		off += int64(used)
 	}
@@ -54,58 +49,55 @@ func (m lineMark) withContext(src io.ReaderAt, enc textEncoding) (lineMark, erro
 	return lineMark{m.line - lines, m.start - before + int64(first)}, nil
 }
 
-func (idx *lineIndex) jump(ctx context.Context, file *files.RegularFile, enc textEncoding, target textPosition) (segment, textPosition, error) {
+func (idx *lineIndex) jump(ctx context.Context, file *files.RegularFile, enc textEncoding, target textPosition) (byteWindow, textPosition, error) {
 	size := file.Size()
 	mark, err := idx.scan(ctx, file, enc, size, target.Line)
 	if err != nil {
-		return segment{}, textPosition{}, err
+		return byteWindow{}, textPosition{}, err
 	}
 	// The empty line after a final LF is a valid caret position. Keep the
 	// preceding line break in the result so the segment is nonempty.
 	if mark.start == size && size > 0 {
 		mark, err = idx.scan(ctx, file, enc, size-1, 0)
 		if err != nil {
-			return segment{}, textPosition{}, err
+			return byteWindow{}, textPosition{}, err
 		}
 	}
 	mark, err = mark.withContext(file, enc)
 	if err != nil {
-		return segment{}, textPosition{}, err
+		return byteWindow{}, textPosition{}, err
 	}
 	start := textPosition{mark.line, 1}
 	buf := make([]byte, min(segmentSize+2, size-mark.start))
 	for off := mark.start; ; {
 		if err := ctx.Err(); err != nil {
-			return segment{}, textPosition{}, err
+			return byteWindow{}, textPosition{}, err
 		}
-		part, err := enc.readAligned(file, off, buf)
-		if err != nil {
-			return segment{}, textPosition{}, err
+		data := buf[:min(segmentSize+2, size-off)]
+		if _, err := file.ReadAt(data, off); err != nil {
+			return byteWindow{}, textPosition{}, err
 		}
-		part.StartsMidLine = start.Column != 1
-		next, found, err := start.find(target, part.Text, part.Ref.End == size)
+		// The scan starts on a character boundary, so a full block
+		// also ends on a code unit boundary in UTF-16.
+		n := min(segmentSize, len(data))
+		n -= enc.splitCRLF(data, n)
+		text, used := enc.decodePrefix(data[:n], off, size-off <= segmentSize)
+		next, found, err := start.find(target, text, off+int64(used) == size)
 		if err != nil {
-			return segment{}, textPosition{}, err
+			return byteWindow{}, textPosition{}, err
 		}
 		if found {
-			return part, start, nil
+			return byteWindow{start: off, data: data[:used], startsMidLine: start.Column != 1}, start, nil
 		}
-		off, start = part.Ref.End, next
+		off += int64(used)
+		start = next
 	}
-}
-
-func (e textEncoding) readAligned(file *files.RegularFile, off int64, buf []byte) (segment, error) {
-	data := buf[:min(segmentSize+2, file.Size()-off)]
-	if _, err := file.ReadAt(data, off); err != nil {
-		return segment{}, err
-	}
-	return e.decodeSegment(data, off, 0, min(segmentSize, len(data)), file.Size()-off <= segmentSize), nil
 }
 
 // A window edge already identifies the line to leave or return to.
 // Search only the missing side, without counting lines from the file head.
-func (req locateRequest) relativeLine(ctx context.Context, file *files.RegularFile) (locateResult, error) {
-	enc := req.Base.Encoding
+func (req locateRequest) relativeLine(ctx context.Context, file *files.RegularFile, tag string) (locateResult, error) {
+	enc := req.Encoding
 	size := file.Size()
 	buf := make([]byte, segmentSize+2)
 	next := req.Mode == "nextLine"
@@ -157,19 +149,22 @@ func (req locateRequest) relativeLine(ctx context.Context, file *files.RegularFi
 		}
 		pos -= width + int64(enc.splitCRLF(tail, len(tail)-int(width)))
 	}
-	part, err := enc.readAligned(file, pos, buf)
+	window, err := enc.readWindow(ctx, file, pos, pos+min(segmentSize, size-pos), "after", false)
 	if err != nil {
 		return locateResult{}, err
 	}
-	part.StartsMidLine = atEnd
-	result := locateResult{Segment: &part, AtEnd: atEnd}
-	if next {
+	window.startsMidLine = atEnd
+	signature, err := window.signature(file)
+	if err != nil {
+		return locateResult{}, err
+	}
+	result := locateResult{Segment: window.segment(file, tag, signature), AtEnd: atEnd}
+	if next && pos > 0 {
 		// Show the skipped line's tail and the target in the same frame.
 		// A long scan for context must not block access to the target.
-		before := segmentRequest{Mode: "before", Base: &part.Ref}
-		previous, err := before.readWindow(ctx, file, size)
+		previous, err := enc.readWindow(ctx, file, max(0, pos-segmentSize), pos, "before", false)
 		if err == nil {
-			result.Previous = &previous
+			result.Previous = previous.segment(file, tag, signature)
 		} else if err != errScanLimitExceeded {
 			return locateResult{}, err
 		}

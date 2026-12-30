@@ -29,6 +29,18 @@ func Register(mux *http.ServeMux) {
 	mux.HandleFunc("POST /api/file/locate", rd.locate)
 }
 
+// Only bounded, ASCII metadata goes in the header. The body is the
+// original byte range, independent of the HTTP content encoding.
+func writeContent(w http.ResponseWriter, r *http.Request, metadata any, data []byte) {
+	header, err := json.Marshal(metadata)
+	if err != nil {
+		panic(http.ErrAbortHandler)
+	}
+	w.Header().Set("Content-Type", "application/octet-stream")
+	w.Header().Set("X-Porthole-Metadata", string(header))
+	response.WriteBytes(w, r, data)
+}
+
 func readRequest(w http.ResponseWriter, r *http.Request, req interface{ valid() bool }) bool {
 	contentType, _, err := mime.ParseMediaType(r.Header.Get("Content-Type"))
 	if err != nil || contentType != "application/json" {
@@ -65,8 +77,8 @@ func (rd *reader) readSegment(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	slog.Debug("File segment read", "root", req.Root, "path", req.Path, "mode", req.Mode,
-		"encoding", part.Ref.Encoding, "start", part.Ref.Start, "end", part.Ref.End, "replacement", part.HadReplacement)
-	response.WriteJSON(w, r, http.StatusOK, part)
+		"encoding", req.Encoding, "start", part.Ref.Start, "end", part.Ref.End)
+	writeContent(w, r, part, part.data)
 }
 
 func (rd *reader) locate(w http.ResponseWriter, r *http.Request) {
@@ -89,7 +101,16 @@ func (rd *reader) locate(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	slog.Debug("File position resolved", "root", req.Root, "path", req.Path, "mode", req.Mode)
-	response.WriteJSON(w, r, http.StatusOK, result)
+	if result.Segment == nil {
+		response.WriteJSON(w, r, http.StatusOK, result)
+		return
+	}
+	data := result.Segment.data
+	if result.Previous != nil {
+		// The two ranges are adjacent and sent in file order.
+		data = append(result.Previous.data, data...)
+	}
+	writeContent(w, r, result, data)
 }
 
 // Long scans compete only with other position requests. A slow
@@ -106,10 +127,6 @@ func (rd *reader) scan(ctx context.Context, req locateRequest) (locateResult, er
 }
 
 func writeError(w http.ResponseWriter, r *http.Request, err error, root, path, mode string) {
-	if binary, ok := err.(*binaryFileError); ok {
-		response.WriteJSON(w, r, http.StatusUnprocessableEntity, binary.file)
-		return
-	}
 	switch err {
 	case errInvalidRequest:
 		response.WriteJSON(w, r, http.StatusBadRequest, readFailure{"invalidRequest"})

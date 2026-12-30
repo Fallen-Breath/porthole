@@ -22,7 +22,7 @@ func TestReopenSource(t *testing.T) {
 		t.Helper()
 		w := request(reading.ReadFile, root, "source", previousTag)
 		tag := w.Result().Header.Get("ETag")
-		if w.Code != http.StatusOK || sourceText(t, w) != want || tag == "" || tag == previousTag {
+		if w.Code != http.StatusOK || w.Body.String() != want || tag == "" || tag == previousTag {
 			t.Fatalf("got HTTP %d, body=%q, ETag=%q, want %q with a tag different from %q", w.Code, w.Body, tag, want, previousTag)
 		}
 
@@ -123,7 +123,7 @@ func TestDownloadOriginal(t *testing.T) {
 	download("index.html", "<html></html>")
 
 	w := request(reading.ReadFile, root, name, "")
-	if w.Code != http.StatusOK || sourceText(t, w) != "<svg/>" {
+	if w.Code != http.StatusOK || w.Body.String() != "<svg/>" {
 		t.Fatalf("reading %q returned HTTP %d, body=%q", name, w.Code, w.Body)
 	}
 	const raw = "\x00\xff\r\n"

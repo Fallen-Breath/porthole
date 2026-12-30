@@ -11,54 +11,41 @@ import (
 
 const segmentSize = 64 << 10
 
-// The two bytes beyond the window distinguish a trailing CR from half
-// of a CRLF. The prefix covers a UTF-8 character or a UTF-16 pair.
-func (req segmentRequest) readWindow(ctx context.Context, src io.ReaderAt, size int64) (segment, error) {
-	start, end, enc, err := req.window(size)
-	if err != nil {
-		return segment{}, err
-	}
-	offset := max(0, start-4)
-	data := make([]byte, end-offset+min(2, size-end))
-	if _, err := src.ReadAt(data, offset); err != nil {
-		return segment{}, err
-	}
-	left, right := int(start-offset), int(end-offset)
-	if start > 0 && req.Mode != "after" {
-		left, err = enc.alignStart(ctx, src, offset, data, left, req.AllowLongScan)
-		if err != nil {
-			return segment{}, err
-		}
-		if n := enc.splitCRLF(data, left); n != 0 {
-			left += n
-		}
-	}
-	return enc.decodeSegment(data, offset, left, right, end == size || req.Mode == "before"), nil
+type byteWindow struct {
+	start         int64
+	data          []byte
+	startsMidLine bool
 }
 
-func (e textEncoding) decodeSegment(data []byte, offset int64, left, right int, final bool) segment {
+// The two bytes beyond the window distinguish a trailing CR from half
+// of a CRLF. The prefix covers a UTF-8 character or a UTF-16 pair.
+func (e textEncoding) readWindow(ctx context.Context, file *files.RegularFile, start, end int64, mode string, allowLongScan bool) (byteWindow, error) {
+	offset := max(0, start-4)
+	data := make([]byte, end-offset+min(2, file.Size()-end))
+	if _, err := file.ReadAt(data, offset); err != nil {
+		return byteWindow{}, err
+	}
+	left, right := int(start-offset), int(end-offset)
+	if start > 0 && mode != "after" {
+		aligned, err := e.alignStart(ctx, file, offset, data, left, allowLongScan)
+		if err != nil {
+			return byteWindow{}, err
+		}
+		left = aligned + e.splitCRLF(data, aligned)
+	}
+	if end != file.Size() && mode != "before" {
+		right = left + e.prefixLength(data[left:right])
+	}
+	right -= e.splitCRLF(data, right)
 	bom := 0
 	if offset == 0 {
 		bom = e.bomSize(data[:right])
 	}
-	first := max(left, bom)
-	text, used, replaced := e.decode(data[first:right], final)
-	right = first + used
-	if n := e.splitCRLF(data, right); n != 0 {
-		right -= n
-		text = text[:len(text)-1]
-	}
-	return segment{
-		Ref: segmentRef{
-			Start:    offset + int64(left),
-			End:      offset + int64(right),
-			Encoding: e,
-			Digest:   files.ContentDigest(data[left:right]),
-		},
-		Text:           text,
-		StartsMidLine:  left > bom && !e.afterLF(data[:left]),
-		HadReplacement: replaced,
-	}
+	return byteWindow{
+		start:         offset + int64(left),
+		data:          data[left:right],
+		startsMidLine: left > bom && !e.afterLF(data[:left]),
+	}, nil
 }
 
 func (e textEncoding) afterLF(prefix []byte) bool {
@@ -101,7 +88,7 @@ func (e textEncoding) alignStart(ctx context.Context, src io.ReaderAt, offset in
 		}
 		return pos, nil
 	default:
-		skip, err := e.gbBoundary(ctx, src, offset, data, cut, allowLongScan)
+		skip, err := gbBoundary(ctx, src, offset, data, cut, allowLongScan)
 		return cut + skip, err
 	}
 }

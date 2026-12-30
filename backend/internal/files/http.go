@@ -59,17 +59,16 @@ func listDirectory(w http.ResponseWriter, r *http.Request, defaultDirectory stri
 	response.WriteJSON(w, r, http.StatusOK, listing)
 }
 
-func OpenRequestedFile(r *http.Request) (*RegularFile, url.Values, error) {
+func OpenRequestedFile(r *http.Request) (*RegularFile, error) {
 	query, err := url.ParseQuery(r.URL.RawQuery)
 	if err != nil || len(query["root"]) != 1 || len(query["path"]) != 1 {
-		return nil, nil, errInvalidPath
+		return nil, errInvalidPath
 	}
-	file, err := OpenRegularFile(r.Context(), query.Get("root"), query.Get("path"))
-	return file, query, err
+	return OpenRegularFile(r.Context(), query.Get("root"), query.Get("path"))
 }
 
 func Download(w http.ResponseWriter, r *http.Request) {
-	file, _, err := OpenRequestedFile(r)
+	file, err := OpenRequestedFile(r)
 	if err != nil {
 		writeFileError(w, r, err, fileFailure{})
 		return

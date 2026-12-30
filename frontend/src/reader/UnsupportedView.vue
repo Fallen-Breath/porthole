@@ -11,7 +11,7 @@ import EncodingButton from './EncodingButton.vue'
 import { fileError, type EncodingControl, type ReadingTarget } from './reader'
 
 const props = defineProps<{
-  location: Location; file: UnsupportedFile; target?: ReadingTarget; wide: boolean; encoding?: EncodingControl
+  location: Location; file: Pick<UnsupportedFile, 'size' | 'error'>; target?: ReadingTarget; wide: boolean; encoding?: EncodingControl
 }>()
 const { t } = useI18n()
 const { downloading, downloadLabel, failure } = useDownload(props.location)

@@ -666,7 +666,6 @@ export default {
     encoding: {
       reopen: 'Reopen with encoding',
       choose: 'Choose encoding',
-      paused: 'This will load the current file from disk and keep this tab paused.',
       damaged: 'Some text could not be decoded',
       suspect: 'Text may be garbled',
     },

@@ -30,7 +30,6 @@ function select(encoding?: TextEncoding) {
     <p v-if="control.warning" class="warning">
       <TriangleAlert :size="15" aria-hidden="true" />{{ control.warning }}
     </p>
-    <p v-if="control.paused" class="warning">{{ t('reader.encoding.paused') }}</p>
     <div class="choices">
       <button class="choice" :aria-pressed="!control.file?.manual" :disabled="control.busy" @click="select()">
         {{ t('modes.automatic') }}

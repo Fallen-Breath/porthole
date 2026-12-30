@@ -6,9 +6,7 @@ import (
 	"unicode/utf16"
 	"unicode/utf8"
 
-	"golang.org/x/text/encoding"
 	"golang.org/x/text/encoding/simplifiedchinese"
-	"golang.org/x/text/transform"
 )
 
 type textEncoding string
@@ -54,99 +52,71 @@ func (e textEncoding) byteOrder() binary.ByteOrder {
 	return binary.BigEndian
 }
 
-func (e textEncoding) gbDecoder() *encoding.Decoder {
-	if e == gbk {
-		return simplifiedchinese.GBK.NewDecoder()
-	}
-	return simplifiedchinese.GB18030.NewDecoder()
-}
-
-// A non-final cut can leave part of the next character for the next segment.
-// At a known boundary (including the end of the file), all bytes belong here.
-func completeUTF8Prefix(src []byte) []byte {
-	for i := max(0, len(src)-3); i < len(src); i++ {
-		if !utf8.FullRune(src[i:]) {
-			return src[:i]
+func byteOrderMark(head []byte) textEncoding {
+	for _, enc := range []textEncoding{utf8Text, utf16LE, utf16BE} {
+		if enc.bomSize(head) != 0 {
+			return enc
 		}
 	}
-	return src
+	return ""
 }
 
-func (e textEncoding) decode(src []byte, final bool) (text string, consumed int, replaced bool) {
+// Only a non-final cut can leave part of a character for the next read.
+func (e textEncoding) prefixLength(src []byte) int {
 	switch e {
 	case utf8Text:
-		if !final {
-			src = completeUTF8Prefix(src)
+		for i := max(0, len(src)-3); i < len(src); i++ {
+			if !utf8.FullRune(src[i:]) {
+				return i
+			}
 		}
-		if utf8.Valid(src) {
-			return string(src), len(src), false
-		}
-		return string([]rune(string(src))), len(src), true
+		return len(src)
 	case utf16LE, utf16BE:
-		return decodeUTF16(src, e.byteOrder(), final)
+		n := len(src) &^ 1
+		if n >= 2 {
+			last := e.byteOrder().Uint16(src[n-2:])
+			if last >= 0xd800 && last < 0xdc00 {
+				n -= 2
+			}
+		}
+		return n
 	default:
-		return e.decodeGB(src, final)
+		_, used := decodeGB(src, false)
+		return used
 	}
 }
 
-func decodeUTF16(src []byte, order binary.ByteOrder, final bool) (string, int, bool) {
-	dst := make([]byte, 0, len(src))
-	bad := false
-	i := 0
-	for i+1 < len(src) {
-		r := rune(order.Uint16(src[i:]))
-		if utf16.IsSurrogate(r) {
-			if r < 0xdc00 && i+4 > len(src) && !final {
-				break
-			}
-			next := rune(0)
-			if i+4 <= len(src) {
-				next = rune(order.Uint16(src[i+2:]))
-			}
-			r = utf16.DecodeRune(r, next)
-			if r == utf8.RuneError {
-				bad = true
-			} else {
-				i += 2
-			}
-		}
-		dst = utf8.AppendRune(dst, r)
-		i += 2
+// Column scans need both the decoded text and the number of original
+// bytes it spans. The GB decoder determines both in a single pass.
+func (e textEncoding) decodePrefix(src []byte, offset int64, final bool) (string, int) {
+	if e == gbk || e == gb18030 {
+		text, used := decodeGB(src, final)
+		return string(text), used
 	}
-	if final && i < len(src) {
-		dst = utf8.AppendRune(dst, utf8.RuneError)
-		i++
-		bad = true
+	if !final {
+		src = src[:e.prefixLength(src)]
 	}
-	return string(dst), i, bad
+	used := len(src)
+	if offset == 0 {
+		src = src[e.bomSize(src):]
+	}
+	if e == utf8Text {
+		return string(src), used
+	}
+	order := e.byteOrder()
+	units := make([]uint16, (len(src)+1)/2)
+	for i := 0; i+1 < len(src); i += 2 {
+		units[i/2] = order.Uint16(src[i:])
+	}
+	if len(src)%2 != 0 {
+		units[len(units)-1] = utf8.RuneError
+	}
+	return string(utf16.Decode(units)), used
 }
 
-func (e textEncoding) decodeGB(src []byte, final bool) (string, int, bool) {
-	// One bad byte can produce a three-byte replacement. Neither decoder
-	// produces more than that per input byte.
+func decodeGB(src []byte, final bool) ([]byte, int) {
+	// A replacement can produce three bytes per input byte.
 	dst := make([]byte, 3*len(src))
-	decoder := e.gbDecoder()
-	n, used, _ := decoder.Transform(dst, src, final)
-	dst = dst[:n]
-	bad := bytes.Contains(dst, []byte("\ufffd"))
-	if bad && e == gb18030 && bytes.Contains(src, []byte("\x84\x31\xa4\x37")) {
-		bad = gbReplaced(decoder, src, dst, final)
-	}
-	return string(dst), used, bad
-}
-
-// GB18030 can also encode a literal U+FFFD. Its bytes can occur across
-// character boundaries, so locate the actual input via Transform's nSrc.
-func gbReplaced(decoder *encoding.Decoder, src, dst []byte, final bool) bool {
-	for {
-		i := bytes.Index(dst, []byte("\ufffd"))
-		if i == -1 {
-			return false
-		}
-		_, used, err := decoder.Transform(dst[:i], src, final)
-		if err != transform.ErrShortDst || !bytes.HasPrefix(src[used:], []byte("\x84\x31\xa4\x37")) {
-			return true
-		}
-		src, dst = src[used+4:], dst[i+3:]
-	}
+	n, used, _ := simplifiedchinese.GB18030.NewDecoder().Transform(dst, src, final)
+	return dst[:n], used
 }

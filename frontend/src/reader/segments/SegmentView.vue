@@ -6,7 +6,9 @@ import { computed, onBeforeUnmount, onMounted, ref, shallowRef, useTemplateRef, 
 import { useI18n } from 'vue-i18n'
 
 import type { TextEncoding } from '../../api/file'
-import { locate, readSegment, type BinaryFile, type SegmentRef, type TextPosition } from '../../api/segment'
+import {
+  locate, readHead, readSegment, type BinaryFile, type FileSegment, type TextPosition,
+} from '../../api/segment'
 import { session } from '../../auth/session'
 import { absolutePath, type Location } from '../../files/directory'
 import { useNotices } from '../../notices'
@@ -182,9 +184,52 @@ function here() {
   return view && current.value ? readingTarget(measureViewport(view), current.value) : { offset: 0 }
 }
 
-function open(target: Destination, encoding?: TextEncoding, remember = false, base?: SegmentRef) {
+function open(target: Destination, choice?: TextEncoding, remember = false, anchor?: FileSegment) {
+  const base = anchor?.ref
   const kind = !base ? 'open' : target === 'end' ? 'jumpEnd' : 'jump'
+  const offset = target !== 'end' && 'offset' in target ? target.offset : undefined
+  const reopen = !base && !!current.value && offset !== undefined
+  let encoding = choice ?? anchor?.encoding
+
+  function display(part: FileSegment, start?: TextPosition) {
+    const previous = base ? current.value : undefined
+    const window = openWindow(part, !!(previous ? previous.source.manualEncoding : choice), start, previous?.total)
+    // A truncated file can fit entirely in the sample, including its new end.
+    const error = replace(window, reopen && offset > part.size ? 'end' : target)
+    if (error) return error
+    if (!base && part.ref.start) shebang.value = ''
+    changed.value = false
+    if (remember) rememberEncoding(location, choice)
+  }
+
   void action.run(kind, async (signal, allowLongScan) => {
+    if (!encoding) {
+      const head = await readHead(location, signal)
+      if (signal.aborted) return
+      if (typeof head === 'string') return head
+      if ('error' in head) {
+        adjacent.clear()
+        view?.destroy()
+        view = undefined
+        current.value = undefined
+        binary.value = head
+        changed.value = false
+        if (remember) rememberEncoding(location, choice)
+        return
+      }
+      const { first } = head
+      if (first) {
+        if (first.ref.end === first.size || (offset !== undefined && offset < first.ref.end)) return display(first)
+        // A line link near the top can already be resolved in the sample.
+        if (target !== 'end' && 'line' in target) {
+          const error = display(first)
+          if (!error) return
+        }
+      }
+      // Keep only the guess for a remote target, including a long-scan retry.
+      // Nothing from the sample is being appended to the new window.
+      encoding = head.encoding
+    }
     const request = { ...location, encoding, base }
     const result = target !== 'end' && 'line' in target
       ? await locate({ ...request, mode: 'line', ...target }, signal)
@@ -193,28 +238,12 @@ function open(target: Destination, encoding?: TextEncoding, remember = false, ba
       }, signal)
     if (signal.aborted) return
     // Reopening at the old viewport can overshoot a truncated file.
-    if (result === 'outOfRange' && !base && current.value && target !== 'end' && 'offset' in target) {
-      open('end', encoding, remember)
+    if (result === 'outOfRange' && reopen) {
+      open('end', choice, remember)
       return
     }
     if (typeof result === 'string') return result
-    if ('error' in result) {
-      adjacent.clear()
-      view?.destroy()
-      view = undefined
-      current.value = undefined
-      binary.value = result
-    } else {
-      const part = 'ref' in result ? result : result.segment!
-      const start = 'ref' in result ? undefined : result.start
-      const previous = base ? current.value : undefined
-      const window = openWindow(part, !!(previous ? previous.source.manualEncoding : encoding), start, previous?.total)
-      if (!base) shebang.value = ''
-      const error = replace(window, target)
-      if (error) return error
-    }
-    changed.value = false
-    if (remember) rememberEncoding(location, encoding)
+    return 'ref' in result ? display(result) : display(result.segment!, result.start)
   })
 }
 
@@ -227,7 +256,7 @@ function navigate(target: Destination) {
     return
   }
   const center = segmentCenter(measureViewport(view!))
-  open(target, undefined, false, locationAt(window, center).part.ref)
+  open(target, undefined, false, locationAt(window, center).part)
 }
 
 function jump(line: number, column: number) {
@@ -248,10 +277,9 @@ function resolve(count = false) {
   // At EOF the start of this window also determines the total.
   const mode = count && lastPart(window).ref.end !== part.size ? 'count' : 'start'
   void action.run(mode === 'count' ? 'count' : 'resolve', async signal => {
-    const result = await locate({ ...location, mode, base: part.ref }, signal)
+    const result = await locate({ ...location, mode, encoding: part.encoding, base: part.ref }, signal)
     if (signal.aborted) return
     if (typeof result === 'string') return result
-    if ('error' in result) return 'unavailable'
     const currentWindow = current.value!
     if (result.start) apply(resolveStart(currentWindow, window, result.start))
     else apply({ ...currentWindow, total: result.lines })
@@ -262,12 +290,11 @@ function jumpFromEdge(mode: 'lineStart' | 'nextLine') {
   focusSource(view!)
   const window = current.value!
   const next = mode === 'nextLine'
-  const base = (next ? lastPart : firstPart)(window).ref
+  const { ref: base, encoding } = (next ? lastPart : firstPart)(window)
   void action.run(mode, async signal => {
-    const result = await locate({ ...location, mode, base }, signal)
+    const result = await locate({ ...location, mode, encoding, base }, signal)
     if (signal.aborted) return
     if (typeof result === 'string') return result
-    if ('error' in result) return 'unavailable'
     if (result.lastLine) {
       current.value = { ...current.value!, noBreakAfter: base.end }
       return
@@ -288,12 +315,11 @@ function extend(kind: AdjacentRead) {
     adjacent.clear()
   }
   const mode = readDirection(kind)
-  const base = (mode === 'before' ? firstPart : lastPart)(current.value!).ref
+  const { ref: base, encoding } = (mode === 'before' ? firstPart : lastPart)(current.value!)
   void request.run(kind, async (signal, allowLongScan) => {
-    const part = await readSegment({ ...location, mode, base, allowLongScan }, signal)
+    const part = await readSegment({ ...location, mode, encoding, base, allowLongScan }, signal)
     if (signal.aborted) return
     if (typeof part === 'string') return part
-    if ('error' in part) return 'unavailable'
     const { next, edit } = appendChanges(view!, current.value!, kind, part)
     apply(next, edit)
   })

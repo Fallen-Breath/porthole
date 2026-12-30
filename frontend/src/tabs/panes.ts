@@ -27,7 +27,6 @@ type OpenFile = Pick<Source, 'path' | 'root' | 'scope' | 'item'> & { version?: n
   | { from: 'conflict' | 'diff'; location: Location } & OpenAction
   | { from: 'resume' }
   | { from: 'navigation'; tab?: symbol; encoding?: TextEncoding; opened: () => void }
-  | { from: 'encoding'; page: Source; encoding?: TextEncoding; retry: () => void }
 )
 
 type Restore = { from: 'resume' } | { from: 'navigation' | 'tab'; retrying?: boolean } & OpenAction
@@ -110,7 +109,7 @@ export function useReadingPanes(
     function open(request: OpenFile | OpenOriginal | OpenDiff) {
       const current = pending.value
       const key = tabKey(request)
-      if (request.from !== 'encoding' && current?.from === request.from &&
+      if (current?.from === request.from &&
         tabKey(current) === key && current.version?.blob === request.version?.blob) {
         // A later choice changes the destination and retry, not the bytes in flight.
         Object.assign(current, request)
@@ -363,32 +362,14 @@ export function useReadingPanes(
         const reusable = reuse && cached && 'etag' in cached ? cached : undefined
         const accessPath = { root: request.root ?? root, path }
         const location = from === 'conflict' || from === 'diff' ? request.location : accessPath
-        const encoding = from === 'encoding' ? request.encoding
-          : (from === 'navigation' && request.encoding) || encodingFor(accessPath)
-        const result = await readFile(location, signal, encoding, reusable)
+        const getEncoding = () => (from === 'navigation' && request.encoding) || encodingFor(accessPath)
+        const result = await readFile(location, signal, getEncoding, reusable)
         if (signal.aborted || pending.value !== request) return
         if (result === 'unauthenticated') return session.expire()
 
         pending.value = undefined
         const destination = group.find(key)?.source
         const content = result === 'notModified' ? cached! : result
-        if (from === 'encoding') {
-          const { page } = request
-          if (page !== group.active?.source) return
-          // Returning to Auto can intentionally restore the binary file view.
-          if (typeof content === 'string' || ('error' in content && content.error !== 'binary')) {
-            notices.show(noticeKey, {
-              path: readingPath(request), message: fileError(typeof content === 'string' ? content : content.error),
-              retry: request.retry, resolved: () => page !== group.active?.source,
-            })
-            return
-          }
-          rememberEncoding(location, encoding)
-          page.content = content
-          page.changed = false
-          page.refreshError = undefined
-          return
-        }
         if (typeof content !== 'string') {
           if (from === 'navigation' && request.encoding && 'text' in content) rememberEncoding(location, request.encoding)
           if (from === 'resume') return group.restore({ root: request.root, path, content })

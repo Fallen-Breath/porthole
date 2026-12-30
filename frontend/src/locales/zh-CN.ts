@@ -666,7 +666,6 @@ export default {
     encoding: {
       reopen: '按编码重新打开',
       choose: '选择编码',
-      paused: '将读取磁盘上的当前文件，此标签仍会暂停。',
       damaged: '部分文字无法解码',
       suspect: '文字可能有乱码',
     },

@@ -10,7 +10,7 @@ type locateRequest struct {
 	Root     string       `json:"root"`
 	Path     string       `json:"path"`
 	Mode     string       `json:"mode"`
-	Encoding textEncoding `json:"encoding,omitzero"`
+	Encoding textEncoding `json:"encoding"`
 	Line     int64        `json:"line,omitzero"`
 	Column   int64        `json:"column,omitzero"`
 	Base     *segmentRef  `json:"base,omitzero"`
@@ -26,14 +26,14 @@ type locateResult struct {
 }
 
 func (req locateRequest) valid() bool {
-	if req.Base != nil && !req.Base.valid() {
+	if !req.Encoding.valid() || (req.Base != nil && !req.Base.valid()) {
 		return false
 	}
 	switch req.Mode {
 	case "line":
-		return (req.Encoding == "" || req.Encoding.valid()) && req.Line > 0 && req.Column > 0
+		return req.Line > 0 && req.Column > 0
 	case "start", "count", "lineStart", "nextLine":
-		return req.Base != nil && req.Encoding == "" && req.Line == 0 && req.Column == 0
+		return req.Base != nil && req.Line == 0 && req.Column == 0
 	}
 	return false
 }
@@ -44,34 +44,17 @@ func (req locateRequest) locate(ctx context.Context, rd *reader) (locateResult, 
 		return locateResult{}, err
 	}
 	defer file.Close()
-	var enc, bom textEncoding
-	if req.Mode == "start" || req.Mode == "count" {
-		enc = req.Base.Encoding
-	} else {
-		enc, bom, err = fileEncoding(file, req.Encoding, req.Base)
+	if req.Mode != "line" && req.Mode != "count" && !req.Base.aligned(req.Encoding, file.Size()) {
+		return locateResult{}, errInvalidRequest
+	}
+	if req.Mode == "lineStart" || req.Mode == "nextLine" {
+		result, err := req.relativeLine(ctx, file, tag)
 		if err != nil {
 			return locateResult{}, err
 		}
+		return result, file.CheckMetadata()
 	}
-	var result locateResult
-	if req.Mode == "lineStart" || req.Mode == "nextLine" {
-		result, err = req.relativeLine(ctx, file)
-		if err == nil {
-			err = file.CheckMetadata()
-		}
-	} else {
-		result, err = req.indexed(ctx, rd, file, indexKey{tag, enc})
-	}
-	if err != nil {
-		return locateResult{}, err
-	}
-	if result.Segment != nil {
-		result.Segment.setMetadata(file, tag, bom)
-	}
-	if result.Previous != nil {
-		result.Previous.setMetadata(file, tag, bom)
-	}
-	return result, nil
+	return req.indexed(ctx, rd, file, indexKey{tag, req.Encoding})
 }
 
 func (req locateRequest) indexed(ctx context.Context, rd *reader, file *files.RegularFile, key indexKey) (locateResult, error) {
@@ -93,11 +76,15 @@ func (req locateRequest) indexed(ctx context.Context, rd *reader, file *files.Re
 	var result locateResult
 	switch req.Mode {
 	case "line":
-		part, start, err := idx.jump(ctx, file, enc, textPosition{req.Line, req.Column})
+		window, start, err := idx.jump(ctx, file, enc, textPosition{req.Line, req.Column})
 		if err != nil {
 			return locateResult{}, err
 		}
-		result.Start, result.Segment = &start, &part
+		signature, err := window.signature(file)
+		if err != nil {
+			return locateResult{}, err
+		}
+		result.Start, result.Segment = &start, window.segment(file, tag, signature)
 	case "start":
 		mark, err := idx.scan(ctx, file, enc, req.Base.Start, 0)
 		if err != nil {

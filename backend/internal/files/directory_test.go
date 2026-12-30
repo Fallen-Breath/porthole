@@ -25,17 +25,6 @@ func request(handler http.HandlerFunc, root, path, version string) *httptest.Res
 	return w
 }
 
-func sourceText(t *testing.T, w *httptest.ResponseRecorder) string {
-	t.Helper()
-	var file struct {
-		Text string `json:"text"`
-	}
-	if err := json.Unmarshal(w.Body.Bytes(), &file); err != nil {
-		t.Fatal(err)
-	}
-	return file.Text
-}
-
 func checkFailure(t *testing.T, w *httptest.ResponseRecorder, want string) {
 	t.Helper()
 	var failure struct {
@@ -111,7 +100,7 @@ func TestRootThroughSymlink(t *testing.T) {
 	list(t, first.Root, "").checkEntry(t, "child", "directory", false, "")
 	for _, path := range []string{root, first.Root} {
 		w := request(reading.ReadFile, path, "marker", "")
-		if w.Code != http.StatusOK || sourceText(t, w) != "target" {
+		if w.Code != http.StatusOK || w.Body.String() != "target" {
 			t.Fatalf("reading under %q returned HTTP %d, body=%q", path, w.Code, w.Body)
 		}
 	}
@@ -170,7 +159,7 @@ func TestDirectoryEntries(t *testing.T) {
 	}
 	got.checkEntry(t, "broken", "", true, "notFound")
 	got.checkEntry(t, name, "file", false, "")
-	if w := request(reading.ReadFile, root, name, ""); w.Code != http.StatusOK || sourceText(t, w) != "ok" {
+	if w := request(reading.ReadFile, root, name, ""); w.Code != http.StatusOK || w.Body.String() != "ok" {
 		t.Fatalf("reading %q returned HTTP %d, body=%q", name, w.Code, w.Body)
 	}
 	checkFailure(t, request(reading.ReadFile, root, badName, ""), "invalidPath")

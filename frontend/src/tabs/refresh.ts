@@ -56,7 +56,7 @@ function watchFile(root: string, pane: Pane, file: Source) {
       const stop = watch(busy, () => { superseded = true }, { once: true })
       const result = await (file.paused
         ? checkDiskFile(target, signal)
-        : readFile(target, signal, encodingFor(target), file.changed ? undefined : content)).finally(stop)
+        : readFile(target, signal, () => encodingFor(target), file.changed ? undefined : content)).finally(stop)
       if (signal.aborted) return
       if (result === 'unauthenticated') return session.expire()
       // The user read can itself be cancelled without leaving this tab.
@@ -221,7 +221,7 @@ export function useTabRefresh(
         if (error === 'unauthenticated') return session.expire()
       } else {
         const location = { root: page.root ?? root, path: page.path }
-        const result = await readFile(location, signal, encodingFor(location))
+        const result = await readFile(location, signal, () => encodingFor(location))
         if (signal.aborted || tab.source !== page) return
         if (result === 'unauthenticated') return session.expire()
         applyFileRefresh(page, result)

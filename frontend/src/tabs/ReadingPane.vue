@@ -64,14 +64,12 @@ const content = computed(() => file.value?.content)
 const encoding = computed<EncodingControl | undefined>(() => {
   const current = file.value
   const value = current?.content
-  if (!current || current.version || !value || !('modified' in value)) return
-  if ('error' in value && value.error !== 'binary') return
+  if (!current || !value || !('bytes' in value)) return
   const decoded = 'text' in value ? value : undefined
   return {
     name: current.path.split('/').pop()!,
     file: decoded,
     warning: decoded?.hadReplacement ? t('reader.encoding.damaged') : decoded?.suspect ? t('reader.encoding.suspect') : undefined,
-    paused: current.paused,
     busy: refreshing.value,
     select: choice => emit('encoding', choice),
   }

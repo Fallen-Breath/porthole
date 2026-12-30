@@ -68,7 +68,7 @@ export function longLineEdges(window: TextWindow) {
 function createWindow(parts: Piece[], manual: boolean, lineOffset: number, start?: Origin, total?: number): TextWindow {
   const first = parts[0]!
   const last = parts[parts.length - 1]!
-  const source = sourceDocument(parts.map(p => p.text).join(''), first.ref.encoding, manual)
+  const source = sourceDocument(parts.map(p => p.text).join(''), first.encoding, manual)
   if (!first.ref.start) start = { line: 1, column: 1 }
   if (last.ref.end === last.size) {
     if (start) total = start.line + source.doc.lines - 1
