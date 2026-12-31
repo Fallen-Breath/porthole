@@ -97,9 +97,9 @@ export interface Source {
   unsupportedBlob?: string
 }
 
-export function fileVersion(file?: Source) {
+export function fileInfo(file?: Source) {
   const content = file?.content
-  return content && 'window' in content ? content.version : content
+  return content && 'window' in content ? content.window.info : content
 }
 
 export type IndexPage = Source & { root: string; version: SourceVersion; elapsedMs: number }

@@ -33,10 +33,10 @@ func (e textEncoding) readWindow(ctx context.Context, file *files.RegularFile, s
 		}
 		left = aligned + e.splitCRLF(data, aligned)
 	}
-	if end != file.Size() && mode != "before" {
+	if mode != "before" && end != file.Size() {
 		right = left + e.prefixLength(data[left:right])
+		right -= e.splitCRLF(data, right)
 	}
-	right -= e.splitCRLF(data, right)
 	bom := 0
 	if offset == 0 {
 		bom = e.bomSize(data[:right])

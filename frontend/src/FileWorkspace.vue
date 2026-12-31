@@ -34,7 +34,7 @@ import { rememberEncoding } from './preferences/encodings'
 import { bookmark, contextSide } from './reader/context'
 import type { ViewPosition } from './reader/editor'
 import {
-  diffTarget, fileTarget, fileVersion, localFile, tabLabel, tabPath, type DiffBookmark, type DiffPage, type DiffTab,
+  diffTarget, fileTarget, fileInfo, localFile, tabLabel, tabPath, type DiffBookmark, type DiffPage, type DiffTab,
   type Expansion, type ReadingPage, type ReadingTarget, type Source, type SourceChoice,
 } from './reader/reader'
 import type { FileLink } from './router/links'
@@ -784,7 +784,7 @@ function compareFile(pane: Pane, file: ReadingPage) {
   solo.value = false
   const existing = file.paused
     ? next.group.tabs.find(({ source }) => source.paused && (source.scope || file.scope
-      ? source.content === file.content : fileVersion(source) === fileVersion(file)))
+      ? source.content === file.content : fileInfo(source) === fileInfo(file)))
     : next.group.find(tabKey(file))
   const destination = existing?.source ?? file
   if (!destination.content) return loadTab(next, destination, 'tab')

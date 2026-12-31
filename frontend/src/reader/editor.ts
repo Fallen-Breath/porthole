@@ -68,6 +68,14 @@ export function readingCenter(view: EditorView) {
   return view.posAtCoords({ x: left, y: top + Math.min(height, view.contentHeight) / 2 }, false)
 }
 
+// Keep the mapped text at its original height. Rounding prevents fractional
+// scroll errors from accumulating as the file's tail moves between refreshes.
+export function readingY(view: EditorView, position: number) {
+  const rect = view.coordsAtPos(position)
+  const box = view.scrollDOM.getBoundingClientRect()
+  if (rect && rect.bottom > box.top && rect.top < box.bottom) return Math.round(rect.top - box.top)
+}
+
 export function restoreHorizontal(view: EditorView, center: number, left: number) {
   if (view.lineWrapping || !left) return
   // Apply the pending vertical jump before restoring the horizontal offset.
@@ -87,8 +95,9 @@ export function updateDocument(view: EditorView, doc: Text, effects: StateEffect
   before: string; after: string
 }) {
   const before = diskText ? diskText.before.replaceAll('\r\n', '\n') : view.state.doc.toString()
+  const oldCenter = readingCenter(view)
   const mapped = mapReadingPosition(before, doc, {
-    center: readingCenter(view), selection: view.state.selection, scrollLeft: view.scrollDOM.scrollLeft,
+    center: oldCenter, selection: view.state.selection, scrollLeft: view.scrollDOM.scrollLeft,
   }, diskText?.after)
   if (!mapped) {
     // A Diff's line numbers and original line endings can change independently of its displayed text.
@@ -96,11 +105,13 @@ export function updateDocument(view: EditorView, doc: Text, effects: StateEffect
     return false
   }
   const { changes, selection, center, scrollLeft } = mapped
+  const y = diskText ? readingY(view, oldCenter) : undefined
+  const scroll = EditorView.scrollIntoView(center, y === undefined ? { y: 'center' } : { y: 'start', yMargin: y })
   view.dispatch({
     changes,
     // Explicitly setting the cursor inside a fold would open it, even for unrelated edits.
     selection: selection.eq(view.state.selection.map(changes)) ? undefined : selection,
-    effects: [...effects, EditorView.scrollIntoView(center, { y: 'center' })],
+    effects: [...effects, scroll],
   })
   restoreHorizontal(view, center, scrollLeft)
   return true

@@ -8,7 +8,7 @@ import type { Location } from '../../files/directory'
 import type { ViewPosition } from '../editor'
 import { matchPosition, type ReadingTarget } from '../reader'
 import {
-  destinationOffset, firstPart, lastPart, openWindow, originalPosition, type SegmentedFile, type TextWindow,
+  canJoin, destinationOffset, firstPart, lastPart, openWindow, originalPosition, type SegmentedFile, type TextWindow,
 } from './window'
 
 export function shebang(text: string) {
@@ -32,24 +32,33 @@ function destination(position: ReadingTarget['position'], encoding: TextEncoding
   return { offset: 0 }
 }
 
+// A bookmark can fall beyond EOF after a truncate. The current last
+// segment is still a useful destination for a byte-based position.
+export async function readAt(
+  location: Location, encoding: TextEncoding, offset: number, signal: AbortSignal, allowLongScan: boolean,
+) {
+  const request = { ...location, encoding, allowLongScan }
+  const part = await readSegment({ ...request, mode: 'at', offset }, signal)
+  return part === 'outOfRange' ? readSegment({ ...request, mode: 'end' }, signal) : part
+}
+
 export async function openSegments(
   location: Location, sample: OpeningSample, manual: boolean, position: () => ReadingTarget['position'],
   signal: AbortSignal, allowLongScan: boolean,
 ): Promise<SegmentedFile | SegmentError> {
-  const { first, encoding } = sample
+  const { first, encoding, etag } = sample
   let target = destination(position(), encoding)
   const request = { ...location, encoding }
-  let window = first && (!('offset' in target) || target.offset < first.ref.end) ? openWindow(first, manual) : undefined
+  let window = first && (!('offset' in target) || target.offset < first.end) ? openWindow(first, manual, { etag }) : undefined
   while (!window || destinationOffset(window, target) === undefined) {
     if ('offset' in target) {
-      let part = await readSegment({ ...request, mode: 'at', offset: target.offset, allowLongScan }, signal)
-      if (part === 'outOfRange') part = await readSegment({ ...request, mode: 'end', allowLongScan }, signal)
+      const part = await readAt(location, encoding, target.offset, signal, allowLongScan)
       if (typeof part === 'string') return part
-      window = openWindow(part, manual)
+      window = openWindow(part, manual, { etag })
     } else {
       const result = await locate({ ...request, mode: 'line', line: target.line, column: target.column }, signal)
       if (typeof result === 'string') return result
-      window = openWindow(result.segment!, manual, { start: result.start })
+      window = openWindow(result.segment!, manual, { start: result.start, etag })
     }
     // Only a live viewport can move during the read. If the user has
     // left this window, fetch the new location before replacing the text.
@@ -66,12 +75,8 @@ export async function openSegments(
     window = rest
   }
   const part = firstPart(window)
-  const head = part.ref.start === 0 ? part : first?.ref.tag === part.ref.tag ? first : undefined
-  return shallowReactive({
-    version: { size: part.size, modified: part.modified, etag: part.ref.tag, encoding, manual, bom: part.bom },
-    window, conflict: false,
-    shebang: head ? shebang(head.text) : '',
-  })
+  const head = part.start === 0 ? part : first
+  return shallowReactive({ window, shebang: head ? shebang(head.text) : '' })
 }
 
 // A directory match can straddle the cut. Stop at the original line end
@@ -85,14 +90,15 @@ async function completeMatch(
   let remaining = column - point.column
   let part: FileSegment = lastPart(window)
   const rest: FileSegment[] = []
-  while (remaining > 0 && part.ref.end < part.size) {
-    const next = await readSegment({ ...location, mode: 'after', encoding: part.encoding, base: part.ref }, signal)
+  while (remaining > 0 && part.end < part.size) {
+    const next = await readSegment({ ...location, mode: 'after', encoding: part.encoding, offset: part.end }, signal)
     if (typeof next === 'string') return next
+    if (!canJoin(part, next)) break
     rest.push(next)
     if (next.text.includes('\n')) break
     remaining -= Array.from(next.text).length
     part = next
   }
   if (!rest.length) return window
-  return openWindow(firstPart(window), !!window.source.manualEncoding, { start: window.start, following: rest })
+  return openWindow(firstPart(window), !!window.source.manualEncoding, { start: window.start, following: rest, etag: window.info.etag })
 }

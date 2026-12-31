@@ -28,9 +28,10 @@ interface BinaryFile extends FileBytes {
   error: 'binary'
 }
 
-export type UnsupportedFile = BinaryFile | (FileMetadata & { error: 'binary'; etag: string })
+export type UnsupportedFile = BinaryFile | (FileMetadata & { error: 'binary'; etag: string | null })
 
-interface FileHead {
+export interface FileHead {
+  etag: string | null
   head: SegmentMetadata
   bytes: Uint8Array
 }
@@ -106,14 +107,15 @@ export async function readFile(
     }
     const file = contentMetadata<FileMetadata | SegmentMetadata>(response)
     if (!file || !Number.isSafeInteger(file.size) || !Number.isInteger(file.modified)) return 'unavailable'
-    if ('ref' in file) {
+    const tag = response.headers.get('ETag')
+    if ('start' in file) {
       if (request.full) return 'unavailable'
-      return { head: file, bytes: new Uint8Array(await response.arrayBuffer()) }
+      return { head: file, etag: tag, bytes: new Uint8Array(await response.arrayBuffer()) }
     }
     const bytes = request.full ? await fullBytes(response, file.size, request.progress)
       : new Uint8Array(await response.arrayBuffer())
     if (!bytes || bytes.length !== file.size) return 'unavailable'
-    return { ...file, bytes, etag: response.headers.get('ETag'), fullRead: request.full }
+    return { ...file, bytes, etag: tag, fullRead: request.full }
   } catch (cause) {
     signal.throwIfAborted()
     if (cause instanceof URIError) return 'invalidPath'

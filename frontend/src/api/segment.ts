@@ -1,29 +1,22 @@
 import { fileErrors, type DirectoryRequest } from './directory.ts'
 import { decodeText, guessEncoding, isTextEncoding, type DecodedText, type TextEncoding } from './encoding.ts'
-import { contentMetadata, type FileMetadata, type UnsupportedFile } from './file.ts'
+import { contentMetadata, type FileHead, type FileMetadata, type UnsupportedFile } from './file.ts'
 
 export type { TextEncoding } from './encoding.ts'
-
-export interface SegmentRef {
-  // Half-open range in the original file, including any BOM or CRLF.
-  start: number
-  end: number
-  tag: string
-  digest: string
-}
 
 export type SegmentRequest = Required<DirectoryRequest> & {
   encoding: TextEncoding
   // Only for an explicit retry of this request after scanLimitExceeded.
   allowLongScan?: boolean
 } & (
-  | { mode: 'at'; offset: number; base?: SegmentRef }
-  | { mode: 'end'; base?: SegmentRef }
-  | { mode: 'before' | 'after'; base: SegmentRef }
+  | { mode: 'at' | 'before' | 'after'; offset: number }
+  | { mode: 'end' }
 )
 
 export interface SegmentMetadata extends FileMetadata {
-  ref: SegmentRef
+  // Half-open range in the original file, including any BOM or CRLF.
+  start: number
+  end: number
   signature?: TextEncoding
   startsMidLine: boolean
 }
@@ -39,11 +32,13 @@ export type TextPosition = {
 }
 
 export type LocateRequest = Required<DirectoryRequest> & { encoding: TextEncoding } & (
-  | ({ mode: 'line'; base?: SegmentRef } & TextPosition)
-  | { mode: 'start' | 'count' | 'lineStart' | 'nextLine'; base: SegmentRef }
+  | ({ mode: 'line' } & TextPosition)
+  | { mode: 'count' }
+  | { mode: 'start' | 'lineStart' | 'nextLine'; offset: number }
 )
 
 export interface LocateResult<T = FileSegment> {
+  file?: FileMetadata // Position-only response
   start?: TextPosition // Start of the requested or returned segment.
   segment?: T
   previous?: T // Context immediately before the nextLine target.
@@ -53,7 +48,7 @@ export interface LocateResult<T = FileSegment> {
 }
 
 const readErrors = [
-  ...fileErrors, 'changed', 'invalidRequest', 'outOfRange', 'requestTooLarge', 'scanLimitExceeded', 'busy',
+  ...fileErrors, 'invalidRequest', 'outOfRange', 'requestTooLarge', 'scanLimitExceeded', 'busy',
 ] as const
 
 interface ReadFailure {
@@ -63,36 +58,34 @@ interface ReadFailure {
 export type SegmentError = ReadFailure['error'] | 'unauthenticated' | 'unavailable' | 'connection'
 
 function matchesRequest(part: SegmentMetadata, request?: SegmentRequest | LocateRequest) {
-  const { ref, size } = part
+  const { start, end, size } = part
   if (!Number.isSafeInteger(size) || size < 0 || !Number.isInteger(part.modified) ||
     typeof part.startsMidLine !== 'boolean' || (part.signature !== undefined && !isTextEncoding(part.signature)) ||
-    !ref || !Number.isSafeInteger(ref.start) || !Number.isSafeInteger(ref.end) ||
-    ref.start < 0 || ref.end > size || (size ? ref.start >= ref.end : ref.start !== ref.end) ||
-    typeof ref.tag !== 'string' || !ref.tag || typeof ref.digest !== 'string' || !ref.digest) return false
+    !Number.isSafeInteger(start) || !Number.isSafeInteger(end) ||
+    start < 0 || end > size || (size ? start >= end : start !== end)) return false
 
-  if (!request) return ref.start === 0
-  if (request.base && request.base.tag !== ref.tag) return false
+  if (!request) return start === 0
   switch (request.mode) {
     case 'line':
     case 'lineStart':
     case 'nextLine':
       return true
     case 'at':
-      return ref.start <= request.offset &&
-        (request.offset < ref.end || (request.offset === size && ref.end === size))
+      return start <= request.offset &&
+        (request.offset < end || (request.offset === size && end === size))
     case 'end':
-      return ref.end === size
+      return end === size
     case 'before':
-      return ref.end === request.base.start
+      return end === request.offset
     case 'after':
-      return ref.start === request.base.end
+      return start === request.offset
     default:
       return false
   }
 }
 
 function decodeSegment(part: SegmentMetadata, bytes: Uint8Array, encoding: TextEncoding): FileSegment {
-  return { ...part, encoding, ...decodeText(bytes, encoding, part.ref.start, part.signature) }
+  return { ...part, encoding, ...decodeText(bytes, encoding, part.start, part.signature) }
 }
 
 export function readSegment(request: SegmentRequest, signal: AbortSignal) {
@@ -100,23 +93,24 @@ export function readSegment(request: SegmentRequest, signal: AbortSignal) {
     const part = contentMetadata<SegmentMetadata>(response)
     if (!part || !matchesRequest(part, request)) return
     const bytes = new Uint8Array(await response.arrayBuffer())
-    if (bytes.length === part.ref.end - part.ref.start) return decodeSegment(part, bytes, request.encoding)
+    if (bytes.length === part.end - part.start) return decodeSegment(part, bytes, request.encoding)
   })
 }
 
 export interface OpeningSample {
+  etag: string | null
   encoding: TextEncoding
   first?: FileSegment
 }
 
 export function openingSample(
-  part: SegmentMetadata, bytes: Uint8Array, boundary: TextEncoding, choice?: TextEncoding,
+  { head: part, bytes, etag }: FileHead, boundary: TextEncoding, choice?: TextEncoding,
 ): OpeningSample | UnsupportedFile | 'unavailable' {
-  if (!matchesRequest(part) || bytes.length !== part.ref.end) return 'unavailable'
+  if (!matchesRequest(part) || bytes.length !== part.end) return 'unavailable'
   const encoding = choice ?? guessEncoding(bytes, false)
-  if (!encoding) return { error: 'binary', etag: part.ref.tag, size: part.size, modified: part.modified }
+  if (!encoding) return { error: 'binary', etag, size: part.size, modified: part.modified }
   // The server aligned the cut before we knew the actual encoding.
-  return { encoding, first: encoding === boundary ? decodeSegment(part, bytes, encoding) : undefined }
+  return { encoding, etag, first: encoding === boundary ? decodeSegment(part, bytes, encoding) : undefined }
 }
 
 function validStart(start?: TextPosition): start is TextPosition {
@@ -128,30 +122,32 @@ export function locate(request: LocateRequest, signal: AbortSignal) {
   return read<LocateResult>('locate', request, signal, async response => {
     if (response.headers.get('Content-Type')?.startsWith('application/json')) {
       const result: LocateResult = await response.json()
-      if (request.mode === 'count' && Number.isSafeInteger(result?.lines) && result.lines! > 0) return result
-      if (request.mode === 'start' && validStart(result?.start)) return result
-      if (request.mode === 'nextLine' && result?.lastLine) return result
+      if (!result?.file || !Number.isSafeInteger(result.file.size) || result.file.size < 0 ||
+        !Number.isInteger(result.file.modified)) return
+      if (request.mode === 'count' && Number.isSafeInteger(result.lines) && result.lines! > 0) return result
+      if (request.mode === 'start' && validStart(result.start)) return result
+      if (request.mode === 'nextLine' && result.lastLine) return result
       return
     }
     const metadata = contentMetadata<LocateResult<SegmentMetadata>>(response)
     if (!metadata?.segment || !matchesRequest(metadata.segment, request)) return
     const { start, previous, segment, atEnd } = metadata
     if (previous && (request.mode !== 'nextLine' ||
-      !matchesRequest(previous, { ...request, mode: 'before', base: segment.ref }))) return
+      !matchesRequest(previous, { ...request, mode: 'before', offset: segment.start }))) return
 
     // A next-line jump may include the preceding range in the same body.
-    const split = previous ? previous.ref.end - previous.ref.start : 0
+    const split = previous ? previous.end - previous.start : 0
     const bytes = new Uint8Array(await response.arrayBuffer())
-    if (bytes.length !== split + segment.ref.end - segment.ref.start) return
+    if (bytes.length !== split + segment.end - segment.start) return
     const part = decodeSegment(segment, bytes.subarray(split), request.encoding)
     if (request.mode === 'line') {
       if (validStart(start) && (start.line < request.line ||
         (start.line === request.line && start.column <= request.column))) return { segment: part, start }
     } else if (request.mode === 'lineStart') {
-      if (!part.startsMidLine && part.ref.start <= request.base.start) return { segment: part }
+      if (!part.startsMidLine && part.start <= request.offset) return { segment: part }
     } else if (request.mode === 'nextLine') {
-      if (atEnd ? part.ref.end !== part.size || !part.text.endsWith('\n')
-        : part.startsMidLine || part.ref.start <= request.base.end) return
+      if (atEnd ? part.end !== part.size || !part.text.endsWith('\n')
+        : part.startsMidLine || part.start <= request.offset) return
       return { segment: part, previous: previous && decodeSegment(previous, bytes.subarray(0, split), request.encoding), atEnd }
     }
   })

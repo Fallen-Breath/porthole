@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json/v2"
 	"errors"
+	"io"
 	"log/slog"
 	"mime"
 	"net/http"
@@ -25,7 +26,7 @@ type reader struct {
 func Register(mux *http.ServeMux) {
 	rd := &reader{admitted: make(chan struct{}, 16), running: make(chan struct{}, 2)}
 	mux.HandleFunc("GET /api/file", ReadFile)
-	mux.HandleFunc("POST /api/file/segment", rd.readSegment)
+	mux.HandleFunc("POST /api/file/segment", readSegment)
 	mux.HandleFunc("POST /api/file/locate", rd.locate)
 }
 
@@ -63,12 +64,12 @@ func readRequest(w http.ResponseWriter, r *http.Request, req interface{ valid() 
 	return true
 }
 
-func (rd *reader) readSegment(w http.ResponseWriter, r *http.Request) {
+func readSegment(w http.ResponseWriter, r *http.Request) {
 	var req segmentRequest
 	if !readRequest(w, r, &req) {
 		return
 	}
-	part, err := req.read(r.Context(), rd)
+	part, err := req.read(r.Context())
 	if r.Context().Err() != nil {
 		return
 	}
@@ -77,7 +78,7 @@ func (rd *reader) readSegment(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	slog.Debug("File segment read", "root", req.Root, "path", req.Path, "mode", req.Mode,
-		"encoding", req.Encoding, "start", part.Ref.Start, "end", part.Ref.End)
+		"encoding", req.Encoding, "start", part.Start, "end", part.End)
 	writeContent(w, r, part, part.data)
 }
 
@@ -130,15 +131,12 @@ func writeError(w http.ResponseWriter, r *http.Request, err error, root, path, m
 	switch err {
 	case errInvalidRequest:
 		response.WriteJSON(w, r, http.StatusBadRequest, readFailure{"invalidRequest"})
-	case errOutOfRange:
+	case errOutOfRange, io.EOF:
 		response.WriteJSON(w, r, http.StatusBadRequest, readFailure{"outOfRange"})
 	case errScanLimitExceeded:
 		slog.Debug("File segment scan limit reached", "root", root, "path", path, "mode", mode)
 		response.WriteJSON(w, r, http.StatusUnprocessableEntity, readFailure{"scanLimitExceeded"})
 	default:
-		if errors.Is(err, files.ErrChanged) {
-			slog.Debug("File changed during read", "root", root, "path", path, "mode", mode)
-		}
 		files.WriteError(w, r, err)
 	}
 }

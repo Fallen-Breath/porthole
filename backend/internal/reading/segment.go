@@ -19,74 +19,48 @@ type segmentRequest struct {
 	Mode          string       `json:"mode"`
 	Offset        *int64       `json:"offset,omitzero"`
 	Encoding      textEncoding `json:"encoding"`
-	Base          *segmentRef  `json:"base,omitzero"`
 	AllowLongScan bool         `json:"allowLongScan,omitzero"`
 }
 
 // Start and End describe the original bytes [start, end), before decoding.
-type segmentRef struct {
-	Start  int64  `json:"start"`
-	End    int64  `json:"end"`
-	Tag    string `json:"tag"`
-	Digest string `json:"digest"`
-}
-
 type segment struct {
 	fileMetadata
-	Ref           segmentRef   `json:"ref"`
+	Start         int64        `json:"start"`
+	End           int64        `json:"end"`
 	Signature     textEncoding `json:"signature,omitzero"`
 	StartsMidLine bool         `json:"startsMidLine"`
 	data          []byte
 }
 
-func (b *segmentRef) valid() bool {
-	return b.Start >= 0 && b.End >= b.Start && b.End-b.Start <= segmentSize &&
-		b.Tag != "" && b.Digest != ""
-}
-
 func (req segmentRequest) valid() bool {
-	if !req.Encoding.valid() || (req.Base != nil && !req.Base.valid()) {
+	if !req.Encoding.valid() {
 		return false
 	}
 	switch req.Mode {
-	case "at":
+	case "at", "before", "after":
 		return req.Offset != nil && *req.Offset >= 0
 	case "end":
 		return req.Offset == nil
-	case "before", "after":
-		return req.Base != nil && req.Offset == nil
 	}
 	return false
 }
 
-func (b *segmentRef) check(file *files.RegularFile, tag string) error {
-	// Truncation can make a previously valid range exceed the new size.
-	if b.Tag != tag {
-		return files.ErrChanged
+// Offsets from an existing text boundary must still fit in this read.
+// Random access ("at") instead aligns an arbitrary byte offset.
+func (e textEncoding) checkBoundary(offset, size int64) error {
+	if offset > size {
+		return errOutOfRange
 	}
-	if b.End > file.Size() || (file.Size() != 0 && b.Start == b.End) {
+	if (e == utf16LE || e == utf16BE) && offset%2 != 0 && offset != size {
 		return errInvalidRequest
 	}
-	return file.CheckRange(b.Start, b.End, b.Digest)
+	return nil
 }
 
-// Only operations continuing at a known text boundary need alignment.
-// An independent jump can use the same bytes to check a different encoding.
-func (b *segmentRef) aligned(enc textEncoding, size int64) bool {
-	if enc != utf16LE && enc != utf16BE {
-		return true
-	}
-	return b.Start%2 == 0 && (b.End%2 == 0 || b.End == size)
-}
-
-// Only windows returned to the reader need an identity for subsequent reads.
-func (w byteWindow) segment(file *files.RegularFile, tag string, signature textEncoding) *segment {
+func (w byteWindow) segment(file *files.RegularFile, signature textEncoding) *segment {
 	return &segment{
 		fileMetadata: fileMetadata{file.Size(), file.ModifiedMillis()},
-		Ref: segmentRef{
-			Start: w.start, End: w.start + int64(len(w.data)),
-			Tag: tag, Digest: files.ContentDigest(w.data),
-		},
+		Start:        w.start, End: w.start + int64(len(w.data)),
 		Signature:     signature,
 		StartsMidLine: w.startsMidLine,
 		data:          w.data,
@@ -105,38 +79,20 @@ func (w byteWindow) signature(file *files.RegularFile) (textEncoding, error) {
 	return byteOrderMark(head), nil
 }
 
-func (rd *reader) open(ctx context.Context, root, path string, base *segmentRef) (*files.RegularFile, string, error) {
-	file, err := files.OpenRegularFile(ctx, root, path)
-	if err != nil {
-		return nil, "", err
-	}
-	tag := file.WeakETag()
-	if base != nil {
-		if err := base.check(file, tag); err != nil {
-			file.Close()
-			// Even an ordinary page read can disprove the cached version.
-			if err == files.ErrChanged && base.Tag == tag {
-				rd.indexes.discard(tag)
-			}
-			return nil, "", err
-		}
-	}
-	return file, tag, nil
-}
-
-func (req segmentRequest) read(ctx context.Context, rd *reader) (*segment, error) {
-	file, tag, err := rd.open(ctx, req.Root, req.Path, req.Base)
+func (req segmentRequest) read(ctx context.Context) (*segment, error) {
+	file, err := files.OpenRegularFile(ctx, req.Root, req.Path)
 	if err != nil {
 		return nil, err
 	}
 	defer file.Close()
-	return req.readFile(ctx, file, tag)
+	return req.readFile(ctx, file)
 }
 
-func (req segmentRequest) readFile(ctx context.Context, file *files.RegularFile, tag string) (*segment, error) {
+func (req segmentRequest) readFile(ctx context.Context, file *files.RegularFile) (*segment, error) {
 	if err := ctx.Err(); err != nil {
 		return nil, err
 	}
+	// Read up to the size observed at open, even if a writer keeps appending.
 	size := file.Size()
 	var start, end int64
 	switch req.Mode {
@@ -149,14 +105,14 @@ func (req segmentRequest) readFile(ctx context.Context, file *files.RegularFile,
 	case "end":
 		start, end = max(0, size-segmentSize), size
 	case "before", "after":
-		if !req.Base.aligned(req.Encoding, size) {
-			return nil, errInvalidRequest
+		if err := req.Encoding.checkBoundary(*req.Offset, size); err != nil {
+			return nil, err
 		}
 		if req.Mode == "before" {
-			end = req.Base.Start
+			end = *req.Offset
 			start = max(0, end-segmentSize)
 		} else {
-			start = req.Base.End
+			start = *req.Offset
 			end = start + min(segmentSize, size-start)
 		}
 		if start == end {
@@ -171,8 +127,5 @@ func (req segmentRequest) readFile(ctx context.Context, file *files.RegularFile,
 	if err != nil {
 		return nil, err
 	}
-	if err := file.CheckMetadata(); err != nil {
-		return nil, err
-	}
-	return window.segment(file, tag, signature), nil
+	return window.segment(file, signature), nil
 }

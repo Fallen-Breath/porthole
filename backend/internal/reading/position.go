@@ -93,15 +93,12 @@ func (idx *lineIndex) jump(ctx context.Context, file *files.RegularFile, enc tex
 
 // A window edge already identifies the line to leave or return to.
 // Search only the missing side, without counting lines from the file head.
-func (req locateRequest) relativeLine(ctx context.Context, file *files.RegularFile, tag string) (locateResult, error) {
+func (req locateRequest) relativeLine(ctx context.Context, file *files.RegularFile) (locateResult, error) {
 	enc := req.Encoding
 	size := file.Size()
 	buf := make([]byte, segmentSize+2)
 	next := req.Mode == "nextLine"
-	pos := req.Base.Start
-	if next {
-		pos = req.Base.End
-	}
+	pos := *req.Offset
 	for {
 		if err := ctx.Err(); err != nil {
 			return locateResult{}, err
@@ -155,13 +152,13 @@ func (req locateRequest) relativeLine(ctx context.Context, file *files.RegularFi
 	if err != nil {
 		return locateResult{}, err
 	}
-	result := locateResult{Segment: window.segment(file, tag, signature), AtEnd: atEnd}
+	result := locateResult{Segment: window.segment(file, signature), AtEnd: atEnd}
 	if next && pos > 0 {
 		// Show the skipped line's tail and the target in the same frame.
 		// A long scan for context must not block access to the target.
 		previous, err := enc.readWindow(ctx, file, max(0, pos-segmentSize), pos, "before", false)
 		if err == nil {
-			result.Previous = previous.segment(file, tag, signature)
+			result.Previous = previous.segment(file, signature)
 		} else if err != errScanLimitExceeded {
 			return locateResult{}, err
 		}

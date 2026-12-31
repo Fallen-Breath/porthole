@@ -13,10 +13,11 @@ type locateRequest struct {
 	Encoding textEncoding `json:"encoding"`
 	Line     int64        `json:"line,omitzero"`
 	Column   int64        `json:"column,omitzero"`
-	Base     *segmentRef  `json:"base,omitzero"`
+	Offset   *int64       `json:"offset,omitzero"`
 }
 
 type locateResult struct {
+	File     *fileMetadata `json:"file,omitzero"` // Position-only results have no segment carrying the file size.
 	Start    *textPosition `json:"start,omitzero"`
 	Segment  *segment      `json:"segment,omitzero"`
 	Previous *segment      `json:"previous,omitzero"`
@@ -26,35 +27,45 @@ type locateResult struct {
 }
 
 func (req locateRequest) valid() bool {
-	if !req.Encoding.valid() || (req.Base != nil && !req.Base.valid()) {
+	if !req.Encoding.valid() {
+		return false
+	}
+	if req.Mode == "line" {
+		return req.Offset == nil && req.Line > 0 && req.Column > 0
+	}
+	if req.Line != 0 || req.Column != 0 {
 		return false
 	}
 	switch req.Mode {
-	case "line":
-		return req.Line > 0 && req.Column > 0
-	case "start", "count", "lineStart", "nextLine":
-		return req.Base != nil && req.Line == 0 && req.Column == 0
+	case "count":
+		return req.Offset == nil
+	case "start", "lineStart", "nextLine":
+		return req.Offset != nil && *req.Offset >= 0
 	}
 	return false
 }
 
 func (req locateRequest) locate(ctx context.Context, rd *reader) (locateResult, error) {
-	file, tag, err := rd.open(ctx, req.Root, req.Path, req.Base)
+	file, err := files.OpenRegularFile(ctx, req.Root, req.Path)
 	if err != nil {
 		return locateResult{}, err
 	}
 	defer file.Close()
-	if req.Mode != "line" && req.Mode != "count" && !req.Base.aligned(req.Encoding, file.Size()) {
-		return locateResult{}, errInvalidRequest
-	}
-	if req.Mode == "lineStart" || req.Mode == "nextLine" {
-		result, err := req.relativeLine(ctx, file, tag)
-		if err != nil {
+	if req.Offset != nil {
+		if err := req.Encoding.checkBoundary(*req.Offset, file.Size()); err != nil {
 			return locateResult{}, err
 		}
-		return result, file.CheckMetadata()
 	}
-	return req.indexed(ctx, rd, file, indexKey{tag, req.Encoding})
+	var result locateResult
+	if req.Mode == "lineStart" || req.Mode == "nextLine" {
+		result, err = req.relativeLine(ctx, file)
+	} else {
+		result, err = req.indexed(ctx, rd, file, indexKey{file.WeakETag(), req.Encoding})
+	}
+	if result.Segment == nil && err == nil {
+		result.File = &fileMetadata{file.Size(), file.ModifiedMillis()}
+	}
+	return result, err
 }
 
 func (req locateRequest) indexed(ctx context.Context, rd *reader, file *files.RegularFile, key indexKey) (locateResult, error) {
@@ -62,7 +73,7 @@ func (req locateRequest) indexed(ctx context.Context, rd *reader, file *files.Re
 	idx, generation := rd.indexes.get(key)
 	if len(idx.marks) > 0 {
 		// An index may have been built by another reader. A stale sample
-		// rules out that index, independently of the caller's own base.
+		// rules out that index, even when the file attributes match.
 		head := make([]byte, segmentSize)
 		if _, err := file.ReadAt(head, 0); err != nil {
 			return locateResult{}, err
@@ -84,13 +95,13 @@ func (req locateRequest) indexed(ctx context.Context, rd *reader, file *files.Re
 		if err != nil {
 			return locateResult{}, err
 		}
-		result.Start, result.Segment = &start, window.segment(file, tag, signature)
+		result.Start, result.Segment = &start, window.segment(file, signature)
 	case "start":
-		mark, err := idx.scan(ctx, file, enc, req.Base.Start, 0)
+		mark, err := idx.scan(ctx, file, enc, *req.Offset, 0)
 		if err != nil {
 			return locateResult{}, err
 		}
-		start, err := mark.position(ctx, file, enc, req.Base.Start)
+		start, err := mark.position(ctx, file, enc, *req.Offset)
 		if err != nil {
 			return locateResult{}, err
 		}
@@ -102,13 +113,11 @@ func (req locateRequest) indexed(ctx context.Context, rd *reader, file *files.Re
 		}
 		result.Lines = last.line
 	}
-	if err := file.CheckMetadata(); err != nil {
-		return locateResult{}, err
-	}
 	if err := ctx.Err(); err != nil {
 		return locateResult{}, err
 	}
-	if len(idx.marks) > previous {
+	// The scan result is usable even if the file grew. Only cache a stable index.
+	if len(idx.marks) > previous && file.CheckMetadata() == nil {
 		rd.indexes.put(key, idx, generation)
 	}
 	return result, nil

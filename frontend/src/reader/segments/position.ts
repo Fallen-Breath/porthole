@@ -6,7 +6,7 @@ import {
 import { matchPosition, type SourcePosition } from '../reader'
 import { viewportTarget } from './open'
 import { measureViewport, reveal, segmentCenter } from './viewport'
-import { destinationOffset, localPosition, locationAt, originalPosition, type TextWindow } from './window'
+import { destinationOffset, localPosition, byteOffsetAt, originalPosition, type TextWindow } from './window'
 
 export function segmentPosition(
   view: EditorView, window: TextWindow, center = segmentCenter(measureViewport(view)),
@@ -16,7 +16,7 @@ export function segmentPosition(
     const point = originalPosition(window, line, column)
     if (point?.column) return { line: point.line, column: point.column }
   }
-  const { offset } = locationAt(window, center)
+  const offset = byteOffsetAt(window, center)
   return { offset, center: pointAt(center), cursor: pointAt(view.state.selection.main.head), left: view.scrollDOM.scrollLeft }
 }
 
@@ -31,22 +31,23 @@ export function snapshotWindow(view: EditorView, window: TextWindow) {
 export function restoreViewport(view: EditorView, window: TextWindow, saved: ViewPosition, at?: number) {
   const { doc } = window.source
   // Restore an absolute EOF only if it is still the end of this file.
-  if ('offset' in saved && saved.offset >= window.parts[0]!.size && destinationOffset(window, 'end') !== undefined) {
+  if ('offset' in saved && saved.offset >= window.info.size && destinationOffset(window, 'end') !== undefined) {
     return reveal(view, doc.length, 'end')
   }
   const anchor = at ?? destinationOffset(window, viewportTarget(saved)) ?? doc.length
   const cursor = 'offset' in saved ? saved.cursor : saved
   const head = cursor && localPosition(window, cursor)
   if (head !== view.state.selection.main.head) view.dispatch({ selection: { anchor: head ?? anchor } })
-  scrollToAnchor(view, anchor, saved.left, 'top' in saved)
+  scrollToAnchor(view, anchor, saved.left, 'top' in saved ? 'top' : undefined)
 }
 
 // The first row may start at a different column after reading a new
 // window. Its horizontal scroll offset belongs to the old cut.
-export function scrollToAnchor(view: EditorView, anchor: number, left: number, top = false) {
-  const shifted = !top && left > 0 && !view.lineWrapping && view.state.doc.lineAt(anchor).number === 1
+export function scrollToAnchor(view: EditorView, anchor: number, left: number, y?: number | 'top') {
+  const shifted = y !== 'top' && left > 0 && !view.lineWrapping && view.state.doc.lineAt(anchor).number === 1
   view.dispatch({ effects: EditorView.scrollIntoView(anchor, {
-    y: top ? 'start' : 'center', x: shifted ? 'center' : 'nearest', yMargin: 0,
+    y: y === undefined ? 'center' : 'start', yMargin: typeof y === 'number' ? y : 0,
+    x: shifted ? 'center' : 'nearest',
   }) })
   if (!shifted) restoreHorizontal(view, anchor, left)
 }

@@ -8,7 +8,7 @@ import FileActionPanel from '../files/FileActionPanel.vue'
 import { displayPath } from '../files/directory'
 import { actionAnchor } from '../files/display'
 import { PopoverContent } from '../overlays'
-import { fileVersion, pausedChange, tabLabel, tabPath } from '../reader/reader'
+import { fileInfo, pausedChange, tabLabel, tabPath } from '../reader/reader'
 import TabIcon from './TabIcon.vue'
 import { tabKey, type ReadingTab } from './tabs'
 
@@ -30,8 +30,8 @@ const rows = computed(() => props.tabs.map(tab => {
   let modified: string | undefined
   if (source.paused && source.content &&
       props.tabs.some(other => other !== tab && other.source.paused && tabKey(other.source) === tabKey(source))) {
-    const version = source.scope ? undefined : fileVersion(source)
-    const time = source.scope ? source.updated : version && 'modified' in version ? version.modified : undefined
+    const info = source.scope ? undefined : fileInfo(source)
+    const time = source.scope ? source.updated : info && 'modified' in info ? info.modified : undefined
     if (time !== undefined) modified = new Date(time).toLocaleTimeString(locale.value)
   }
   return {

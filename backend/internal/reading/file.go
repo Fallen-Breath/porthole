@@ -64,7 +64,11 @@ func openFile(w http.ResponseWriter, r *http.Request, enc textEncoding, full, re
 			return
 		}
 	} else if file.Size() > limit {
-		part, err := (segmentRequest{Mode: "at", Offset: new(int64), Encoding: enc}).readFile(r.Context(), file, tag)
+		part, err := (segmentRequest{Mode: "at", Offset: new(int64), Encoding: enc}).readFile(r.Context(), file)
+		if err == io.EOF && retry {
+			openFile(w, r, enc, full, false)
+			return
+		}
 		if err != nil {
 			writeError(w, r, err, "", file.Name(), "open")
 			return

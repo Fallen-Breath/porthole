@@ -14,7 +14,7 @@ import {
   fileError, ignoreWhitespace, tabLabel, type DiffBookmark, type DiffPage, type DiffTarget, type Expansion,
   type ReadingPage, type ReadingTarget, type Source, type SourceVersion,
 } from '../reader/reader'
-import { diskContent, diskVersion, readDisk, setReadError, type TabPosition } from './disk'
+import { diskContent, diskInfo, readDisk, setReadError, type TabPosition } from './disk'
 import { tabKey, useTabGroups, type CloseTabs, type ReadingTab, type SavedTab, type TabGroup } from './tabs'
 
 export const tabLimit = preference('porthole.reader.tabLimit', saved => {
@@ -366,7 +366,7 @@ export function useReadingPanes(
         const tab = group.find(key)
         const previous = tab && !tab.source.scope ? tab.source : undefined
         if (tab && from === 'resume') tab.loadError = undefined
-        const cached = diskVersion(previous)
+        const cached = diskInfo(previous)
         const reuse = (from === 'files' || from === 'recent') && !previous?.changed
         const accessPath = { root: request.root ?? root, path }
         const location = from === 'conflict' || from === 'diff' ? request.location : accessPath

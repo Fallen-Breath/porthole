@@ -1,9 +1,12 @@
-import { decodeFile, readFile, type ReadProgress, type TextEncoding } from '../api/file'
+import {
+  decodeFile, readFile, type FileContent, type ReadProgress, type TextEncoding, type UnsupportedFile,
+} from '../api/file'
 import { openingSample, type SegmentError } from '../api/segment'
 import type { Location } from '../files/directory'
 import type { ViewPosition } from '../reader/editor'
 import { loadViews } from '../reader/loadViews'
-import { fileVersion, type DiskAction, type ReadingTarget, type Source } from '../reader/reader'
+import { fileInfo, type DiskAction, type ReadingTarget, type Source } from '../reader/reader'
+import type { TextWindow } from '../reader/segments/window'
 import type { ReadingTab } from './tabs'
 
 export type TabPosition = (tab: ReadingTab) => ViewPosition | undefined
@@ -15,12 +18,12 @@ export function diskContent(file?: Source) {
 
 type DiskContent = NonNullable<ReturnType<typeof diskContent>>
 
-export function diskVersion(file?: Source) {
-  const version = fileVersion(file)
-  return version && 'etag' in version ? version : undefined
-}
+type DiskInfo = FileContent | UnsupportedFile | TextWindow['info']
 
-type DiskVersion = NonNullable<ReturnType<typeof diskVersion>>
+export function diskInfo(file?: Source): DiskInfo | undefined {
+  const info = fileInfo(file)
+  return info && 'etag' in info ? info : undefined
+}
 
 export function setReadError(file: Source, error?: Source['refreshError'], action?: DiskAction) {
   file.refreshError = error
@@ -28,17 +31,17 @@ export function setReadError(file: Source, error?: Source['refreshError'], actio
   if (error === 'tooLarge' || error === 'notFound') file.changed = true
 }
 
-function manualEncoding(version: DiskVersion) {
-  if ('manual' in version && version.manual) return version.encoding
+function manualEncoding(info: DiskInfo) {
+  if ('manual' in info && info.manual) return info.encoding
 }
 
-// Opening a tab and replacing its version use the same file-size policy.
+// Opening and refreshing a tab use the same file-size policy.
 // Only a response that is actually installed will change the tab's contents.
 export async function readDisk(
   location: Location, signal: AbortSignal, getEncoding: () => TextEncoding | undefined,
   position: () => ReadingTarget['position'],
-  options: { cached?: DiskVersion; allowLongScan?: boolean; progress?: ReadProgress } = {},
-): Promise<DiskContent | SegmentError | 'tooLarge' | 'notModified'> {
+  options: { cached?: DiskInfo; allowLongScan?: boolean; progress?: ReadProgress } = {},
+): Promise<DiskContent | SegmentError | 'changed' | 'tooLarge' | 'notModified'> {
   const { cached, allowLongScan = false, progress } = options
   const boundary = getEncoding()
   const reusable = cached && (manualEncoding(cached) === boundary || 'bytes' in cached)
@@ -52,7 +55,7 @@ export async function readDisk(
   }
   if (typeof result === 'string') return result
   if (!('head' in result)) return decodeFile(result, choice)
-  const sample = openingSample(result.head, result.bytes, boundary ?? 'utf-8', choice)
+  const sample = openingSample(result, boundary ?? 'utf-8', choice)
   if (typeof sample === 'string' || 'error' in sample) return sample
   const views = await loadViews
   signal.throwIfAborted()

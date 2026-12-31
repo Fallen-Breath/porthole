@@ -675,8 +675,7 @@ export default {
       continue: 'Continue',
       busy: 'Too many lookups. Try again later.',
       changedDuringRead: 'File changed while reading',
-      readLatest: 'Read latest',
-      changed: 'File changed. Cannot read more of the original version.',
+      outOfRange: 'Cannot continue reading here',
     },
     encoding: {
       latest: 'Open latest version with encoding',

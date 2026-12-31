@@ -101,32 +101,8 @@ func (f *RegularFile) CheckMetadata() error {
 	return nil
 }
 
-// Readers only request ranges within the size observed at open. Check each
-// block so a long search for a character boundary can stop on a change.
-func (f *RegularFile) ReadAt(p []byte, off int64) (int, error) {
-	n, err := f.File.ReadAt(p, off)
-	if err == io.EOF || err == io.ErrUnexpectedEOF {
-		return n, ErrChanged
-	}
-	if err != nil {
-		return n, err
-	}
-	return n, f.CheckMetadata()
-}
-
 func ContentDigest(data []byte) string {
 	return fmt.Sprintf("%x", sha256.Sum256(data))
-}
-
-func (f *RegularFile) CheckRange(start, end int64, digest string) error {
-	data := make([]byte, end-start)
-	if _, err := f.ReadAt(data, start); err != nil {
-		return err
-	}
-	if ContentDigest(data) != digest {
-		return ErrChanged
-	}
-	return nil
 }
 
 func (f *RegularFile) ReadBytes(ctx context.Context) ([]byte, error) {

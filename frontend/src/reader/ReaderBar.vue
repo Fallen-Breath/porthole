@@ -15,7 +15,7 @@ import DiffSources from './DiffSources.vue'
 import ReaderInfo from './ReaderInfo.vue'
 import type { LanguageMode } from './syntax'
 import {
-  canPause, canRefresh, changeLabel, fileVersion, hasPausedChange, refreshKind, refreshLabel, sideMode, sideSource, tabLabel, versionLabel,
+  canPause, canRefresh, changeLabel, fileInfo, hasPausedChange, refreshKind, refreshLabel, sideMode, sideSource, tabLabel, versionLabel,
   type EncodingControl, type ReadingPage, type SourceChoice,
 } from './reader'
 
@@ -50,9 +50,9 @@ const name = displayPath(path.slice(separator + 1))
 const directory = displayPath(path.slice(0, separator) || '/')
 const file = computed(() => props.source.scope ? undefined : props.source)
 const metadata = computed(() => {
-  const version = fileVersion(file.value)
-  if (!version) return
-  return { size: version.size, modified: 'modified' in version ? version.modified : undefined }
+  const info = fileInfo(file.value)
+  if (!info) return
+  return { size: info.size, modified: 'modified' in info ? info.modified : undefined }
 })
 const diff = computed(() => props.source.scope ? props.source.content : undefined)
 const version = computed(() => {
@@ -87,7 +87,7 @@ const actionLocation = computed(() => (diff.value || file.value?.version) && tre
                    :paused="canPause(source) ? !!source.paused : undefined"
                    :change-label="source.paused ? t(changeLabel(source)) : undefined" :changed="hasPausedChange(source)"
                    :updated="source.content ? source.updated : undefined"
-                   :segmented-file-size="file?.content && 'window' in file.content ? file.content.version.size : undefined"
+                   :segmented-file-size="file?.content && 'window' in file.content ? file.content.window.info.size : undefined"
                    :full-progress @read-full="emit('readFull')" @cancel-full="emit('cancelFull')"
                    @refresh="emit('refresh')" @toggle-pause="emit('togglePause')" />
     </PopoverRoot>

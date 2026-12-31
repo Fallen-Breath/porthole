@@ -101,11 +101,10 @@ export function watchTarget(target: UpdateTarget, check: (event: Update, signal:
   }
   entry.observers.add(observer)
   if (entry.confirmation) observer.notify(entry.confirmation)
-  const unsubscribe = () => {
+  return () => {
     observer.cancel()
     if (entry.observers.delete(observer) && !entry.observers.size) entries.delete(key)
   }
-  return Object.assign(unsubscribe, { changed: () => observer.notify({ type: 'changed' }) })
 }
 
 export function monitorUpdates(enabled: Readonly<Ref<boolean>>) {

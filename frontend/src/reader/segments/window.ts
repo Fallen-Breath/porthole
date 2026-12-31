@@ -1,12 +1,16 @@
-import type { FileContent } from '../../api/file'
-import type { FileSegment, TextPosition } from '../../api/segment'
+import type { FileContent, FileMetadata } from '../../api/file'
+import type { FileSegment, LocateResult, TextPosition } from '../../api/segment'
 import { columnOffset, sourceDocument } from '../editor'
 
 export type Direction = 'before' | 'after'
 export type Destination = 'end' | { offset: number } | TextPosition
 
-// A segment always ends on a complete character and never splits a CRLF.
-// Only offsets in the normalized document count a CRLF as one unit.
+// The editor counts CRLF as one unit. A write at an old boundary can
+// make two individually valid pieces disagree with their combined length.
+export function canJoin(left: FileSegment, right: FileSegment) {
+  return left.end === right.start && !(left.text.endsWith('\r') && right.text.startsWith('\n'))
+}
+
 function piece(part: FileSegment) {
   const length = part.text.replaceAll('\r\n', '\n').length
   const breaks = part.text.match(/\n/g)?.length ?? 0
@@ -18,13 +22,12 @@ type Origin = { line: number; column?: number }
 type Range = { from: number; to: number }
 
 export interface SegmentedFile {
-  version: Pick<FileContent, 'size' | 'modified' | 'encoding' | 'manual' | 'bom'> & { etag: string }
   window: TextWindow
-  conflict: boolean
   shebang: string
 }
 
 export interface TextWindow {
+  info: Pick<FileContent, 'size' | 'modified' | 'encoding' | 'manual' | 'bom' | 'etag'>
   parts: Piece[]
   source: ReturnType<typeof sourceDocument>
   // Relative to the first segment of a jump. A slow lookup may finish
@@ -45,21 +48,22 @@ export function lastPart(window: TextWindow) {
 }
 
 export function loadedRange(window: TextWindow) {
-  const first = firstPart(window).ref.start
-  const { ref: { end }, size } = lastPart(window)
+  const first = firstPart(window).start
+  const { end } = lastPart(window)
+  const { size } = window.info
   return { first, end, size, partial: first > 0 || end < size }
 }
 
 export function isPartialLine(window: TextWindow, line: Range) {
   const last = lastPart(window)
   return (!line.from && firstPart(window).startsMidLine) ||
-    (line.to === window.source.doc.length && last.ref.end < last.size)
+    (line.to === window.source.doc.length && last.end < window.info.size)
 }
 
 export function includesLastLine(window: TextWindow) {
   const { start, total, source, noBreakAfter } = window
   if (start && start.line + source.doc.lines - 1 === total) return true
-  return noBreakAfter !== undefined && lastPart(window).ref.end >= noBreakAfter
+  return noBreakAfter !== undefined && lastPart(window).end >= noBreakAfter
 }
 
 // A whole piece on the same row is enough to stop vertical prefetch.
@@ -69,26 +73,36 @@ export function longLineEdges(window: TextWindow) {
   const last = lastPart(window)
   const above = first.startsMidLine && (!first.breaks ||
     first.breaks === 1 && first.length > 1 && first.text.endsWith('\n'))
-  const below = last.ref.end < last.size && !last.breaks
+  const below = last.end < window.info.size && !last.breaks
   return { above, below }
 }
 
-function createWindow(parts: Piece[], manual: boolean, lineOffset: number, start?: Origin, total?: number): TextWindow {
+// A later read can observe an append. Keep the loaded text, but don't
+// use a previous EOF or a cached GET validator for the new extent.
+function updatedInfo({ info }: TextWindow, { size, modified }: FileMetadata) {
+  return size === info.size && modified === info.modified ? info : { ...info, size, modified, etag: null }
+}
+
+function createWindow(
+  parts: Piece[], info: TextWindow['info'], lineOffset: number, start?: Origin, total?: number,
+): TextWindow {
   const first = parts[0]!
   const last = parts[parts.length - 1]!
-  const source = sourceDocument(parts.map(p => p.text).join(''), first.encoding, manual)
-  if (!first.ref.start) start = { line: 1, column: 1 }
-  if (last.ref.end === last.size) {
+  const source = sourceDocument(parts.map(p => p.text).join(''), info.encoding, info.manual)
+  if (!first.start) start = { line: 1, column: 1 }
+  if (last.end === info.size) {
     if (start) total = start.line + source.doc.lines - 1
     else if (total) start = { line: total - source.doc.lines + 1, column: first.startsMidLine ? undefined : 1 }
   }
-  return { parts, source, lineOffset, start, total }
+  return { parts, info, source, lineOffset, start, total }
 }
 
 export function openWindow(part: FileSegment, manual: boolean, context: {
-  start?: Origin; total?: number; previous?: FileSegment; following?: FileSegment[]
+  start?: Origin; previous?: FileSegment; following?: FileSegment[]; from?: TextWindow; etag?: string | null
 } = {}) {
-  const { previous, following = [] } = context
+  const { previous, following = [], from, etag = null } = context
+  const { size, modified, encoding, bom } = following.at(-1) ?? part
+  const info = from ? updatedInfo(from, part) : { size, modified, encoding, bom, manual, etag }
   let { start } = context
   const parts = [piece(part), ...following.map(piece)]
   if (previous) {
@@ -96,27 +110,44 @@ export function openWindow(part: FileSegment, manual: boolean, context: {
     parts.unshift(prefix)
     if (start) start = beforeStart(prefix, start)
   }
-  return createWindow(parts, manual, 0, start, context.total)
+  return createWindow(parts, info, 0, start, info === from?.info ? from.total : undefined)
 }
 
-function beforeStart(part: Piece, start: Origin): Origin {
+function beforeStart(part: Piece, start: Origin): Origin | undefined {
+  if (part.breaks >= start.line) return
   // Counting backwards recovers line numbers. The first partial line
   // needs its own prefix for columns, unless we never crossed an LF.
   let column
   if (!part.startsMidLine) column = 1
-  else if (!part.breaks && start.column) column = start.column - Array.from(part.text).length
+  else if (!part.breaks && start.column) {
+    const at = start.column - Array.from(part.text).length
+    if (at > 0) column = at
+  }
   return { line: start.line - part.breaks, column }
 }
 
-export function resolveStart(window: TextWindow, original: TextWindow, position: TextPosition): TextWindow {
+export function resolvePosition(window: TextWindow, original: TextWindow, result: LocateResult): TextWindow {
+  const info = updatedInfo(window, result.file!)
   const first = firstPart(window)
-  const line = position.line + window.lineOffset - original.lineOffset
-  const column = first.ref.start === firstPart(original).ref.start ? position.column
-    : first.startsMidLine ? window.start?.column : 1
-  const start = { line, column }
-  const total = lastPart(original).ref.end === first.size ? position.line + original.source.doc.lines - 1
-    : lastPart(window).ref.end === first.size ? line + window.source.doc.lines - 1 : window.total
-  return { ...window, start, total }
+  let { start, total, noBreakAfter } = window
+  if (info !== window.info) {
+    total = undefined
+    noBreakAfter = undefined
+  }
+  if (result.start) {
+    const line = result.start.line + window.lineOffset - original.lineOffset
+    const column = first.start === firstPart(original).start ? result.start.column
+      : first.startsMidLine ? start?.column : 1
+    start = line > 0 ? { line, column } : undefined
+    if (lastPart(original).end === info.size) total = result.start.line + original.source.doc.lines - 1
+    else if (start && lastPart(window).end === info.size) total = line + window.source.doc.lines - 1
+  } else if (result.lines) {
+    total = result.lines
+    if (!start && lastPart(window).end === info.size && total >= window.source.doc.lines) {
+      start = { line: total - window.source.doc.lines + 1, column: first.startsMidLine ? undefined : 1 }
+    }
+  }
+  return { ...window, info, start, total, noBreakAfter }
 }
 
 export function originalPosition(window: TextWindow, line: number, column: number): Origin | undefined {
@@ -128,7 +159,7 @@ export function originalPosition(window: TextWindow, line: number, column: numbe
 
 export function destinationOffset(window: TextWindow, target: Destination) {
   const last = lastPart(window)
-  if (target === 'end') return last.ref.end === last.size ? window.source.doc.length : undefined
+  if (target === 'end') return last.end === window.info.size ? window.source.doc.length : undefined
   if ('offset' in target) return approximatePosition(window, target.offset)
   return localPosition(window, target)
 }
@@ -142,22 +173,21 @@ export function localPosition({ source, start }: TextWindow, target: TextPositio
 
 // The byte ratio is only used for approximate navigation and display.
 // Exact jumps always use a decoded line and column.
-export function locationAt(window: TextWindow, position: number) {
+export function byteOffsetAt(window: TextWindow, position: number) {
   for (const part of window.parts) {
     if (position < part.length) {
-      const { start, end } = part.ref
-      return { part, offset: start + Math.round(position / part.length * (end - start)) }
+      const { start, end } = part
+      return start + Math.round(position / part.length * (end - start))
     }
     position -= part.length
   }
-  const part = lastPart(window)
-  return { part, offset: part.ref.end }
+  return lastPart(window).end
 }
 
 export function approximatePosition(window: TextWindow, offset: number) {
   let index = 0
   for (const part of window.parts) {
-    const { start, end } = part.ref
+    const { start, end } = part
     if (offset < start) return
     if (offset < end) {
       index += Math.round((offset - start) / (end - start) * part.length)
@@ -166,12 +196,12 @@ export function approximatePosition(window: TextWindow, offset: number) {
     }
     index += part.length
   }
-  if (offset === lastPart(window).size && lastPart(window).ref.end === offset) return index
+  if (offset === window.info.size && lastPart(window).end === offset) return index
 }
 
 // A short fragment at either end of the file can lack a newline too.
 function inLongLine(part: Piece) {
-  return !part.breaks && part.ref.start > 0 && part.ref.end < part.size
+  return !part.breaks && part.start > 0 && part.end < part.size
 }
 
 // A position on a piece boundary belongs to both pieces. Count the
@@ -247,7 +277,8 @@ export function extendWindow(
       start = originalPosition(window, pos.line, pos.column)
     }
   }
-  const next = createWindow(parts, !!window.source.manualEncoding, lineOffset, start, window.total)
-  next.noBreakAfter = window.noBreakAfter
+  const info = updatedInfo(window, part)
+  const next = createWindow(parts, info, lineOffset, start, info === window.info ? window.total : undefined)
+  if (info === window.info) next.noBreakAfter = window.noBreakAfter
   return { next, cut, added: incoming.length }
 }

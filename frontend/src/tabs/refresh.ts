@@ -12,7 +12,7 @@ import {
   canRefresh, isIndexPage, readsFull, type DiffPage, type DiskAction, type IndexPage, type ReadingPage, type Source,
 } from '../reader/reader'
 import { waitForIdle, watchTarget } from '../updates'
-import { diskVersion, readDisk, setReadError, type TabPosition } from './disk'
+import { diskInfo, readDisk, setReadError, type TabPosition } from './disk'
 import type { useReadingPanes } from './panes'
 import { tabKey, type ReadingTab } from './tabs'
 
@@ -37,7 +37,7 @@ function watchFile(root: string, pane: Pane, file: Source, positionOf: TabPositi
   const busy = () => !!pane.group.active?.refreshing || (!!pane.pending && tabKey(pane.pending) === key) ||
     !!pane.group.active?.interacting
   const position = () => positionOf(pane.group.active!)
-  const unsubscribe = watchTarget(target, async (event, signal) => {
+  return watchTarget(target, async (event, signal) => {
     if (event.type === 'error') {
       setReadError(file, 'invalidPath')
       return
@@ -51,7 +51,7 @@ function watchFile(root: string, pane: Pane, file: Source, positionOf: TabPositi
       // Revalidate on subscribe and reconnect. A write notification can be
       // the only evidence of an equal-length edit within one timestamp tick.
       if (event.type === 'changed') file.changed = true
-      const content = diskVersion(file)
+      const content = diskInfo(file)
       let superseded = false
       const stop = watch(busy, () => { superseded = true }, { once: true })
       const result = await (file.paused
@@ -79,12 +79,6 @@ function watchFile(root: string, pane: Pane, file: Source, positionOf: TabPositi
       return applyFileRefresh(file, result)
     }
   })
-  // A failed same-version read can be the first indication of a change.
-  // Coalesce it with notifications already being processed for this tab.
-  const stop = watch(() => file.content && 'window' in file.content && file.content.conflict, conflict => {
-    if (conflict && !file.paused) unsubscribe.changed()
-  })
-  return () => { stop(); unsubscribe() }
 }
 
 type ReadFailed = (reason: string) => void

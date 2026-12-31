@@ -675,8 +675,7 @@ export default {
       continue: '继续读取',
       busy: '定位繁忙，请稍后重试',
       changedDuringRead: '读取期间文件已变化',
-      readLatest: '读取新版',
-      changed: '文件已变化，无法继续读取原版本',
+      outOfRange: '无法继续读取此处内容',
     },
     encoding: {
       latest: '按编码打开最新版本',

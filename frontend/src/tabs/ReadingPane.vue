@@ -28,7 +28,7 @@ import FullReadStatus from './FullReadStatus.vue'
 import OpenFiles from './OpenFiles.vue'
 import TabActions from './TabActions.vue'
 import TabBar from './TabBar.vue'
-import { diskVersion, setReadError } from './disk'
+import { diskInfo, setReadError } from './disk'
 import type { CloseTabs, ReadingTab, TabGroup } from './tabs'
 
 const props = defineProps<{
@@ -76,14 +76,14 @@ const readingDisk = computed(() => refreshing.value && content.value && !file.va
   (!('bytes' in content.value) || content.value.fullRead))
 const encoding = computed<EncodingControl | undefined>(() => {
   const current = file.value
-  const version = diskVersion(current)
-  if (!current || !version) return
+  const info = diskInfo(current)
+  if (!current || !info) return
   const content = current.content!
   const parts = 'window' in content ? content.window.parts : 'hadReplacement' in content ? [content] : []
   return {
     name: current.path.split('/').pop()!,
-    file: 'encoding' in version ? {
-      encoding: version.encoding, bom: version.bom, manual: version.manual,
+    file: 'encoding' in info ? {
+      encoding: info.encoding, bom: info.bom, manual: info.manual,
     } : undefined,
     opensLatest: !('bytes' in content) && current.paused,
     warning: parts.some(p => p.hadReplacement) ? t('reader.encoding.damaged')

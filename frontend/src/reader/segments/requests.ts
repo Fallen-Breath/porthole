@@ -1,4 +1,4 @@
-import { onScopeDispose, shallowRef, watch, type Ref } from 'vue'
+import { onScopeDispose, shallowRef, watch } from 'vue'
 
 import type { SegmentError } from '../../api/segment'
 import { session } from '../../auth/session'
@@ -15,6 +15,7 @@ export function readDirection(kind: AdjacentRead): Direction {
 
 export function messageFor(error: SegmentError, kind: Operation) {
   switch (error) {
+    case 'outOfRange': return 'reader.segment.outOfRange'
     case 'scanLimitExceeded': return 'reader.segment.scan.' + (kind === 'readingLeft' ? 'before' : kind)
     case 'unauthenticated': return 'files.error.readFailed'
     default: return fileError(error)
@@ -31,7 +32,7 @@ interface OperationState {
 
 // One user action and one adjacent read can run independently. Replacing
 // the window ends the old adjacent read, even if it was waiting for retry.
-export function useReadOperation(changed: Ref<boolean>) {
+export function useReadOperation() {
   const state = shallowRef<OperationState>()
 
   function clear() {
@@ -47,10 +48,6 @@ export function useReadOperation(changed: Ref<boolean>) {
 
   async function run(kind: Operation, read: Read, allowLongScan = false) {
     clear()
-    if (changed.value) {
-      state.value = { kind, read, error: 'changed' }
-      return
-    }
     const controller = new AbortController()
     const { signal } = controller
     state.value = { kind, read, controller }
@@ -63,18 +60,11 @@ export function useReadOperation(changed: Ref<boolean>) {
       const error = await read(signal, allowLongScan)
       if (signal.aborted) return
       state.value = error ? { kind, read, error } : undefined
-      if (error === 'changed') changed.value = true
       if (error === 'unauthenticated') session.expire()
     } catch (cause) {
       if (!signal.aborted) throw cause
     }
   }
-
-  // A conflict at either edge invalidates all reads of this version.
-  watch(changed, stale => {
-    const current = state.value
-    if (stale && current?.controller) clear()
-  }, { flush: 'sync' })
 
   watch(() => session.state, value => {
     if (value !== 'expired') return

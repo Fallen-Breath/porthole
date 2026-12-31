@@ -4,7 +4,7 @@ import { EditorView } from '@codemirror/view'
 import { readingCenter, restoreHorizontal } from '../editor'
 import type { AdjacentRead } from './requests'
 import {
-  firstPart, lastPart, locationAt, longLineEdges, prefetchEdges, type Destination, type Direction, type TextWindow,
+  byteOffsetAt, firstPart, lastPart, longLineEdges, prefetchEdges, type Destination, type Direction, type TextWindow,
 } from './window'
 
 function atStart(view: EditorView) {
@@ -137,10 +137,10 @@ function visibleText(view: EditorView, { left, right, top, bottom }: ReturnType<
 }
 
 export function readingTarget(viewport: Viewport, window: TextWindow) {
-  if (!firstPart(window).ref.start && atStart(viewport.view)) return { offset: 0 }
+  if (!firstPart(window).start && atStart(viewport.view)) return { offset: 0 }
   const last = lastPart(window)
-  if (last.ref.end === last.size && atEnd(viewport)) return 'end' as const
-  return { offset: locationAt(window, segmentCenter(viewport)).offset }
+  if (last.end === window.info.size && atEnd(viewport)) return 'end' as const
+  return { offset: byteOffsetAt(window, segmentCenter(viewport)) }
 }
 
 export function wrapPosition(view: EditorView, window: TextWindow) {
@@ -171,7 +171,7 @@ export function captureAnchor(view: EditorView, window: TextWindow, kind?: Adjac
   const horizontal = kind === 'readingLeft' ? 'readingLeft'
     : left > 0 && view.posAtCoords({ x: right - 1, y: bottom - 1 }, false) <= row.to ? 'text' : 'scroll'
   const last = lastPart(window)
-  const pinned = last.ref.end === last.size && atEnd(viewport)
+  const pinned = last.end === window.info.size && atEnd(viewport)
   return { pos, column: pos - row.from, rect, top: box.top, gutter, left, horizontal, pinned } as const
 }
 
@@ -219,8 +219,8 @@ export function approachingEdge(viewport: Viewport, window: TextWindow): Directi
   const first = firstPart(window)
   const last = lastPart(window)
   const threshold = Math.min(distance / 3, clientHeight * 3)
-  const nearTop = scrollTop <= threshold && first.ref.start > 0
-  const nearBottom = distance - scrollTop <= threshold && last.ref.end < last.size
+  const nearTop = scrollTop <= threshold && first.start > 0
+  const nearBottom = distance - scrollTop <= threshold && last.end < window.info.size
   if (!nearTop && !nearBottom) return
 
   const { before, after } = prefetchEdges(window, viewport.visible)

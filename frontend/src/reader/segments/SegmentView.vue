@@ -11,7 +11,7 @@ import { session } from '../../auth/session'
 import { absolutePath, type Location } from '../../files/directory'
 import { useNotices } from '../../notices'
 import { associations, temporaryLanguages } from '../../preferences/associations'
-import { focusSource, restorePosition, snapshotScroll, type ViewPosition } from '../editor'
+import { focusSource, readingY, restorePosition, snapshotScroll, type ViewPosition } from '../editor'
 import { encodingLabel, wrap, type ReadingTarget, type Source } from '../reader'
 import { useSourceExtensions } from '../sourceExtensions'
 import { languageMode } from '../syntax'
@@ -21,15 +21,15 @@ import ScanNotice from './ScanNotice.vue'
 import {
   appendChanges, createLineEdges, dragFromStart, gutter, truncatedStart, updateWindow, type WindowEdit,
 } from './display'
-import { shebang, viewportTarget } from './open'
+import { readAt, shebang, viewportTarget } from './open'
 import { restoreViewport, scrollToAnchor, segmentPosition, selectPosition, snapshotWindow } from './position'
 import { messageFor, readDirection, useReadOperation, type AdjacentRead } from './requests'
 import {
-  approachingEdge, layoutViewport, measureViewport, readingTarget, reveal, segmentCenter, wrapPosition,
+  approachingEdge, layoutViewport, measureViewport, readingTarget, reveal, wrapPosition,
 } from './viewport'
 import {
-  destinationOffset, firstPart, includesLastLine, isPartialLine, lastPart, loadedRange, locationAt, openWindow,
-  originalPosition, resolveStart, type Destination, type SegmentedFile, type TextWindow,
+  canJoin, destinationOffset, firstPart, includesLastLine, isPartialLine, lastPart, loadedRange, openWindow,
+  originalPosition, resolvePosition, type Destination, type SegmentedFile, type TextWindow,
 } from './window'
 
 const props = defineProps<{
@@ -47,15 +47,8 @@ const host = useTemplateRef('host')
 const { location } = props
 const path = absolutePath(location)
 const current = computed(() => props.file.window)
-const changed = computed({
-  get: () => props.file.conflict,
-  set(value) {
-    props.file.conflict = value
-    if (value) props.source.changed = true
-  },
-})
-const action = useReadOperation(changed)
-const adjacent = useReadOperation(changed)
+const action = useReadOperation()
+const adjacent = useReadOperation()
 // Replacing CodeMirror's state ends an active drag. Let the subscription
 // wait just as it does when the user is opening or refreshing this tab.
 const holding = ref(false)
@@ -135,7 +128,7 @@ function adopt(window: TextWindow) {
   if (window.source.limitedTabs && (!view || !current.value.source.limitedTabs)) {
     notices.show('tabs', { message: 'reader.narrowTabs' })
   }
-  if (!firstPart(window).ref.start) props.file.shebang = shebang(firstPart(window).text)
+  if (!firstPart(window).start) props.file.shebang = shebang(firstPart(window).text)
   props.file.window = window
 }
 
@@ -145,6 +138,7 @@ function install(window: TextWindow, saved?: Source['position']) {
   const near = previous && destinationOffset(window, viewportTarget(previous.viewport))
   const snapshot = previous && previous.manualEncoding === window.source.manualEncoding && near !== undefined
     ? restorePosition(previous, window.source, near) : undefined
+  const y = view && previous && snapshot && !snapshot.scroll ? readingY(view, previous.center) : undefined
   adopt(window)
   const state = EditorState.create({
     doc: window.source.doc, selection: snapshot?.selection,
@@ -153,7 +147,7 @@ function install(window: TextWindow, saved?: Source['position']) {
       extensions(numbers.of(gutter(window))),
       layout.of(lineLayout(window)),
       EditorView.mouseSelectionStyle.of((editor, event) =>
-        firstPart(current.value).ref.start ? dragFromStart(editor, event) : null),
+        firstPart(current.value).start ? dragFromStart(editor, event) : null),
       EditorView.domEventObservers({ scroll: schedule, copy: warnPartialLine }),
       EditorView.updateListener.of(update => {
         if (update.docChanged || update.selectionSet) updateCursor(update.state)
@@ -167,7 +161,7 @@ function install(window: TextWindow, saved?: Source['position']) {
   if (snapshot?.scroll) {
     view.dispatch({ effects: snapshotScroll(snapshot, wrap.value ? host.value!.clientWidth : 0, editorFont.value) })
   } else if (snapshot) {
-    scrollToAnchor(view, snapshot.center, snapshot.scrollLeft)
+    scrollToAnchor(view, snapshot.center, snapshot.scrollLeft, y)
   } else if (saved) {
     restoreViewport(view, window, 'viewport' in saved ? saved.viewport : saved)
   }
@@ -202,7 +196,8 @@ function apply(next: TextWindow, edit?: WindowEdit) {
 function navigate(target: Destination, visit?: ReadingTarget) {
   const window = current.value
   const before = position()
-  const offset = destinationOffset(window, target)
+  // The cached EOF may now be the start of an appended line.
+  const offset = target === 'end' ? undefined : destinationOffset(window, target)
   function arrive(at: number) {
     const saved = visit?.position
     if (saved && 'left' in saved) restoreViewport(view!, current.value, saved, at)
@@ -210,26 +205,27 @@ function navigate(target: Destination, visit?: ReadingTarget) {
     if (visit) visit.arrived(position())
     else landed(before)
   }
-  if (offset !== undefined) {
+  if (offset !== undefined && (visit || offset < window.source.doc.length)) {
     action.clear()
     return arrive(offset)
   }
-  const center = segmentCenter(measureViewport(view!))
-  const { ref: base, encoding } = locationAt(window, center).part
-  const request = { ...location, encoding, base }
+  const { encoding, manual } = window.info
   void action.run(target === 'end' ? 'jumpEnd' : 'jump', async (signal, allowLongScan) => {
-    const result = target !== 'end' && 'line' in target
-      ? await locate({ ...request, mode: 'line', ...target }, signal)
-      : await readSegment({
-        ...request, ...(target === 'end' ? { mode: 'end' } : { mode: 'at', offset: target.offset }), allowLongScan,
-      }, signal)
+    const result = target === 'end'
+      ? await readSegment({ ...location, encoding, mode: 'end', allowLongScan }, signal)
+      : 'line' in target
+        ? await locate({ ...location, encoding, mode: 'line', ...target }, signal)
+        : await readAt(location, encoding, target.offset, signal, allowLongScan)
     if (signal.aborted || (visit && props.target !== visit)) return
     if (typeof result === 'string') return result
-    const part = 'ref' in result ? result : result.segment!
-    const start = 'ref' in result ? undefined : result.start
-    const next = openWindow(part, props.file.version.manual, { start, total: window.total })
-    const at = destinationOffset(next, target)
-    if (at === undefined && !visit) return 'outOfRange'
+    const next = 'end' in result ? openWindow(result, manual, { from: window })
+      : openWindow(result.segment!, manual, { from: window, start: result.start })
+    const beyondEnd = target !== 'end' && 'offset' in target && target.offset >= next.info.size
+    const at = destinationOffset(next, beyondEnd ? 'end' : target)
+    if (at === undefined && !visit) {
+      notices.show('position', { message: 'reader.jump.outOfRange' })
+      return
+    }
     install(next)
     arrive(at ?? next.source.doc.length)
   })
@@ -242,7 +238,6 @@ function showTarget(visit?: ReadingTarget) {
     // History is an explicit return to a visit. Use the original line
     // and column when known, even if its window has been released.
     const target = 'center' in saved && saved.center ? saved.center : viewportTarget(saved)
-    if ('offset' in target) target.offset = Math.min(target.offset, props.file.version.size)
     return navigate(target, visit)
   } else if (saved && !selectPosition(view!, current.value, saved)) {
     return visit.arrived()
@@ -252,28 +247,25 @@ function showTarget(visit?: ReadingTarget) {
 
 function jump(line: number, column: number) {
   if (!Number.isSafeInteger(line) || !Number.isSafeInteger(column) || line < 1 || column < 1) return false
-  if (current.value.total && line > current.value.total) return false
   navigate({ line, column })
   return true
 }
 
 function percent(value: number) {
-  const size = firstPart(current.value).size
+  const size = current.value.info.size
   navigate(value === 100 ? 'end' : { offset: Math.floor(size * value / 100) })
 }
 
 function resolve(count = false) {
   const window = current.value
-  const part = firstPart(window)
-  // At EOF the start of this window also determines the total.
-  const mode = count && lastPart(window).ref.end !== part.size ? 'count' : 'start'
-  void action.run(mode === 'count' ? 'count' : 'resolve', async signal => {
-    const result = await locate({ ...location, mode, encoding: part.encoding, base: part.ref }, signal)
+  const { encoding } = window.info
+  void action.run(count ? 'count' : 'resolve', async signal => {
+    const result = await locate(count ? { ...location, mode: 'count', encoding }
+      : { ...location, mode: 'start', encoding, offset: firstPart(window).start }, signal)
     if (signal.aborted) return
     if (typeof result === 'string') return result
-    const currentWindow = current.value
-    if (result.start) apply(resolveStart(currentWindow, window, result.start))
-    else apply({ ...currentWindow, total: result.lines })
+    if (lastPart(current.value).end > result.file!.size) return 'outOfRange'
+    apply(resolvePosition(current.value, window, result))
   })
 }
 
@@ -282,21 +274,24 @@ function jumpFromEdge(mode: 'lineStart' | 'nextLine') {
   const window = current.value
   const before = position()
   const next = mode === 'nextLine'
-  const { ref: base, encoding } = (next ? lastPart : firstPart)(window)
+  const { encoding, manual } = window.info
+  const offset = next ? lastPart(window).end : firstPart(window).start
   void action.run(mode, async signal => {
-    const result = await locate({ ...location, mode, encoding, base }, signal)
+    const result = await locate({ ...location, mode, encoding, offset }, signal)
     if (signal.aborted) return
     if (typeof result === 'string') return result
     if (result.lastLine) {
-      adopt({ ...current.value, noBreakAfter: base.end })
+      if (lastPart(current.value).end > result.file!.size) return 'outOfRange'
+      apply({ ...resolvePosition(current.value, window, result), noBreakAfter: offset })
       return
     }
     const part = result.segment!
     // At EOF the returned line break belongs to the preceding line.
-    const line = window.start && window.start.line + (next ? window.source.doc.lines : 0)
+    const line = window.start && part.size === window.info.size && part.modified === window.info.modified
+      ? window.start.line + (next ? window.source.doc.lines : 0) : undefined
     const start = line ? (result.atEnd ? { line: line - 1 } : { line, column: 1 }) : undefined
-    const opened = openWindow(part, props.file.version.manual, { start, total: window.total, previous: result.previous })
-    const target = result.atEnd ? 'end' : { offset: part.ref.start }
+    const opened = openWindow(part, manual, { start, from: window, previous: result.previous })
+    const target = result.atEnd ? 'end' : { offset: part.start }
     install(opened)
     reveal(view!, destinationOffset(opened, target)!, target)
     landed(before)
@@ -310,11 +305,15 @@ function extend(kind: AdjacentRead) {
     adjacent.clear()
   }
   const mode = readDirection(kind)
-  const { ref: base, encoding } = (mode === 'before' ? firstPart : lastPart)(current.value)
+  const { encoding } = current.value.info
+  const offset = mode === 'before' ? firstPart(current.value).start : lastPart(current.value).end
   void request.run(kind, async (signal, allowLongScan) => {
-    const part = await readSegment({ ...location, mode, encoding, base, allowLongScan }, signal)
+    const part = await readSegment({ ...location, mode, encoding, offset, allowLongScan }, signal)
     if (signal.aborted) return
     if (typeof part === 'string') return part
+    const last = lastPart(current.value)
+    const contiguous = mode === 'before' ? canJoin(part, firstPart(current.value)) : canJoin(last, part)
+    if (last.end > part.size || !contiguous) return 'outOfRange'
     const { next, edit } = appendChanges(view!, current.value, kind, part)
     apply(next, edit)
   })
@@ -331,14 +330,14 @@ function schedule() {
     if (edgeHost) atLeft.value = view.scrollDOM.scrollLeft < 1
     const target = readingTarget(viewport, window)
     const offset = target === 'end' ? 0 : target.offset
-    const size = firstPart(window).size
+    const size = window.info.size
     percentage.value = target === 'end' ? 100 : offset ? Math.max(1, Math.min(99, Math.round(offset * 100 / size))) : 0
     // A retry still needs the same first segment, even while showing an error.
     if (action.state.value?.kind === 'readingLeft') return
     const direction = approachingEdge(viewport, window)
     const edge = adjacent.state.value
     if (!direction && edge?.cancelled) adjacent.clear()
-    if (direction && direction !== edge?.kind && session.state !== 'expired' && action.state.value?.error !== 'changed') {
+    if (direction && direction !== edge?.kind && session.state !== 'expired') {
       extend(direction)
     }
   })
@@ -408,11 +407,6 @@ defineExpose({
       <ScanNotice v-if="status.error === 'scanLimitExceeded'" class="scan"
                   :message="messageFor(status.error, status.kind)" :jump="status.kind === 'jump' || status.kind === 'jumpEnd'"
                   @proceed="operation.retry" @cancel="cancel" />
-      <div v-else-if="status.error === 'changed'" class="scan conflict notice-card" role="status">
-        <span>{{ t('reader.segment.changed') }}</span>
-        <button class="retry" @click="emit('refresh')">{{ t('reader.segment.readLatest') }}</button>
-        <button class="notice-close" :aria-label="t('common.close')" @click="cancel"><X :size="18" /></button>
-      </div>
       <div v-else class="segment-status" role="status" :class="{ pending: status.controller }">
         <template v-if="status.controller">
           <LoaderCircle class="animate-spin" :size="16" />
@@ -421,7 +415,10 @@ defineExpose({
         </template>
         <template v-else>
           <span>{{ status.cancelled ? t('reader.segment.stopped') : t(messageFor(status.error!, status.kind)) }}</span>
-          <button v-if="status.error !== 'outOfRange'" @click="operation.retry">
+          <button v-if="status.error === 'outOfRange'" @click="emit('refresh')">
+            {{ t('common.refresh') }}
+          </button>
+          <button v-else @click="operation.retry">
             {{ t(status.error === 'unauthenticated' && session.state === 'expired' ? 'auth.signInAgain' : 'common.retry') }}
           </button>
           <button :aria-label="t('common.close')" @click="cancel"><X :size="16" /></button>
@@ -462,11 +459,6 @@ defineExpose({
   max-height: calc(100% - 24px);
   overflow-y: auto;
 }
-.conflict {
-  width: fit-content;
-  max-width: min(440px, 100% - 24px);
-}
-.conflict span { padding-right: 8px; }
 .segment-status {
   position: absolute;
   inset-inline: 8px;
