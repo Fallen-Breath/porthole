@@ -184,14 +184,14 @@ function mapWindow(before: string, doc: Text, saved: ReadingAnchor, near: number
 }
 
 // Keep columns in unchanged text mappable, e.g. when a comment is appended to a selected line.
-function trimReplacement(before: string, from: number, to: number, insert: string): ChangeSpec {
-  const limit = Math.min(to - from, insert.length)
+export function trimReplacement(from: number, before: string, insert: string): ChangeSpec {
+  const limit = Math.min(before.length, insert.length)
   let prefix = 0, suffix = 0
-  while (prefix < limit && before[from + prefix] === insert[prefix]) prefix++
+  while (prefix < limit && before[prefix] === insert[prefix]) prefix++
   if (prefix && /[\uD800-\uDBFF]/.test(insert[prefix - 1]!)) prefix--
-  while (suffix < limit - prefix && before[to - suffix - 1] === insert[insert.length - suffix - 1]) suffix++
+  while (suffix < limit - prefix && before[before.length - suffix - 1] === insert[insert.length - suffix - 1]) suffix++
   if (suffix && /[\uDC00-\uDFFF]/.test(insert[insert.length - suffix]!)) suffix--
-  return { from: from + prefix, to: to - suffix, insert: insert.slice(prefix, insert.length - suffix) }
+  return { from: from + prefix, to: from + before.length - suffix, insert: insert.slice(prefix, insert.length - suffix) }
 }
 
 function lineChanges(before: string, parts: Change[]) {
@@ -211,7 +211,7 @@ function lineChanges(before: string, parts: Change[]) {
       if (change.added) insert += change.value
       else offset += change.value.length
     } while (parts[i]?.added || parts[i]?.removed)
-    edits.push(trimReplacement(before, start, offset, insert))
+    edits.push(trimReplacement(start, before.slice(start, offset), insert))
   }
 
   return ChangeSet.of(edits, before.length, '\n')
@@ -222,6 +222,11 @@ export function mapReadingPosition(
 ) {
   const after = diskText === undefined ? doc.toString() : diskText.replaceAll('\r\n', '\n')
   if (before === after) return
+  // For an append, the unchanged prefix already identifies every old position.
+  if (diskText && before && after.startsWith(before)) {
+    const changes = ChangeSet.of({ from: before.length, insert: doc.slice(before.length) }, before.length)
+    return { changes, selection: position.selection.map(changes, 1), center: position.center, scrollLeft: position.scrollLeft }
+  }
   // diffLines tokenizes both inputs before starting its timeout. Bound
   // that allocation and use the same anchor as a window change for large texts.
   const large = diskText !== undefined && Math.max(before.length, after.length) > (1 << 20)

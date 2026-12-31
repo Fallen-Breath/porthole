@@ -34,8 +34,7 @@ func (e textEncoding) readWindow(ctx context.Context, file *files.RegularFile, s
 		left = aligned + e.splitCRLF(data, aligned)
 	}
 	if mode != "before" && end != file.Size() {
-		right = left + e.prefixLength(data[left:right])
-		right -= e.splitCRLF(data, right)
+		right = left + e.cut(data[left:], right-left)
 	}
 	bom := 0
 	if offset == 0 {
@@ -46,6 +45,17 @@ func (e textEncoding) readWindow(ctx context.Context, file *files.RegularFile, s
 		data:          data[left:right],
 		startsMidLine: left > bom && !e.afterLF(data[:left]),
 	}, nil
+}
+
+// data starts at a character boundary and includes lookahead beyond limit.
+func (e textEncoding) cut(data []byte, limit int) int {
+	n := e.prefixLength(data[:limit])
+	// If the writer supplied only one byte after a UTF-16 CR, keep
+	// them together in the next piece in case it becomes a CRLF.
+	if (e == utf16LE || e == utf16BE) && n >= 2 && n+1 == len(data) && e.byteOrder().Uint16(data[n-2:]) == '\r' {
+		return n - 2
+	}
+	return n - e.splitCRLF(data, n)
 }
 
 func (e textEncoding) afterLF(prefix []byte) bool {

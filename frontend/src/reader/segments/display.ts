@@ -4,10 +4,10 @@ import { Decoration, EditorView, WidgetType, type MouseSelectionStyle } from '@c
 import { shallowRef } from 'vue'
 
 import type { FileSegment } from '../../api/segment'
-import { numberGutter } from '../editor'
+import { numberGutter, trimReplacement } from '../editor'
 import { readDirection, type AdjacentRead } from './requests'
 import { captureAnchor, measureViewport, restoreAnchor } from './viewport'
-import { extendWindow, longLineEdges, type Direction, type TextWindow } from './window'
+import { extendWindow, lastPart, longLineEdges, type Direction, type SegmentAppend, type TextWindow } from './window'
 
 export function gutter(window: TextWindow) {
   return window.start ? numberGutter(window.start.line) : []
@@ -92,7 +92,7 @@ export interface WindowEdit {
 }
 
 // Sample on arrival, since the reader can move while the request is in flight.
-export function appendChanges(view: EditorView, window: TextWindow, kind: AdjacentRead, part: FileSegment) {
+export function appendChanges(view: EditorView, window: TextWindow, kind: AdjacentRead, part: FileSegment | SegmentAppend) {
   const direction = readDirection(kind)
   const { selection, doc } = view.state
   const range = selection.main
@@ -103,11 +103,15 @@ export function appendChanges(view: EditorView, window: TextWindow, kind: Adjace
   const reading = kind === 'readingLeft' && !view.lineWrapping && visible.from === 0 ? { from: 0, to: 0 } : visible
   const { next, cut, added } = extendWindow(window, direction, part, reading, keep ? range : undefined)
   const updated = next.source.doc
+  const from = doc.length - lastPart(window).length
   const changes = ChangeSet.of(direction === 'before' ? [
     { from: 0, insert: updated.slice(0, added) }, { from: doc.length - cut, to: doc.length },
   ] : [
-    { from: 0, to: cut }, { from: doc.length, insert: updated.slice(updated.length - added) },
-  ], doc.length)
+    { from: 0, to: cut },
+    'previous' in part
+      ? trimReplacement(from, part.previous.text.replaceAll('\r\n', '\n'), updated.sliceString(from - cut))
+      : { from: doc.length, insert: updated.slice(updated.length - added) },
+  ], doc.length, '\n')
   openBoundaryFolds(view, direction, cut)
   // Locating visible text can flush a pending scroll. Measure the
   // anchor after that and after unfolding, against the current layout.

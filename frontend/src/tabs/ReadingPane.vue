@@ -113,9 +113,13 @@ const refreshError = computed(() => {
 const tabBar = useTemplateRef('tabBar')
 const reader = useTemplateRef<InstanceType<typeof SourceView> | InstanceType<typeof SegmentView>>('reader')
 const comparison = useTemplateRef('comparison')
-// The previous reader may still be mounted while the new toolbar is rendering.
+// Crossing the whole-file limit changes readers without changing the tab.
+// Only offer toolbar slots for a reader that matches the incoming content.
 const activeReader = computed(() => {
-  if (content.value && !('error' in content.value) && reader.value?.tabId === props.group.active?.id) return reader.value
+  const data = content.value
+  const view = reader.value
+  if (!data || 'error' in data || !view || view.tabId !== props.group.active?.id) return
+  if (('window' in data) === ('segment' in view)) return view
 })
 const mode = computed(() => diff.value && comparison.value?.tabId === props.group.active?.id
   ? comparison.value?.mode : activeReader.value?.mode)

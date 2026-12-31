@@ -23,13 +23,27 @@ type Range = { from: number; to: number }
 
 export interface SegmentedFile {
   window: TextWindow
-  openedState: string
+  openedState: string | null
   shebang: string
+}
+
+export interface TailBytes {
+  bytes: Uint8Array
+  tailDigest: string
+}
+
+export interface SegmentAppend {
+  previous: FileSegment
+  completed?: FileSegment
+  last: FileSegment
+  tail: TailBytes
 }
 
 export interface TextWindow {
   info: FileObservation & Pick<FileContent, 'encoding' | 'manual' | 'bom'>
   parts: Piece[]
+  // Only valid while the corresponding last piece is retained.
+  tail?: TailBytes
   source: ReturnType<typeof sourceDocument>
   // Relative to the first segment of a jump. A slow lookup may finish
   // after scrolling has evicted the segment that was queried.
@@ -200,13 +214,13 @@ export function approximatePosition(window: TextWindow, offset: number) {
 }
 
 // A short fragment at either end of the file can lack a newline too.
-function inLongLine(part: Piece) {
-  return !part.breaks && part.start > 0 && part.end < part.size
+function inLongLine(part: Piece, size: number) {
+  return !part.breaks && part.start > 0 && part.end < size
 }
 
 // A position on a piece boundary belongs to both pieces. Count the
 // same span when deciding what to fetch and what can be released.
-function visibleParts({ parts }: TextWindow, { from, to }: Range) {
+function visibleParts({ parts, info }: TextWindow, { from, to }: Range, size = info.size) {
   let first = 0, start = 0
   while (start + parts[first]!.length < from) {
     start += parts[first]!.length
@@ -216,11 +230,11 @@ function visibleParts({ parts }: TextWindow, { from, to }: Range) {
   // for a single slot. Even a trailing LF separates them.
   const head = parts[first]!
   let last = first, end = start + head.length
-  let sharedLine = head.startsMidLine && inLongLine(head)
+  let sharedLine = head.startsMidLine && inLongLine(head, size)
   while (end <= to && last + 1 < parts.length) {
     const part = parts[++last]!
     end += part.length
-    if (!inLongLine(part)) sharedLine = false
+    if (!inLongLine(part, size)) sharedLine = false
   }
   const nearer: Direction = from - start < end - to ? 'before' : 'after'
   return { first, last, sharedLine, nearer }
@@ -237,16 +251,24 @@ export function prefetchEdges(window: TextWindow, visible: Range) {
 }
 
 export function extendWindow(
-  window: TextWindow, direction: Direction, part: FileSegment, visible: Range, selection?: Range,
+  window: TextWindow, direction: Direction, update: FileSegment | SegmentAppend, visible: Range, selection?: Range,
 ) {
   const parts = window.parts.slice()
+  const part = 'previous' in update ? update.last : update
   const incoming = piece(part)
   const before = direction === 'before'
   let start = window.start
   let cut = 0
-  const { first, last, sharedLine } = visibleParts(window, visible)
+  // The old EOF may now be inside a long line.
+  const { first, last, sharedLine } = visibleParts(window, visible, part.size)
+  if ('previous' in update) {
+    // A batch can finish a previously incomplete character or CRLF.
+    // Replace the old last piece, keeping only the new tail's raw bytes.
+    parts.pop()
+    if (update.completed) parts.push(piece(update.completed))
+  }
   let buffer = 5
-  if (inLongLine(incoming) || parts.some(inLongLine)) {
+  if (inLongLine(incoming, part.size) || parts.some(p => inLongLine(p, part.size))) {
     // Three pieces on one line can exceed CodeMirror's spacer limit.
     // Across a line break, keep the opposite neighbour instead of
     // evicting it and immediately fetching it again.
@@ -279,6 +301,8 @@ export function extendWindow(
   }
   const info = updatedInfo(window, part)
   const next = createWindow(parts, info, lineOffset, start, info === window.info ? window.total : undefined)
+  if (lastPart(next) === lastPart(window)) next.tail = window.tail
+  if ('previous' in update) next.tail = update.tail
   if (info === window.info) next.noBreakAfter = window.noBreakAfter
   return { next, cut, added: incoming.length }
 }

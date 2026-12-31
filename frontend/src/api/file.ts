@@ -34,6 +34,7 @@ export interface FileBytes extends FileMetadata {
 export interface FileContent extends FileBytes, DecodedText {
   encoding: TextEncoding
   manual: boolean
+  tailDigest?: string
 }
 
 interface BinaryFile extends FileBytes {

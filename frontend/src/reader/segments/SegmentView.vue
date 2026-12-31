@@ -29,7 +29,7 @@ import {
 } from './viewport'
 import {
   canJoin, destinationOffset, firstPart, includesLastLine, isPartialLine, lastPart, loadedRange, openWindow,
-  originalPosition, resolvePosition, type Destination, type SegmentedFile, type TextWindow,
+  originalPosition, resolvePosition, type Destination, type SegmentAppend, type SegmentedFile, type TextWindow,
 } from './window'
 
 const props = defineProps<{
@@ -319,6 +319,17 @@ function extend(kind: AdjacentRead) {
   })
 }
 
+function appendTail(update: SegmentAppend) {
+  const window = current.value
+  if (!view || interacting.value || lastPart(window) !== update.previous) return false
+  // A pending prefetch observed the old EOF. Let schedule reconsider it
+  // against the new window instead of treating the old size as a truncate.
+  adjacent.clear()
+  const { next, edit } = appendChanges(view, window, 'after', update)
+  apply(next, edit)
+  return true
+}
+
 function schedule() {
   if (frame !== undefined) return
   frame = requestAnimationFrame(() => {
@@ -380,7 +391,7 @@ onBeforeUnmount(() => {
 })
 
 defineExpose({
-  tabId: props.tabId, path: location.path, interacting, mode, cursor, selected, lineEnding, jump, position, snapshot,
+  tabId: props.tabId, path: location.path, interacting, mode, cursor, selected, lineEnding, jump, position, snapshot, appendTail,
   focus: () => view && focusSource(view),
   encoding: computed(() => encodingLabel(firstPart(current.value))),
   lineCount: computed(() => current.value.total),

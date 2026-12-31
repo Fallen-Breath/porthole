@@ -152,8 +152,61 @@ export function locate(request: LocateRequest, signal: AbortSignal) {
   })
 }
 
+interface PreviousTail {
+  fileId: string
+  start: number
+  end: number
+  tailDigest: string
+}
+
+export interface TailRequest extends Required<DirectoryRequest> {
+  encoding: TextEncoding
+  allowLongScan?: boolean
+  knownFileState?: string
+  previous?: PreviousTail
+}
+
+type TailSegment = Pick<SegmentMetadata, 'start' | 'signature' | 'startsMidLine'>
+
+interface TailAppend {
+  from: number
+  split?: number
+}
+
+interface TailResult extends FileObservation {
+  tailDigest: string
+  segment?: TailSegment
+  append?: TailAppend
+  unchanged?: boolean
+}
+
+export function readTail(request: TailRequest, signal: AbortSignal) {
+  return read('tail', request, signal, async response => {
+    const json = response.headers.get('Content-Type')?.startsWith('application/json')
+    const info: TailResult | undefined = json ? await response.json() : contentMetadata<TailResult>(response)
+    if (!info || !validMetadata(info) || !info.fileState || typeof info.tailDigest !== 'string' || !info.tailDigest) return
+    const { previous } = request
+    const { fileId, fileState, modified, size, tailDigest, segment, append } = info
+    if (json) {
+      if (info.unchanged === true && fileState === request.knownFileState) return { unchanged: true as const, tailDigest }
+      return
+    }
+    if (info.unchanged || (segment && append)) return
+    const file = { fileId, fileState, modified, size }
+    if (segment && (!segment.start || !matchesRequest({ ...file, ...segment, end: size }, { ...request, mode: 'end' }))) return
+    if (append) {
+      const { from, split } = append
+      if (!previous || previous.fileId !== fileId || from !== previous.end || from >= size) return
+      if (split !== undefined && (!previous.start || !Number.isSafeInteger(split) || split <= previous.start || split >= size)) return
+    }
+    const bytes = new Uint8Array(await response.arrayBuffer())
+    if (bytes.length !== size - (append?.from ?? segment?.start ?? 0)) return
+    return { file, tailDigest, bytes, segment, append }
+  })
+}
+
 async function read<T>(
-  operation: 'segment' | 'locate', request: SegmentRequest | LocateRequest, signal: AbortSignal,
+  operation: 'segment' | 'locate' | 'tail', request: SegmentRequest | LocateRequest | TailRequest, signal: AbortSignal,
   parse: (response: Response) => Promise<T | undefined>,
 ): Promise<T | SegmentError> {
   try {
