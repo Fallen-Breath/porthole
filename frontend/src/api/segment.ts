@@ -1,6 +1,6 @@
 import { fileErrors, type DirectoryRequest } from './directory.ts'
 import { decodeText, guessEncoding, isTextEncoding, type DecodedText, type TextEncoding } from './encoding.ts'
-import { contentMetadata, type FileMetadata } from './file.ts'
+import { contentMetadata, type FileMetadata, type UnsupportedFile } from './file.ts'
 
 export type { TextEncoding } from './encoding.ts'
 
@@ -22,7 +22,7 @@ export type SegmentRequest = Required<DirectoryRequest> & {
   | { mode: 'before' | 'after'; base: SegmentRef }
 )
 
-interface SegmentMetadata extends FileMetadata {
+export interface SegmentMetadata extends FileMetadata {
   ref: SegmentRef
   signature?: TextEncoding
   startsMidLine: boolean
@@ -33,7 +33,7 @@ export interface FileSegment extends SegmentMetadata, DecodedText {
 }
 
 // One-based line and Unicode code point column in the decoded original.
-export interface TextPosition {
+export type TextPosition = {
   line: number
   column: number
 }
@@ -61,11 +61,8 @@ interface ReadFailure {
 }
 
 export type SegmentError = ReadFailure['error'] | 'unauthenticated' | 'unavailable' | 'connection'
-export interface BinaryFile extends FileMetadata {
-  error: 'binary'
-}
 
-function matchesRequest(part: SegmentMetadata, request: SegmentRequest | LocateRequest) {
+function matchesRequest(part: SegmentMetadata, request?: SegmentRequest | LocateRequest) {
   const { ref, size } = part
   if (!Number.isSafeInteger(size) || size < 0 || !Number.isInteger(part.modified) ||
     typeof part.startsMidLine !== 'boolean' || (part.signature !== undefined && !isTextEncoding(part.signature)) ||
@@ -73,6 +70,7 @@ function matchesRequest(part: SegmentMetadata, request: SegmentRequest | LocateR
     ref.start < 0 || ref.end > size || (size ? ref.start >= ref.end : ref.start !== ref.end) ||
     typeof ref.tag !== 'string' || !ref.tag || typeof ref.digest !== 'string' || !ref.digest) return false
 
+  if (!request) return ref.start === 0
   if (request.base && request.base.tag !== ref.tag) return false
   switch (request.mode) {
     case 'line':
@@ -97,38 +95,28 @@ function decodeSegment(part: SegmentMetadata, bytes: Uint8Array, encoding: TextE
   return { ...part, encoding, ...decodeText(bytes, encoding, part.ref.start, part.signature) }
 }
 
-function segmentBytes(request: SegmentRequest, signal: AbortSignal) {
+export function readSegment(request: SegmentRequest, signal: AbortSignal) {
   return read('segment', request, signal, async response => {
     const part = contentMetadata<SegmentMetadata>(response)
     if (!part || !matchesRequest(part, request)) return
     const bytes = new Uint8Array(await response.arrayBuffer())
-    if (bytes.length === part.ref.end - part.ref.start) return { part, bytes }
+    if (bytes.length === part.ref.end - part.ref.start) return decodeSegment(part, bytes, request.encoding)
   })
 }
 
-export async function readSegment(request: SegmentRequest, signal: AbortSignal) {
-  const result = await segmentBytes(request, signal)
-  return typeof result === 'string' ? result : decodeSegment(result.part, result.bytes, request.encoding)
-}
-
-interface OpeningSample {
+export interface OpeningSample {
   encoding: TextEncoding
   first?: FileSegment
 }
 
-// Request a UTF-8 boundary so the common case can display the sample
-// directly. A different encoding may require a different cut.
-export async function readHead(
-  { root, path }: Required<DirectoryRequest>, signal: AbortSignal,
-): Promise<OpeningSample | BinaryFile | SegmentError> {
-  const result = await segmentBytes({ root, path, mode: 'at', offset: 0, encoding: 'utf-8' }, signal)
-  if (typeof result === 'string') return result
-  const { part, bytes } = result
-  const complete = part.ref.end === part.size
-  const encoding = guessEncoding(bytes, complete)
-  if (!encoding) return { error: 'binary', size: part.size, modified: part.modified }
-  if (!complete && encoding !== 'utf-8') return { encoding }
-  return { encoding, first: decodeSegment(part, bytes, encoding) }
+export function openingSample(
+  part: SegmentMetadata, bytes: Uint8Array, boundary: TextEncoding, choice?: TextEncoding,
+): OpeningSample | UnsupportedFile | 'unavailable' {
+  if (!matchesRequest(part) || bytes.length !== part.ref.end) return 'unavailable'
+  const encoding = choice ?? guessEncoding(bytes, false)
+  if (!encoding) return { error: 'binary', etag: part.ref.tag, size: part.size, modified: part.modified }
+  // The server aligned the cut before we knew the actual encoding.
+  return { encoding, first: encoding === boundary ? decodeSegment(part, bytes, encoding) : undefined }
 }
 
 function validStart(start?: TextPosition): start is TextPosition {

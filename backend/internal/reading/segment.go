@@ -130,6 +130,10 @@ func (req segmentRequest) read(ctx context.Context, rd *reader) (*segment, error
 		return nil, err
 	}
 	defer file.Close()
+	return req.readFile(ctx, file, tag)
+}
+
+func (req segmentRequest) readFile(ctx context.Context, file *files.RegularFile, tag string) (*segment, error) {
 	if err := ctx.Err(); err != nil {
 		return nil, err
 	}

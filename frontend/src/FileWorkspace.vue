@@ -34,7 +34,7 @@ import { rememberEncoding } from './preferences/encodings'
 import { bookmark, contextSide } from './reader/context'
 import type { ViewPosition } from './reader/editor'
 import {
-  diffTarget, fileTarget, localFile, tabLabel, tabPath, type DiffBookmark, type DiffPage, type DiffTab,
+  diffTarget, fileTarget, fileVersion, localFile, tabLabel, tabPath, type DiffBookmark, type DiffPage, type DiffTab,
   type Expansion, type ReadingPage, type ReadingTarget, type Source, type SourceChoice,
 } from './reader/reader'
 import type { FileLink } from './router/links'
@@ -101,7 +101,7 @@ const recentVisible = computed(() => wide.value ? recentPopover.value : page.val
 const {
   panes, current, source, both, other, activate, select, close, splitTab, setLimit,
   visibleOpenings, recentReads, cancelRecent, cancelOpenings,
-} = useReadingPanes(root, recentVisible, saved, readingPath)
+} = useReadingPanes(root, recentVisible, saved, readingPath, tabPosition)
 type Pane = typeof panes[number]
 const area = useTemplateRef('area')
 const tools = useTemplateRef('tools')
@@ -171,8 +171,8 @@ function gitAccess(file?: ReadingPage) {
   if (path && file?.root) return git.accessFor(path, file.root)
 }
 
-const refreshTab = useTabRefresh(
-  root, panes, paneVisible, git.ready, page => gitAccess(page) === 'trusted', git.readFailed,
+const { refresh: refreshTab, retry: retryTab, cancel: cancelRefresh } = useTabRefresh(
+  root, panes, paneVisible, tabPosition, git.ready, page => gitAccess(page) === 'trusted', git.readFailed,
 )
 
 function readingPath(file: Pick<Source, 'root' | 'path'>): string {
@@ -304,9 +304,17 @@ type FileVisit = Extract<Visit, { kind: 'file' }>
 type EditorTarget = ReadingTarget & { file: Source }
 const destinations = shallowReactive<(EditorTarget | undefined)[]>([])
 
-function positionOf(pane: Pane, key: symbol | undefined, stored?: Source['position']) {
-  const reader = readers.value?.find(item => item?.index === pane.index)
-  return reader?.position(key) ?? (stored && 'viewport' in stored ? stored.viewport : stored)
+function tabPosition({ id, source }: ReadingTab): ViewPosition | undefined {
+  if (source.scope) return
+  return positionOf(id, source.position)
+}
+
+function positionOf(key: symbol | undefined, stored?: Source['position']): ViewPosition | undefined {
+  for (const pane of readers.value ?? []) {
+    const position = pane?.position(key)
+    if (position) return position
+  }
+  return stored && 'viewport' in stored ? stored.viewport : stored
 }
 
 saveOnHide(() => {
@@ -319,7 +327,7 @@ saveOnHide(() => {
     hadPausedTabs: panes.some(pane => pane.group.tabs.some(({ source }) => source.paused)),
     tabs: panes.map(pane => tabsForReload(pane.group.tabs.map(({ source, id, pinned, lastUsed }): SavedTab => {
       if (source.scope) return { ...diffTarget(source), pinned, lastUsed, bookmark: bookmarkDiff(pane.index, id, source) }
-      return { ...fileTarget(source), pinned, lastUsed, position: positionOf(pane, id, source.position) }
+      return { ...fileTarget(source), pinned, lastUsed, position: positionOf(id, source.position) }
     }))),
     active: current.value.index, reading: page.value !== 'browser' && !!source.value,
     solo: solo.value, direction: preferred.value, ratio,
@@ -354,7 +362,7 @@ function remember(beforeJump?: ViewPosition) {
     return
   }
   const position = beforeJump && pane === current.value.index && id === group.active?.id ? beforeJump
-    : positionOf(panes[pane]!, id, file?.scope ? undefined : file?.position)
+    : positionOf(id, file?.scope ? undefined : file?.position)
   if (position) bookmark.position = position
 }
 
@@ -411,7 +419,7 @@ function rememberBeforeJump(tab: ReadingTab | undefined, before?: ViewPosition) 
     recordDiff(pane.index, source, id)
     navigation.current!.diff = bookmarkDiff(pane.index, id, source)
   } else {
-    const position = before ?? positionOf(pane, id, source.position)
+    const position = before ?? positionOf(id, source.position)
     navigation.record({ kind: 'file', pane: pane.index, ...fileTarget(source), position }, id)
   }
 }
@@ -444,11 +452,14 @@ function showFile({ from, previous, link, visit, jump }: {
   const next: EditorTarget = {
     file,
     position: visit ? navigation.destination?.position ?? visit.position : coordinates,
+    dismiss() {
+      if (destinations[pane] === next) destinations[pane] = undefined
+    },
     arrived(position) {
       if (destinations[pane] !== next) return
       destinations[pane] = undefined
       if (!position && coordinates) {
-        if (file.content && 'text' in file.content) notices.show('position', { message: 'reader.jump.outOfRange', path: displayPath(path) })
+        if (file.content && !('error' in file.content)) notices.show('position', { message: 'reader.jump.outOfRange', path: displayPath(path) })
         if (link) return
       }
       if (background || (jump && pane !== current.value.index)) return
@@ -462,7 +473,8 @@ function showFile({ from, previous, link, visit, jump }: {
   destinations[pane] = next
 }
 
-function jumped(before: ViewPosition, position: ViewPosition) {
+function jumped(pane: Pane, before: ViewPosition, position: ViewPosition) {
+  if (current.value !== pane) return
   const file = source.value
   if (!file || file.scope) return
   cancelArrival()
@@ -627,7 +639,7 @@ function openResult({ path, position }: SearchTarget) {
     activate(pane)
     const previous = pane.group.active
     pane.open({
-      from: 'search', path, retrying, retry: () => choose(true),
+      from: 'search', path, destination: position, retrying, retry: () => choose(true),
       opened(foreground) {
         props.recent.recordOpen(path)
         if (foreground) rememberBeforeJump(previous)
@@ -710,7 +722,7 @@ function openSource(pane: Pane, diff: DiffPage, { side, line, blob }: SourceChoi
       const version = { repositoryPath: diff.repositoryPath, blob, commit }
       pane.open({ ...action, root: diff.root, path, version, lines, failed: git.readFailed })
     } else {
-      pane.open({ ...action, location, ...(local ? { path: local } : location) })
+      pane.open({ ...action, location, destination: position, ...(local ? { path: local } : location) })
     }
   }
   choose()
@@ -722,9 +734,10 @@ function expandContext(pane: Pane, page: DiffPage, range: Expansion) {
 
 function selectEncoding(pane: Pane, encoding?: TextEncoding) {
   const file = pane.group.active?.source
-  if (!file || file.scope || !file.content || !('bytes' in file.content)) return
+  if (!file || file.scope || file.version || !file.content) return
   cancelArrival()
   pane.cancelOpening()
+  if (!('bytes' in file.content)) return refreshTab(pane.group.active!, { encoding })
   // The other pane may share the bytes, but keeps its own reading result.
   file.content = decodeFile(file.content, encoding)
   rememberEncoding({ root: file.root ?? root, path: file.path }, encoding)
@@ -735,7 +748,7 @@ function toggleWhitespace(pane: Pane, page: DiffPage) {
 }
 
 // Restoring a visible tab must not activate its pane or create another visit.
-function loadTab(pane: Pane, file: ReadingPage, from: 'resume' | 'tab', retrying = false) {
+function loadTab(pane: Pane, file: ReadingPage, from: 'resume' | 'tab', attempt?: 'retry' | 'allowLongScan') {
   if (from === 'tab') {
     cancelArrival()
     if (pane !== current.value) solo.value = false
@@ -743,7 +756,7 @@ function loadTab(pane: Pane, file: ReadingPage, from: 'resume' | 'tab', retrying
   }
   const { root, path } = file
   const action = from === 'resume' ? { from } as const : {
-    from, retrying, retry: () => loadTab(pane, file, from, true),
+    from, retrying: attempt === 'retry', retry: () => loadTab(pane, file, from, 'retry'),
     opened(foreground: boolean) { if (foreground) showFile() },
   } as const
   if (file.scope) {
@@ -752,7 +765,7 @@ function loadTab(pane: Pane, file: ReadingPage, from: 'resume' | 'tab', retrying
     pane.open({ ...action, root: file.root, path, scope, repositoryPath, filter, bookmark, failed: git.readFailed })
   } else if (file.version && root) {
     pane.open({ ...action, root, path, version: file.version, failed: git.readFailed })
-  } else pane.open({ ...action, root, path })
+  } else pane.open({ ...action, root, path, allowLongScan: attempt === 'allowLongScan' })
 }
 
 function selectTab(pane: Pane, tab: ReadingTab) {
@@ -770,7 +783,8 @@ function compareFile(pane: Pane, file: ReadingPage) {
   const next = other(pane)
   solo.value = false
   const existing = file.paused
-    ? next.group.tabs.find(({ source }) => source.paused && source.content === file.content)
+    ? next.group.tabs.find(({ source }) => source.paused && (source.scope || file.scope
+      ? source.content === file.content : fileVersion(source) === fileVersion(file)))
     : next.group.find(tabKey(file))
   const destination = existing?.source ?? file
   if (!destination.content) return loadTab(next, destination, 'tab')
@@ -824,7 +838,13 @@ function restore(visit: Visit, retrying = false) {
     const opened = () => showFile({ visit })
     if (visit.version && root) {
       pane.open({ ...action, root, path, version: visit.version, tab: navigation.destination?.tab, opened })
-    } else pane.open({ from: 'navigation', root, path, tab: navigation.destination?.tab, opened })
+    } else {
+      const position = navigation.destination?.position ?? visit.position
+      pane.open({
+        from: 'navigation', root, path, tab: navigation.destination?.tab, opened,
+        destination: position && 'center' in position && position.center ? position.center : position,
+      })
+    }
     return
   }
 
@@ -904,7 +924,7 @@ onMounted(() => {
   else if (file) {
     const pane = current.value
     pane.open({
-      path: file.path, from: 'navigation', encoding: file.encoding,
+      path: file.path, from: 'navigation', encoding: file.encoding, destination: file.position,
       opened() {
         props.recent.recordOpen(file.path)
         showFile({ link: { ...file, pane: pane.index } })
@@ -997,16 +1017,16 @@ function followButton(event: MouseEvent, selector: string) {
                              :wide="wide" :split="split" :current="current === pane" :tools="tools"
                              :loading="!!pane.pending" :git-access="gitAccess"
                              :target="destinations[pane.index]?.file === pane.group.active?.source ? destinations[pane.index] : undefined"
-                             @resume="loadTab(pane, $event, 'resume')"
+                             @resume="(page, scan) => loadTab(pane, page, 'resume', scan)"
                              @open="(page, choice) => openSource(pane, page, choice)"
                              @review="(page, entry) => reviewChange(pane, page, entry)"
-                             @refresh="refreshTab"
+                             @refresh="refreshTab" @cancel-refresh="cancelRefresh" @retry="retryTab"
                              @encoding="selectEncoding(pane, $event)"
                              @expand="(file, range) => expandContext(pane, file, range)"
                              @toggle-whitespace="toggleWhitespace(pane, $event)"
                              @activate="activate(pane)" @select="selectTab(pane, $event)"
                              @close="(tab, mode) => closeTab(pane, tab, mode)" @locate="locateSource"
-                             @jump="jumped" @split="compareFile(pane, $event)">
+                             @jump="(before, after) => jumped(pane, before, after)" @split="compareFile(pane, $event)">
                   <template v-if="pane === first" #start>
                     <button v-if="wide" class="toolbar-button" :title="t('workspace.toggleSidebar')"
                             :aria-label="t('workspace.toggleSidebar')" @click="toggleSidebar">

@@ -617,6 +617,16 @@ export default {
 
   reader: {
     source: '源码',
+    full: {
+      read: '读取全文',
+      pause: '读取全文并暂停此标签',
+      latest: '读取最新全文',
+      cancel: '取消读取全文',
+      reading: '正在读取全文',
+      limit: '上限 {size}',
+      tooLarge: '新版超过 {size}',
+      segments: '分段读取新版',
+    },
     segment: {
       beginning: '开头',
       end: '末尾',
@@ -664,9 +674,12 @@ export default {
       continueJump: '继续跳转',
       continue: '继续读取',
       busy: '定位繁忙，请稍后重试',
+      changedDuringRead: '读取期间文件已变化',
+      readLatest: '读取新版',
       changed: '文件已变化，无法继续读取原版本',
     },
     encoding: {
+      latest: '按编码打开最新版本',
       reopen: '按编码重新打开',
       choose: '选择编码',
       damaged: '部分文字无法解码',
@@ -713,7 +726,6 @@ export default {
     reloadPage: '重新加载页面',
     error: {
       notFound: '文件不存在',
-      tooLarge: '文件过大，无法预览',
       binary: '可能是二进制文件',
       notFile: '无法作为文件打开',
       syntax: '语言模式加载失败',

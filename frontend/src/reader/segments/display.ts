@@ -7,10 +7,7 @@ import type { FileSegment } from '../../api/segment'
 import { numberGutter } from '../editor'
 import { readDirection, type AdjacentRead } from './requests'
 import { captureAnchor, measureViewport, restoreAnchor } from './viewport'
-import {
-  approximatePosition, extendWindow, firstPart, lastPart, localPosition, longLineEdges,
-  type Destination, type Direction, type TextWindow,
-} from './window'
+import { extendWindow, longLineEdges, type Direction, type TextWindow } from './window'
 
 export function gutter(window: TextWindow) {
   return window.start ? numberGutter(window.start.line) : []
@@ -72,13 +69,6 @@ export function createLineEdges() {
     return EditorView.decorations.of(Decoration.set(rows))
   }
   return { controls, widgets: [top, bottom, combined] }
-}
-
-export function destinationOffset(window: TextWindow, target: Destination) {
-  const last = lastPart(window)
-  if (target === 'end') return last.ref.end === last.size ? window.source.doc.length : undefined
-  if ('offset' in target) return approximatePosition(window, target.offset)
-  return localPosition(window, target)
 }
 
 // A folded block can survive a cut as a placeholder without its

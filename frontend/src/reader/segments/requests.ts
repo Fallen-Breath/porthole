@@ -6,7 +6,7 @@ import { fileError } from '../reader'
 import type { Direction } from './window'
 
 export type AdjacentRead = Direction | 'readingLeft'
-type Operation = AdjacentRead | 'open' | 'jump' | 'jumpEnd' | 'lineStart' | 'nextLine' | 'resolve' | 'count'
+type Operation = AdjacentRead | 'jump' | 'jumpEnd' | 'lineStart' | 'nextLine' | 'resolve' | 'count'
 type Read = (signal: AbortSignal, allowLongScan: boolean) => Promise<SegmentError | undefined>
 
 export function readDirection(kind: AdjacentRead): Direction {
@@ -16,12 +16,7 @@ export function readDirection(kind: AdjacentRead): Direction {
 export function messageFor(error: SegmentError, kind: Operation) {
   switch (error) {
     case 'scanLimitExceeded': return 'reader.segment.scan.' + (kind === 'readingLeft' ? 'before' : kind)
-    case 'busy':
-    case 'changed': return 'reader.segment.' + error
     case 'unauthenticated': return 'files.error.readFailed'
-    case 'outOfRange': return 'reader.jump.outOfRange'
-    case 'requestTooLarge':
-    case 'invalidRequest': return 'reader.loadFailed'
     default: return fileError(error)
   }
 }
@@ -52,7 +47,7 @@ export function useReadOperation(changed: Ref<boolean>) {
 
   async function run(kind: Operation, read: Read, allowLongScan = false) {
     clear()
-    if (changed.value && kind !== 'open') {
+    if (changed.value) {
       state.value = { kind, read, error: 'changed' }
       return
     }
@@ -68,7 +63,7 @@ export function useReadOperation(changed: Ref<boolean>) {
       const error = await read(signal, allowLongScan)
       if (signal.aborted) return
       state.value = error ? { kind, read, error } : undefined
-      if (error === 'changed' && kind !== 'open') changed.value = true
+      if (error === 'changed') changed.value = true
       if (error === 'unauthenticated') session.expire()
     } catch (cause) {
       if (!signal.aborted) throw cause
@@ -78,7 +73,7 @@ export function useReadOperation(changed: Ref<boolean>) {
   // A conflict at either edge invalidates all reads of this version.
   watch(changed, stale => {
     const current = state.value
-    if (stale && current?.controller && current.kind !== 'open') clear()
+    if (stale && current?.controller) clear()
   }, { flush: 'sync' })
 
   watch(() => session.state, value => {

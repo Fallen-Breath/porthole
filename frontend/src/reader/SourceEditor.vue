@@ -8,7 +8,7 @@ import {
   focusSource, jumpTo, jumpToMatch, numberGutter, readingPosition, restoreHorizontal, revisit,
   snapshotScroll, updateDocument, viewPosition, type InitialPosition, type sourceDocument, type ViewPosition,
 } from './editor'
-import type { ReadingTarget } from './reader'
+import { matchPosition, type ReadingTarget } from './reader'
 import { useSourceExtensions } from './sourceExtensions'
 import { editorClasses, editorFont } from './typography'
 
@@ -16,6 +16,7 @@ const props = defineProps<{
   source: ReturnType<typeof sourceDocument>
   initial?: InitialPosition
   viewport?: ViewPosition
+  diskSize?: number
   target?: ReadingTarget
   syntax: LanguageDescription | null
   wrap: boolean
@@ -45,19 +46,24 @@ function snapshot() {
 
 defineExpose({ jump, focus: () => focusSource(view), snapshot, position: () => viewPosition(view, props.source) })
 
+function restore(position: ViewPosition) {
+  if ('top' in position) return revisit(view, position)
+  const { doc } = view.state
+  const offset = Math.round(Math.min(1, position.offset / (props.diskSize || 1)) * doc.length)
+  const line = doc.lineAt(offset).number
+  revisit(view, { line, column: 1, ...position.cursor, top: line, left: position.left })
+}
+
 function navigate(target?: ReadingTarget) {
   if (!target) return
   const position = target.position
   if (position) {
-    if ('top' in position) revisit(view, position)
+    if ('left' in position) restore(position)
     else if ('column' in position) {
       if (!jump(position.line, position.column)) return target.arrived()
     } else {
-      const match = position.firstMatch
-      const { encoding } = props.source
-      const nonAscii = (encoding === 'gbk' || encoding === 'gb18030') && match?.firstNonAscii
-      const column = !match || nonAscii === 'before' ? 1 : match.column
-      jumpToMatch(view, position.line, column, !match || nonAscii ? 0 : match.length)
+      const { line, column, length } = matchPosition(position, props.source.encoding)
+      jumpToMatch(view, line, column, length)
     }
   }
   target.arrived(viewPosition(view, props.source))
@@ -72,7 +78,8 @@ function refresh(source: typeof props.source, previous: typeof props.source) {
     revisit(view, position)
     return
   }
-  if (!updateDocument(view, source.doc)) {
+  const diskText = props.diskSize === undefined ? undefined : { before: previous.text, after: source.text }
+  if (!updateDocument(view, source.doc, [], diskText)) {
     // A change to line endings can affect the selection count without changing the editor document.
     emit('position', ...source.cursorPosition(view.state))
   }
@@ -83,7 +90,7 @@ onMounted(() => {
   const parent = host.value!
   const wrapWidth = props.wrap ? parent.clientWidth : 0
   let scrollTo
-  if (initial && 'scroll' in initial) {
+  if (initial?.scroll) {
     scrollTo = snapshotScroll(initial, wrapWidth, editorFont.value)
   } else if (initial) {
     scrollTo = EditorView.scrollIntoView(initial.center, { y: 'center' })
@@ -102,8 +109,8 @@ onMounted(() => {
       }),
     ],
   })
-  if (props.viewport && !props.target?.position) revisit(view, props.viewport)
-  if (initial && !('scroll' in initial)) restoreHorizontal(view, initial.center, initial.scrollLeft)
+  if (props.viewport && !props.target?.position) restore(props.viewport)
+  if (initial && !initial.scroll) restoreHorizontal(view, initial.center, initial.scrollLeft)
   emit('position', ...props.source.cursorPosition(view.state))
   watch(() => props.source, refresh)
   watch(() => props.target, navigate, { immediate: true })

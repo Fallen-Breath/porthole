@@ -7,6 +7,7 @@ export interface Notice {
   path?: string
   label?: () => string
   retry?: () => void | Promise<void>
+  retryLabel?: string
   resolved?: () => boolean
 }
 

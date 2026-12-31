@@ -617,6 +617,16 @@ export default {
 
   reader: {
     source: 'Source code',
+    full: {
+      read: 'Load full file',
+      pause: 'Load full file and pause this tab',
+      latest: 'Load latest full file',
+      cancel: 'Cancel loading full file',
+      reading: 'Loading full file',
+      limit: '{size} limit',
+      tooLarge: 'File exceeds {size}',
+      segments: 'Load in segments',
+    },
     segment: {
       beginning: 'Start',
       end: 'End',
@@ -664,9 +674,12 @@ export default {
       continueJump: 'Continue',
       continue: 'Continue',
       busy: 'Too many lookups. Try again later.',
+      changedDuringRead: 'File changed while reading',
+      readLatest: 'Read latest',
       changed: 'File changed. Cannot read more of the original version.',
     },
     encoding: {
+      latest: 'Open latest version with encoding',
       reopen: 'Reopen with encoding',
       choose: 'Choose encoding',
       damaged: 'Some text could not be decoded',
@@ -713,7 +726,6 @@ export default {
     reloadPage: 'Reload page',
     error: {
       notFound: 'File not found',
-      tooLarge: 'File too large to preview',
       binary: 'This file may be binary',
       notFile: 'Cannot open as a file',
       syntax: 'Could not load language support',

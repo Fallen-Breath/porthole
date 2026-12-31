@@ -6,6 +6,7 @@ import { BlockType, Decoration, EditorView, lineNumbers, ViewPlugin, type ViewUp
 import { diffLines, type Change } from 'diff'
 
 import type { TextEncoding } from '../api/file'
+import type { TextPosition } from '../api/segment'
 
 export function readOnly(current: () => EditorView) {
   return [
@@ -82,10 +83,13 @@ export function focusSource(view: EditorView) {
   view.scrollDOM.scrollTo(scrollLeft, scrollTop)
 }
 
-export function updateDocument(view: EditorView, doc: Text, effects: StateEffect<unknown>[] = []) {
-  const mapped = mapReadingPosition(view.state.doc.toString(), doc, {
+export function updateDocument(view: EditorView, doc: Text, effects: StateEffect<unknown>[] = [], diskText?: {
+  before: string; after: string
+}) {
+  const before = diskText ? diskText.before.replaceAll('\r\n', '\n') : view.state.doc.toString()
+  const mapped = mapReadingPosition(before, doc, {
     center: readingCenter(view), selection: view.state.selection, scrollLeft: view.scrollDOM.scrollLeft,
-  })
+  }, diskText?.after)
   if (!mapped) {
     // A Diff's line numbers and original line endings can change independently of its displayed text.
     if (effects.length) view.dispatch({ effects })
@@ -102,13 +106,13 @@ export function updateDocument(view: EditorView, doc: Text, effects: StateEffect
   return true
 }
 
-export function readingPosition(view: EditorView, source: ReturnType<typeof sourceDocument>) {
+export function readingPosition(view: EditorView, source: ReturnType<typeof sourceDocument>, viewport?: ViewPosition) {
   const snapshot = editorSnapshot(view)
   return {
     ...snapshot,
     text: source.text,
     manualEncoding: source.manualEncoding,
-    viewport: viewPosition(view, source, snapshot.firstVisible),
+    viewport: viewport ?? viewPosition(view, source, snapshot.firstVisible),
     folds: foldedRanges(view.state),
     center: readingCenter(view),
     scrollLeft: view.scrollDOM.scrollLeft,
@@ -117,17 +121,55 @@ export function readingPosition(view: EditorView, source: ReturnType<typeof sour
 
 export type ReadingPosition = ReturnType<typeof readingPosition>
 
-export type InitialPosition = ReturnType<typeof restorePosition>
+export type InitialPosition = (EditorSnapshot & Pick<ReadingPosition, 'folds'>) | (
+  Pick<ReadingPosition, 'center' | 'selection' | 'folds' | 'scrollLeft'> & { scroll?: never }
+)
 
-export function restorePosition(position: ReadingPosition | undefined, source: ReturnType<typeof sourceDocument>) {
-  if (!position || position.text === source.text) return position
+function samePosition({ selection, scroll, wrapWidth, font, firstVisible, folds }: ReadingPosition) {
+  return { selection, scroll, wrapWidth, font, firstVisible, folds }
+}
+
+export function restorePosition(
+  position: ReadingPosition | undefined, source: ReturnType<typeof sourceDocument>, near?: number, disk = false,
+): InitialPosition | undefined {
+  if (!position) return
+  if (position.text === source.text) return samePosition(position)
 
   // Compare in CodeMirror's coordinates, without the BOM or extra CR in CRLF.
   const before = position.text.replaceAll('\r\n', '\n')
-  const mapped = mapReadingPosition(before, source.doc, position)
-  if (!mapped) return { ...position, text: source.text }
+  const mapped = near === undefined ? mapReadingPosition(before, source.doc, position, disk ? source.text : undefined)
+    : mapWindow(before, source.doc, position, near, source.text.replaceAll('\r\n', '\n'))
+  if (!mapped) return near === undefined ? samePosition(position) : undefined
   const { changes, ...next } = mapped
   return { ...next, folds: position.folds.map(changes) }
+}
+
+type ReadingAnchor = Pick<ReadingPosition, 'center' | 'scrollLeft' | 'selection'>
+
+// Keep the unchanged span around the viewport even when the two
+// documents cover different ranges of the file.
+function mapWindow(before: string, doc: Text, saved: ReadingAnchor, near: number, after: string) {
+  const from = Math.max(0, saved.center - 32)
+  const context = before.slice(from, saved.center + 32)
+  if (!context) return
+  const expected = Math.max(0, near - (saved.center - from))
+  const left = after.lastIndexOf(context, expected)
+  const right = after.indexOf(context, expected)
+  const at = left < 0 || (right >= 0 && right - expected < expected - left) ? right : left
+  if (at < 0) return
+  const shift = at - from
+  let start = from, end = from + context.length
+  while (start > 0 && before.charCodeAt(start - 1) === after.charCodeAt(start - 1 + shift)) start--
+  while (end < before.length && before.charCodeAt(end) === after.charCodeAt(end + shift)) end++
+  const changes = ChangeSet.of([
+    { from: 0, to: start, insert: doc.slice(0, start + shift) },
+    { from: end, to: before.length, insert: doc.slice(end + shift) },
+  ], before.length)
+  const center = saved.center + shift
+  const range = saved.selection.main
+  const selection = range.from >= start && range.to <= end
+    ? EditorSelection.single(range.anchor + shift, range.head + shift) : EditorSelection.single(center)
+  return { center, selection, changes, scrollLeft: saved.scrollLeft }
 }
 
 // Keep columns in unchanged text mappable, e.g. when a comment is appended to a selected line.
@@ -165,11 +207,18 @@ function lineChanges(before: string, parts: Change[]) {
 }
 
 export function mapReadingPosition(
-  before: string, doc: Text, position: Pick<ReadingPosition, 'center' | 'scrollLeft' | 'selection'>,
+  before: string, doc: Text, position: ReadingAnchor, diskText?: string,
 ) {
-  const after = doc.toString()
+  const after = diskText === undefined ? doc.toString() : diskText.replaceAll('\r\n', '\n')
   if (before === after) return
-  const parts = diffLines(before, after, { timeout: 25 })
+  // diffLines tokenizes both inputs before starting its timeout. Bound
+  // that allocation and use the same anchor as a window change for large texts.
+  const large = diskText !== undefined && Math.max(before.length, after.length) > (1 << 20)
+  if (large) {
+    const mapped = mapWindow(before, doc, position, position.center, after)
+    if (mapped) return mapped
+  }
+  const parts = large ? undefined : diffLines(before, after, { timeout: 25 })
   const changes = parts ? lineChanges(before, parts)
     : ChangeSet.of({ from: 0, to: before.length, insert: doc }, before.length)
   const { from, to } = position.selection.main
@@ -181,7 +230,8 @@ export function mapReadingPosition(
   let center = changes.mapPos(position.center, 1)
   if (!parts?.some(part => !part.added && !part.removed)) {
     // Fall back to the old line number without losing a selection that still matches within a line.
-    const line = before.slice(0, position.center).split('\n').length
+    let line = 1
+    for (let i = before.indexOf('\n'); i >= 0 && i < position.center; i = before.indexOf('\n', i + 1)) line++
     center = doc.line(Math.min(line, doc.lines)).from
     if (selection.main.empty) selection = EditorSelection.single(center)
   }
@@ -285,9 +335,11 @@ export function jumpToMatch(view: EditorView, line: number, column: number, leng
   reveal(view, offset(column), offset(column + length))
 }
 
-export type ViewPosition = { line: number; column: number; top: number; left: number }
+export type LineView = { line: number; column: number; top: number; left: number }
+export type SegmentPosition = { offset: number; left: number; center?: TextPosition; cursor?: TextPosition }
+export type ViewPosition = LineView | SegmentPosition
 
-export function viewPosition(view: EditorView, source: ReturnType<typeof sourceDocument>, first?: number): ViewPosition {
+export function viewPosition(view: EditorView, source: ReturnType<typeof sourceDocument>, first?: number): LineView {
   const [line, column] = source.cursorPosition(view.state)
   if (first === undefined) {
     const { left, top } = view.scrollDOM.getBoundingClientRect()
@@ -297,7 +349,7 @@ export function viewPosition(view: EditorView, source: ReturnType<typeof sourceD
 }
 
 // The cursor may be far outside the viewport. Restore both independently.
-export function revisit(view: EditorView, position: ViewPosition) {
+export function revisit(view: EditorView, position: LineView) {
   const { doc, selection } = view.state
   const anchor = columnOffset(doc, Math.min(position.line, doc.lines), position.column, true)!
   const first = doc.line(Math.min(position.top, doc.lines)).from

@@ -15,7 +15,7 @@ import DiffSources from './DiffSources.vue'
 import ReaderInfo from './ReaderInfo.vue'
 import type { LanguageMode } from './syntax'
 import {
-  canPause, canRefresh, changeLabel, hasPausedChange, refreshKind, refreshLabel, sideMode, sideSource, tabLabel, versionLabel,
+  canPause, canRefresh, changeLabel, fileVersion, hasPausedChange, refreshKind, refreshLabel, sideMode, sideSource, tabLabel, versionLabel,
   type EncodingControl, type ReadingPage, type SourceChoice,
 } from './reader'
 
@@ -29,12 +29,15 @@ const props = defineProps<{
   access?: Repository['access']
   position?: { line: number; column: number }
   refreshing: boolean
+  fullProgress?: number | null
   refreshed: boolean
 }>()
 const emit = defineEmits<{
   locate: [path: string]
   split: []
   refresh: []
+  readFull: []
+  cancelFull: []
   togglePause: []
   open: [choice: SourceChoice]
 }>()
@@ -46,9 +49,10 @@ const separator = path.lastIndexOf('/')
 const name = displayPath(path.slice(separator + 1))
 const directory = displayPath(path.slice(0, separator) || '/')
 const file = computed(() => props.source.scope ? undefined : props.source)
-const fileBytes = computed(() => {
-  const content = file.value?.content
-  if (content && 'bytes' in content) return content.bytes
+const metadata = computed(() => {
+  const version = fileVersion(file.value)
+  if (!version) return
+  return { size: version.size, modified: 'modified' in version ? version.modified : undefined }
 })
 const diff = computed(() => props.source.scope ? props.source.content : undefined)
 const version = computed(() => {
@@ -83,6 +87,8 @@ const actionLocation = computed(() => (diff.value || file.value?.version) && tre
                    :paused="canPause(source) ? !!source.paused : undefined"
                    :change-label="source.paused ? t(changeLabel(source)) : undefined" :changed="hasPausedChange(source)"
                    :updated="source.content ? source.updated : undefined"
+                   :segmented-file-size="file?.content && 'window' in file.content ? file.content.version.size : undefined"
+                   :full-progress @read-full="emit('readFull')" @cancel-full="emit('cancelFull')"
                    @refresh="emit('refresh')" @toggle-pause="emit('togglePause')" />
     </PopoverRoot>
     <button v-else class="toolbar-button refresh" :title="t(refreshLabel(source))" :aria-label="t(refreshLabel(source))" disabled>
@@ -102,16 +108,16 @@ const actionLocation = computed(() => (diff.value || file.value?.version) && tre
           </dd>
         </template>
       </template>
-      <template v-else-if="file?.content">
+      <template v-else-if="file && metadata">
         <template v-if="file.version">
           <dt>{{ t('git.diff.version') }}</dt><dd>{{ versionLabel(file.version, t) }}</dd>
         </template>
-        <dt>{{ t('files.fields.size') }}</dt><dd>{{ formatSize(file.content.size) }}</dd>
-        <template v-if="'modified' in file.content">
-          <dt>{{ t('files.fields.modified') }}</dt><dd>{{ modifiedDate.format(file.content.modified) }}</dd>
+        <dt>{{ t('files.fields.size') }}</dt><dd>{{ formatSize(metadata.size) }}</dd>
+        <template v-if="metadata.modified !== undefined">
+          <dt>{{ t('files.fields.modified') }}</dt><dd>{{ modifiedDate.format(metadata.modified) }}</dd>
         </template>
       </template>
-      <template v-if="$slots.info" #info><slot name="info" /></template>
+      <template v-if="$slots.info" #info="{ close }"><slot name="info" :close /></template>
     </ReaderInfo>
     <button class="toolbar-button" :disabled="!canLocate" :title="t('files.locate')" :aria-label="t('files.locate')"
             @click="emit('locate', treePath!)">
@@ -126,7 +132,8 @@ const actionLocation = computed(() => (diff.value || file.value?.version) && tre
 
   <FileActions v-if="actions" :location="actionLocation" :version="version" :item="file?.item"
                :encoding="encoding?.file?.manual ? encoding.file.encoding : undefined"
-               :bytes="fileBytes" :size="source.paused || file?.refreshError ? undefined : file?.content?.size"
+               :bytes="file?.content && 'bytes' in file.content ? file.content.bytes : undefined"
+               :size="source.paused || file?.changed || file?.refreshError ? undefined : metadata?.size"
                :paused="source.paused" can-split :position="position"
                :anchor="actions.anchor" @close="actions = undefined" @split="emit('split')">
     <DiffSources v-if="diff && access === 'trusted'" :diff="diff" @open="actions = undefined; emit('open', $event)" />

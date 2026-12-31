@@ -71,8 +71,8 @@ func (e textEncoding) lineBreaks(data []byte, want int64) (int64, int) {
 	return count, start
 }
 
-// Find a line start, or the line containing the position at limit when
-// target is zero. Extend only the part of the index reached by this scan.
+// Stop at the requested line or the last line reached at limit. A zero
+// target scans all the way to limit.
 func (idx *lineIndex) scan(ctx context.Context, src io.ReaderAt, enc textEncoding, limit, target int64) (lineMark, error) {
 	blocks := min(len(idx.marks), int(limit/indexStep))
 	if target != 0 {
@@ -114,9 +114,6 @@ func (idx *lineIndex) scan(ctx context.Context, src io.ReaderAt, enc textEncodin
 			idx.marks = append(idx.marks, mark)
 		}
 		offset += int64(len(data))
-	}
-	if target != 0 {
-		return lineMark{}, errOutOfRange
 	}
 	return mark, nil
 }

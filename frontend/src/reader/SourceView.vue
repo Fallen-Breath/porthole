@@ -14,7 +14,7 @@ const props = defineProps<{
   tabId: symbol
   fullPath: string
   source: Source
-  file: { text: string; encoding?: TextEncoding; bom?: boolean; manual?: boolean }
+  file: { text: string; size: number; encoding?: TextEncoding; bom?: boolean; manual?: boolean }
   target?: ReadingTarget
 }>()
 const emit = defineEmits<{ jump: [before: ViewPosition, after: ViewPosition] }>()
@@ -36,10 +36,12 @@ const lineEnding = computed(() => {
   return newline === 'mixed' ? t('reader.info.mixed') : newline
 })
 const saved = props.source.position
-const snapshot = saved && !('top' in saved) ? saved : undefined
+const snapshot = saved && 'viewport' in saved ? saved : undefined
 const redecoded = snapshot && snapshot.manualEncoding !== content.value.manualEncoding && snapshot.text !== text.value
-const viewport = saved && 'top' in saved ? saved : redecoded ? snapshot.viewport : undefined
-const initial = !redecoded && snapshot ? restorePosition(snapshot, content.value) : undefined
+const near = snapshot && 'offset' in snapshot.viewport
+  ? Math.round(Math.min(1, snapshot.viewport.offset / (props.file.size || 1)) * content.value.doc.length) : undefined
+const initial = redecoded ? undefined : restorePosition(snapshot, content.value, near, !props.source.version)
+const viewport = saved && 'left' in saved ? saved : !initial ? snapshot?.viewport : undefined
 props.source.position = undefined
 
 watch(content, document => {
@@ -76,8 +78,8 @@ defineExpose({
 </script>
 
 <template>
-  <SourceEditor ref="editor" :source="content" :initial="initial" :viewport="viewport" :syntax="mode.syntax" :wrap="wrap"
-                :target="target"
+  <SourceEditor ref="editor" :source="content" :disk-size="source.version ? undefined : file.size"
+                :initial="initial" :viewport="viewport" :syntax="mode.syntax" :wrap="wrap" :target="target"
                 @position="position"
                 @syntax-error="notices.show('syntax', { message: 'reader.error.syntax' })" />
 </template>

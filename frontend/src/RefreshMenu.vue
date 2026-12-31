@@ -1,10 +1,12 @@
 <script setup lang="ts">
-import { ChevronRight, Pause, Play, RefreshCw, Settings } from '@lucide/vue'
+import { ChevronRight, CircleStop, FileText, Pause, Play, RefreshCw, Settings } from '@lucide/vue'
 import { PopoverClose, PopoverPortal, injectPopoverRootContext } from 'reka-ui'
 import { computed, inject } from 'vue'
 import { useI18n } from 'vue-i18n'
 
 import RefreshTime from './RefreshTime.vue'
+import { fullReadLimit } from './api/file'
+import { formatSize } from './files/display'
 import { PopoverContent } from './overlays'
 import { autoRefreshEnabled, type RefreshKind } from './preferences'
 import { openSettingsKey } from './preferences/settings'
@@ -19,10 +21,17 @@ const props = withDefaults(defineProps<{
   changed?: boolean
   watching?: boolean
   updated?: number
+  segmentedFileSize?: number
+  fullProgress?: number | null
 }>(), { paused: undefined, watching: undefined })
-const emit = defineEmits<{ refresh: []; togglePause: [] }>()
+const emit = defineEmits<{ refresh: []; togglePause: []; readFull: []; cancelFull: [] }>()
 const { t } = useI18n()
 const enabled = computed(() => autoRefreshEnabled(props.kind))
+const tooLarge = computed(() => props.segmentedFileSize !== undefined && props.segmentedFileSize > fullReadLimit)
+const fullLabel = computed(() => {
+  if (tooLarge.value) return t('reader.full.read')
+  return t(enabled.value && !props.paused ? 'reader.full.pause' : 'reader.full.latest')
+})
 const { triggerElement } = injectPopoverRootContext()
 const openRefreshSettings = inject(openSettingsKey)!
 
@@ -43,6 +52,14 @@ function openSettings(event: MouseEvent) {
           {{ t('workspace.watching') }}
         </span>
         <RefreshTime v-if="updated" :updated="updated" in-menu />
+      </PopoverClose>
+      <PopoverClose v-if="fullProgress !== undefined" class="action" @click="emit('cancelFull')">
+        <CircleStop :size="17" />{{ t('reader.full.cancel') }}
+        <span v-if="fullProgress !== null" class="status">{{ fullProgress }}%</span>
+      </PopoverClose>
+      <PopoverClose v-else-if="segmentedFileSize !== undefined" class="action" :disabled="busy || tooLarge" @click="emit('readFull')">
+        <FileText :size="17" />{{ fullLabel }}
+        <span v-if="tooLarge" class="status">{{ t('reader.full.limit', { size: formatSize(fullReadLimit) }) }}</span>
       </PopoverClose>
       <div v-if="paused !== undefined" class="refresh-row">
         <PopoverClose class="action" :disabled="busy || !enabled" @click="emit('togglePause')">

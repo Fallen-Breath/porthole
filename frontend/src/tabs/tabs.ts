@@ -15,6 +15,8 @@ export interface ReadingTab {
   id: symbol
   source: ReadingPage
   refreshing?: boolean
+  fullProgress?: number | null // Waiting for the byte count, then percentage received.
+  interacting?: boolean
   refreshConfirmation?: number
   loadError?: string
   pinned: boolean

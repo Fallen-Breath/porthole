@@ -1,44 +1,45 @@
 import { computed, onScopeDispose, watch, type Ref } from 'vue'
 
 import { checkDiskFile } from '../api/download'
-import { readFile } from '../api/file'
 import { readBlob, readDiff, readIndex } from '../api/git'
 import { lastStatus, onLoginDismissed, session } from '../auth/session'
 import { foreground, reportConnectionFailure } from '../connection'
 import { pollGit } from '../git/refresh'
 import { autoRefreshEnabled } from '../preferences'
-import { encodingFor } from '../preferences/encodings'
+import { encodingFor, rememberEncoding } from '../preferences/encodings'
 import { contextSide, refreshDiff, updateOriginal } from '../reader/context'
-import { canRefresh, isIndexPage, type DiffPage, type IndexPage, type ReadingPage, type Source } from '../reader/reader'
+import {
+  canRefresh, isIndexPage, readsFull, type DiffPage, type DiskAction, type IndexPage, type ReadingPage, type Source,
+} from '../reader/reader'
 import { waitForIdle, watchTarget } from '../updates'
+import { diskVersion, readDisk, setReadError, type TabPosition } from './disk'
 import type { useReadingPanes } from './panes'
 import { tabKey, type ReadingTab } from './tabs'
 
 type Pane = ReturnType<typeof useReadingPanes>['panes'][number]
 
-function applyFileRefresh(file: Source, result: Exclude<Awaited<ReturnType<typeof readFile>>, 'unauthenticated'>) {
-  if (result === 'notModified') {
-    file.refreshError = undefined
-  } else if (typeof result === 'string') {
-    file.refreshError = result
-  } else if ('error' in result && file.content && 'text' in file.content) {
-    // Keep the readable version if its replacement cannot be displayed.
-    file.refreshError = result.error
-  } else {
-    if ('error' in result) file.position = undefined
-    file.content = result
-    file.changed = false
-    file.refreshError = undefined
+function applyFileRefresh(file: Source, result: Awaited<ReturnType<typeof readDisk>>, action?: DiskAction) {
+  if (result === 'notModified') return setReadError(file)
+  if (typeof result === 'string') return setReadError(file, result, action)
+  // Keep the readable version if its replacement cannot be displayed.
+  if (typeof action !== 'object' && 'error' in result && file.content && !('error' in file.content)) {
+    return setReadError(file, result.error, action)
   }
+  if ('error' in result) file.position = undefined
+  file.content = result
+  file.changed = false
+  setReadError(file)
 }
 
-function watchFile(root: string, pane: Pane, file: Source) {
+function watchFile(root: string, pane: Pane, file: Source, positionOf: TabPosition) {
   const target = { kind: 'file' as const, root: file.root ?? root, path: file.path }
   const key = tabKey(file)
-  const busy = () => !!pane.group.active?.refreshing || (!!pane.pending && tabKey(pane.pending) === key)
-  return watchTarget(target, async (event, signal) => {
+  const busy = () => !!pane.group.active?.refreshing || (!!pane.pending && tabKey(pane.pending) === key) ||
+    !!pane.group.active?.interacting
+  const position = () => positionOf(pane.group.active!)
+  const unsubscribe = watchTarget(target, async (event, signal) => {
     if (event.type === 'error') {
-      file.refreshError = 'invalidPath'
+      setReadError(file, 'invalidPath')
       return
     }
     let retried = false
@@ -50,13 +51,12 @@ function watchFile(root: string, pane: Pane, file: Source) {
       // Revalidate on subscribe and reconnect. A write notification can be
       // the only evidence of an equal-length edit within one timestamp tick.
       if (event.type === 'changed') file.changed = true
-      const cached = file.content
-      const content = cached && 'etag' in cached ? cached : undefined
+      const content = diskVersion(file)
       let superseded = false
       const stop = watch(busy, () => { superseded = true }, { once: true })
       const result = await (file.paused
         ? checkDiskFile(target, signal)
-        : readFile(target, signal, () => encodingFor(target), file.changed ? undefined : content)).finally(stop)
+        : readDisk(target, signal, () => encodingFor(target), position, { cached: file.changed ? undefined : content })).finally(stop)
       if (signal.aborted) return
       if (result === 'unauthenticated') return session.expire()
       // The user read can itself be cancelled without leaving this tab.
@@ -69,14 +69,22 @@ function watchFile(root: string, pane: Pane, file: Source) {
       }
       if (typeof result === 'object' && 'url' in result) {
         if (content && result.etag !== content.etag) file.changed = true
-        if (file.refreshError !== 'tooLarge' && file.refreshError !== 'binary') {
-          file.refreshError = undefined
-        }
+        // A successful HEAD resolves a missing path but cannot prove
+        // a previously rejected version can now be read in full.
+        const ordinary = !file.retryRead || file.retryRead === 'normal'
+        if (file.refreshError === 'notFound' ||
+          (ordinary && file.refreshError !== 'scanLimitExceeded' && file.refreshError !== 'binary')) setReadError(file)
         return
       }
       return applyFileRefresh(file, result)
     }
   })
+  // A failed same-version read can be the first indication of a change.
+  // Coalesce it with notifications already being processed for this tab.
+  const stop = watch(() => file.content && 'window' in file.content && file.content.conflict, conflict => {
+    if (conflict && !file.paused) unsubscribe.changed()
+  })
+  return () => { stop(); unsubscribe() }
 }
 
 type ReadFailed = (reason: string) => void
@@ -193,25 +201,32 @@ function followGitPage(pane: Pane, enabled: (page: GitPage) => boolean, failed: 
 
 export function useTabRefresh(
   root: string, panes: Pane[], visible: (pane: Pane) => boolean,
-  gitReady: Ref<boolean>, trusted: (page: GitPage) => boolean, failed: ReadFailed,
+  positionOf: TabPosition, gitReady: Ref<boolean>, trusted: (page: GitPage) => boolean, failed: ReadFailed,
 ) {
   // A manual refresh belongs to its tab, even when another tab becomes visible.
-  const requests = new Map<ReadingTab, { page: Source | DiffPage; controller: AbortController }>()
+  const requests = new Map<ReadingTab, {
+    page: Source | DiffPage
+    controller: AbortController
+    action: DiskAction
+    allowLongScan: boolean
+  }>()
 
   function cancel(tab: ReadingTab) {
     requests.get(tab)?.controller.abort()
     requests.delete(tab)
     tab.refreshing = false
+    tab.fullProgress = undefined
   }
 
   function stop() {
     for (const tab of requests.keys()) cancel(tab)
   }
 
-  async function run(tab: ReadingTab, page: Source | DiffPage) {
+  async function run(tab: ReadingTab, page: Source | DiffPage, action: DiskAction, allowLongScan: boolean) {
     const controller = new AbortController()
     const { signal } = controller
-    requests.set(tab, { page, controller })
+    requests.set(tab, { page, controller, action, allowLongScan })
+    if (readsFull(action)) tab.fullProgress = null
     if (session.state === 'expired') return session.requestLogin()
     if (session.state !== 'authenticated' && session.state !== 'disabled') return
     try {
@@ -221,13 +236,22 @@ export function useTabRefresh(
         if (error === 'unauthenticated') return session.expire()
       } else {
         const location = { root: page.root ?? root, path: page.path }
-        const result = await readFile(location, signal, () => encodingFor(location))
+        const encoding = () => typeof action === 'object' ? action.encoding : encodingFor(location)
+        const result = await readDisk(location, signal, encoding, () => positionOf(tab), {
+          allowLongScan,
+          progress: readsFull(action) ? percent => {
+            if (!signal.aborted) tab.fullProgress = percent
+          } : undefined,
+        })
         if (signal.aborted || tab.source !== page) return
         if (result === 'unauthenticated') return session.expire()
-        applyFileRefresh(page, result)
+        applyFileRefresh(page, result, action)
+        if (typeof action === 'object' && typeof result !== 'string') rememberEncoding(location, action.encoding)
+        if (action === 'fullAndPause' && !page.refreshError) page.paused = true
       }
       requests.delete(tab)
       tab.refreshing = false
+      tab.fullProgress = undefined
       if (!page.refreshError) {
         window.clearTimeout(tab.refreshConfirmation)
         tab.refreshConfirmation = window.setTimeout(() => { tab.refreshConfirmation = undefined }, 800)
@@ -250,9 +274,9 @@ export function useTabRefresh(
     }
   })
   watch(() => session.state, () => {
-    for (const [tab, { page, controller }] of requests) {
+    for (const [tab, { page, controller, action, allowLongScan }] of requests) {
       controller.abort()
-      void run(tab, page)
+      void run(tab, page, action, allowLongScan)
     }
   })
   onLoginDismissed(stop)
@@ -265,16 +289,31 @@ export function useTabRefresh(
       if (page?.content && !page.scope && !page.version) return page
     })
     watch([watched, () => watched.value?.paused], ([file], _, cleanup) => {
-      if (file) cleanup(watchFile(root, pane, file))
+      if (file) cleanup(watchFile(root, pane, file, positionOf))
     }, { immediate: true })
 
     followGitPage(pane, page => autoRefreshEnabled('git') && visible(pane) && gitReady.value && trusted(page), failed)
   }
 
-  return function refresh(tab: ReadingTab) {
+  function refresh(tab: ReadingTab, action?: DiskAction, allowLongScan = false) {
     const page = available(tab.source)
     if (!page || tab.refreshing) return
+    // Keep the requested behavior through reauthentication. Only
+    // explicit full reads change the tab's pause setting.
+    const following = !page.paused && autoRefreshEnabled('files')
+    if (!action && !following && !page.scope && page.content && 'fullRead' in page.content && page.content.fullRead) {
+      action = 'full'
+    }
+    if (readsFull(action)) action = following ? 'fullAndPause' : 'full'
     tab.refreshing = true
-    void run(tab, page)
+    void run(tab, page, action ?? 'normal', allowLongScan)
   }
+
+  function retry(tab: ReadingTab) {
+    const page = tab.source
+    if (page.scope) return refresh(tab)
+    refresh(tab, page.retryRead, page.refreshError === 'scanLimitExceeded')
+  }
+
+  return { refresh, retry, cancel }
 }

@@ -1,7 +1,7 @@
-import { computed, onScopeDispose, proxyRefs, shallowRef, useId, watch, type Ref } from 'vue'
+import { computed, onScopeDispose, proxyRefs, shallowReactive, shallowRef, useId, watch, type Ref } from 'vue'
 import { useI18n } from 'vue-i18n'
 
-import { readFile, type TextEncoding } from '../api/file'
+import type { TextEncoding } from '../api/file'
 import { readBlob, readDiff, readIndex } from '../api/git'
 import { onLoginDismissed, session } from '../auth/session'
 import type { Location } from '../files/directory'
@@ -12,8 +12,9 @@ import { encodingFor, rememberEncoding } from '../preferences/encodings'
 import { contextSide, fillContext, refreshDiff, restoreBookmark, sameSides, updateOriginal } from '../reader/context'
 import {
   fileError, ignoreWhitespace, tabLabel, type DiffBookmark, type DiffPage, type DiffTarget, type Expansion,
-  type ReadingPage, type Source, type SourceVersion,
+  type ReadingPage, type ReadingTarget, type Source, type SourceVersion,
 } from '../reader/reader'
+import { diskContent, diskVersion, readDisk, setReadError, type TabPosition } from './disk'
 import { tabKey, useTabGroups, type CloseTabs, type ReadingTab, type SavedTab, type TabGroup } from './tabs'
 
 export const tabLimit = preference('porthole.reader.tabLimit', saved => {
@@ -22,7 +23,12 @@ export const tabLimit = preference('porthole.reader.tabLimit', saved => {
 }, 20)
 
 type OpenAction = { opened: (foreground: boolean) => void; retry: () => void; resolved?: () => boolean }
-type OpenFile = Pick<Source, 'path' | 'root' | 'scope' | 'item'> & { version?: never; retrying?: boolean } & (
+type OpenFile = Pick<Source, 'path' | 'root' | 'scope' | 'item'> & {
+  version?: never
+  retrying?: boolean
+  destination?: ReadingTarget['position']
+  allowLongScan?: boolean
+} & (
   | { from: 'files' | 'recent' | 'search' | 'tab' } & OpenAction
   | { from: 'conflict' | 'diff'; location: Location } & OpenAction
   | { from: 'resume' }
@@ -57,6 +63,7 @@ export function useReadingPanes(
   recentVisible: Ref<boolean>,
   saved: { tabs: SavedTab[][]; active: number } | undefined,
   readingPath: (file: Pick<Source, 'root' | 'path'>) => string,
+  positionOf: TabPosition,
 ) {
   const notices = useNotices()
   const { t } = useI18n()
@@ -79,7 +86,7 @@ export function useReadingPanes(
 
     const opening = computed(() => {
       const request = pending.value
-      if (request && request.from !== 'resume') return request
+      if (request && (request.from !== 'resume' || ('allowLongScan' in request && request.allowLongScan))) return request
     })
 
     function cancelOpening() {
@@ -110,7 +117,8 @@ export function useReadingPanes(
       const current = pending.value
       const key = tabKey(request)
       if (current?.from === request.from &&
-        tabKey(current) === key && current.version?.blob === request.version?.blob) {
+        tabKey(current) === key && current.version?.blob === request.version?.blob &&
+        !('destination' in current) && !('destination' in request)) {
         // A later choice changes the destination and retry, not the bytes in flight.
         Object.assign(current, request)
         return
@@ -357,30 +365,47 @@ export function useReadingPanes(
 
         const tab = group.find(key)
         const previous = tab && !tab.source.scope ? tab.source : undefined
-        const cached = previous?.content
+        if (tab && from === 'resume') tab.loadError = undefined
+        const cached = diskVersion(previous)
         const reuse = (from === 'files' || from === 'recent') && !previous?.changed
-        const reusable = reuse && cached && 'etag' in cached ? cached : undefined
         const accessPath = { root: request.root ?? root, path }
         const location = from === 'conflict' || from === 'diff' ? request.location : accessPath
         const getEncoding = () => (from === 'navigation' && request.encoding) || encodingFor(accessPath)
-        const result = await readFile(location, signal, getEncoding, reusable)
+        const position = () => request.destination ?? (tab && positionOf(tab))
+        const result = await readDisk(location, signal, getEncoding, position, {
+          cached: reuse ? cached : undefined, allowLongScan: request.allowLongScan,
+        })
         if (signal.aborted || pending.value !== request) return
         if (result === 'unauthenticated') return session.expire()
 
         pending.value = undefined
+        if (result === 'scanLimitExceeded') {
+          if (from === 'resume' && tab) {
+            tab.loadError = fileError(result)
+            return
+          }
+          notices.show(from === 'navigation' ? navigationKey : noticeKey, {
+            path: readingPath(request), message: 'reader.segment.scan.reason', retryLabel: 'reader.segment.continue',
+            retry: () => open({ ...request, allowLongScan: true, retrying: true }),
+          })
+          return
+        }
         const destination = group.find(key)?.source
-        const content = result === 'notModified' ? cached! : result
+        const content = result === 'notModified' ? diskContent(previous)! : result
         if (typeof content !== 'string') {
-          if (from === 'navigation' && request.encoding && 'text' in content) rememberEncoding(location, request.encoding)
+          if (from === 'navigation' && request.encoding && !('error' in content)) rememberEncoding(accessPath, request.encoding)
           if (from === 'resume') return group.restore({ root: request.root, path, content })
           const position = 'error' in content || destination?.scope ? undefined : destination?.position
-          group.show({ content, root: request.root, path, item: request.item, position })
+          group.show({
+            content: result === 'notModified' && destination !== previous ? copyContent(content) : content,
+            root: request.root, path, item: request.item, position,
+          })
           request.opened(target.value.group === group)
           return
         }
 
         const message = fileError(content)
-        if (previous && !previous.paused) previous.refreshError = content
+        if (previous && !previous.paused) setReadError(previous, content)
         if (from === 'resume') {
           if (tab) tab.loadError = message
           return
@@ -446,9 +471,16 @@ export function useReadingPanes(
     pane.group.activate(tab)
   }
 
+  // A split or a pause during a conditional read can create two
+  // independent tabs viewing the same version.
+  function copyContent(content: Source['content']) {
+    return content && 'window' in content ? shallowReactive({ ...content }) : content
+  }
+
   function splitTab(pane: Pane, file: ReadingPage) {
     target.value = pane
     pane.cancel()
+    if (!file.scope) file.content = copyContent(file.content)
     pane.group.show(file)
   }
 

@@ -1,3 +1,4 @@
+import type { FileContent } from '../../api/file'
 import type { FileSegment, TextPosition } from '../../api/segment'
 import { columnOffset, sourceDocument } from '../editor'
 
@@ -15,6 +16,13 @@ function piece(part: FileSegment) {
 type Piece = ReturnType<typeof piece>
 type Origin = { line: number; column?: number }
 type Range = { from: number; to: number }
+
+export interface SegmentedFile {
+  version: Pick<FileContent, 'size' | 'modified' | 'encoding' | 'manual' | 'bom'> & { etag: string }
+  window: TextWindow
+  conflict: boolean
+  shebang: string
+}
 
 export interface TextWindow {
   parts: Piece[]
@@ -77,14 +85,18 @@ function createWindow(parts: Piece[], manual: boolean, lineOffset: number, start
   return { parts, source, lineOffset, start, total }
 }
 
-export function openWindow(part: FileSegment, manual: boolean, start?: Origin, total?: number, previous?: FileSegment) {
-  const parts = [piece(part)]
+export function openWindow(part: FileSegment, manual: boolean, context: {
+  start?: Origin; total?: number; previous?: FileSegment; following?: FileSegment[]
+} = {}) {
+  const { previous, following = [] } = context
+  let { start } = context
+  const parts = [piece(part), ...following.map(piece)]
   if (previous) {
     const prefix = piece(previous)
     parts.unshift(prefix)
     if (start) start = beforeStart(prefix, start)
   }
-  return createWindow(parts, manual, 0, start, total)
+  return createWindow(parts, manual, 0, start, context.total)
 }
 
 function beforeStart(part: Piece, start: Origin): Origin {
@@ -112,6 +124,13 @@ export function originalPosition(window: TextWindow, line: number, column: numbe
   if (!start) return
   if (line === 1) return { line: start.line, column: start.column && start.column + column - 1 }
   return { line: start.line + line - 1, column }
+}
+
+export function destinationOffset(window: TextWindow, target: Destination) {
+  const last = lastPart(window)
+  if (target === 'end') return last.ref.end === last.size ? window.source.doc.length : undefined
+  if ('offset' in target) return approximatePosition(window, target.offset)
+  return localPosition(window, target)
 }
 
 export function localPosition({ source, start }: TextWindow, target: TextPosition) {

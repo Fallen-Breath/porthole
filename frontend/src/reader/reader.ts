@@ -1,11 +1,13 @@
 import type { ContentLine } from '../api/contentSearch'
-import type { DirectoryEntry, FileError } from '../api/directory'
+import type { DirectoryEntry } from '../api/directory'
 import type { FileContent, TextEncoding, UnsupportedFile } from '../api/file'
 import type { Comparison, DiffScope, DiffSide, GitReadError } from '../api/git'
+import type { SegmentError } from '../api/segment'
 import { absolutePath, relativePath } from '../files/directory'
 import type { ReviewFilter, ReviewOrder } from '../git/reviewOrder'
 import { preference, type RefreshKind } from '../preferences'
 import type { EditorSnapshot, ReadingPosition, ViewPosition } from './editor'
+import type { SegmentedFile } from './segments/window'
 
 export const codeThemes = ['github', 'vscode'] as const
 export const codeTheme = preference('porthole.reader.theme', codeThemes, 'github')
@@ -33,12 +35,24 @@ function numberPreference(key: string, initial: number, min: number, max: number
   return Object.assign(value, { min, max, step })
 }
 
-export type SourcePosition = { line: number; column: number } | Pick<ContentLine, 'line' | 'firstMatch'>
+type SearchPosition = Pick<ContentLine, 'line' | 'firstMatch'>
+export type SourcePosition = { line: number; column: number } | SearchPosition
+
+export function matchPosition(hit: SearchPosition, encoding: TextEncoding) {
+  const match = hit.firstMatch
+  const nonAscii = (encoding === 'gbk' || encoding === 'gb18030') && match?.firstNonAscii
+  return {
+    line: hit.line,
+    column: !match || nonAscii === 'before' ? 1 : match.column,
+    length: !match || nonAscii ? 0 : match.length,
+  }
+}
 
 export interface EncodingControl {
   name: string
   file?: Pick<FileContent, 'encoding' | 'manual' | 'bom'>
   warning?: string
+  opensLatest?: boolean
   busy: boolean
   select: (encoding?: TextEncoding) => void
 }
@@ -50,6 +64,7 @@ export function encodingLabel(file: Pick<FileContent, 'encoding' | 'bom'>) {
 export interface ReadingTarget {
   position?: SourcePosition | ViewPosition
   arrived: (position?: ViewPosition) => void
+  dismiss: () => void
 }
 
 export type SourceVersion = {
@@ -58,21 +73,33 @@ export type SourceVersion = {
   commit?: string
 }
 
+export type DiskAction = 'normal' | 'full' | 'fullAndPause' | { encoding?: TextEncoding }
+
+export function readsFull(action?: DiskAction) {
+  return action === 'full' || action === 'fullAndPause'
+}
+
 export interface Source {
   // Originals and files outside the opened folder use their own path base.
   root?: string
   scope?: never
   version?: SourceVersion
-  content?: FileContent | UnsupportedFile | { text: string; size: number }
+  content?: FileContent | UnsupportedFile | SegmentedFile | { text: string; size: number }
   path: string
   item?: DirectoryEntry
   position?: ReadingPosition | ViewPosition
   paused?: boolean
   changed?: boolean
   refreshError?: ReadError
+  retryRead?: DiskAction
   updated?: number
   elapsedMs?: number
   unsupportedBlob?: string
+}
+
+export function fileVersion(file?: Source) {
+  const content = file?.content
+  return content && 'window' in content ? content.version : content
 }
 
 export type IndexPage = Source & { root: string; version: SourceVersion; elapsedMs: number }
@@ -143,7 +170,8 @@ export function refreshLabel(page: ReadingPage) {
 }
 
 export function canPause(page: ReadingPage) {
-  return page.scope ? !!page.content?.version : !page.version?.commit && !!page.content && ('text' in page.content || !!page.paused)
+  if (page.scope) return !!page.content?.version
+  return !page.version?.commit && !!page.content && (!('error' in page.content) || !!page.paused)
 }
 
 export function refreshKind(page: ReadingPage): RefreshKind {
@@ -198,11 +226,17 @@ export function tabPath(page: Pick<Source, 'root' | 'path'>, folder: string) {
   return relativePath(folder, full) ?? full
 }
 
-type ReadError = FileError | UnsupportedFile['error'] | GitReadError
+type ReadError = SegmentError | 'tooLarge' | UnsupportedFile['error'] | GitReadError
 
 export function fileError(error: ReadError) {
   switch (error) {
-    case 'tooLarge': return 'reader.error.tooLarge'
+    case 'tooLarge': return 'reader.full.tooLarge'
+    case 'changed': return 'reader.segment.changedDuringRead'
+    case 'busy': return 'reader.segment.busy'
+    case 'scanLimitExceeded': return 'reader.segment.scan.open'
+    case 'outOfRange': return 'reader.jump.outOfRange'
+    case 'invalidRequest':
+    case 'requestTooLarge': return 'reader.loadFailed'
     case 'binary': return 'reader.error.binary'
     case 'invalidPath': return 'reader.error.notFile'
     case 'notFound': return 'reader.error.notFound'

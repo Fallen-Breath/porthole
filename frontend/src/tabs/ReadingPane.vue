@@ -1,5 +1,6 @@
 <script setup lang="ts">
-import { computed, nextTick, shallowRef, useTemplateRef, watch } from 'vue'
+import { LoaderCircle } from '@lucide/vue'
+import { computed, nextTick, shallowRef, useTemplateRef, watch, watchEffect } from 'vue'
 import { useI18n } from 'vue-i18n'
 
 import type { TextEncoding } from '../api/file'
@@ -17,12 +18,17 @@ import UnsupportedView from '../reader/UnsupportedView.vue'
 import type { ViewPosition } from '../reader/editor'
 import { views } from '../reader/loadViews'
 import {
-  fileError, pausedChange, tabLabel, tabPath, versionLabel, type DiffPage, type Expansion, type ReadingPage,
+  fileError, pausedChange, readsFull, tabLabel, tabPath, versionLabel, type DiffPage, type Expansion, type ReadingPage,
   type EncodingControl, type ReadingTarget, type SourceChoice,
 } from '../reader/reader'
+import ScanNotice from '../reader/segments/ScanNotice.vue'
+import SegmentInfo from '../reader/segments/SegmentInfo.vue'
+import type SegmentView from '../reader/segments/SegmentView.vue'
+import FullReadStatus from './FullReadStatus.vue'
 import OpenFiles from './OpenFiles.vue'
 import TabActions from './TabActions.vue'
 import TabBar from './TabBar.vue'
+import { diskVersion, setReadError } from './disk'
 import type { CloseTabs, ReadingTab, TabGroup } from './tabs'
 
 const props = defineProps<{
@@ -45,8 +51,10 @@ const emit = defineEmits<{
   close: [tab: ReadingTab, mode: CloseTabs]
   split: [source: ReadingPage]
   locate: [path: string]
-  resume: [file: ReadingPage]
-  refresh: [tab: ReadingTab]
+  resume: [file: ReadingPage, attempt?: 'allowLongScan']
+  refresh: [tab: ReadingTab, action?: 'full' | 'normal']
+  cancelRefresh: [tab: ReadingTab]
+  retry: [tab: ReadingTab]
   encoding: [choice?: TextEncoding]
   expand: [file: DiffPage, range: Expansion]
   toggleWhitespace: [page: DiffPage]
@@ -59,17 +67,27 @@ const page = computed(() => props.group.active?.source)
 const fullPath = computed(() => page.value ? absolutePath({ root: page.value.root ?? props.root, path: page.value.path }) : '')
 const access = computed(() => props.gitAccess(page.value))
 const refreshing = computed(() => !!props.group.active?.refreshing)
+const fullProgress = computed(() => props.group.active?.fullProgress)
 const file = computed(() => page.value?.scope ? undefined : page.value)
 const content = computed(() => file.value?.content)
+const fullStatus = computed(() => fullProgress.value !== undefined ||
+  (!refreshing.value && !!file.value?.refreshError && readsFull(file.value.retryRead)))
+const readingDisk = computed(() => refreshing.value && content.value && !file.value?.version &&
+  (!('bytes' in content.value) || content.value.fullRead))
 const encoding = computed<EncodingControl | undefined>(() => {
   const current = file.value
-  const value = current?.content
-  if (!current || !value || !('bytes' in value)) return
-  const decoded = 'text' in value ? value : undefined
+  const version = diskVersion(current)
+  if (!current || !version) return
+  const content = current.content!
+  const parts = 'window' in content ? content.window.parts : 'hadReplacement' in content ? [content] : []
   return {
     name: current.path.split('/').pop()!,
-    file: decoded,
-    warning: decoded?.hadReplacement ? t('reader.encoding.damaged') : decoded?.suspect ? t('reader.encoding.suspect') : undefined,
+    file: 'encoding' in version ? {
+      encoding: version.encoding, bom: version.bom, manual: version.manual,
+    } : undefined,
+    opensLatest: !('bytes' in content) && current.paused,
+    warning: parts.some(p => p.hadReplacement) ? t('reader.encoding.damaged')
+      : parts.some(p => p.suspect) ? t('reader.encoding.suspect') : undefined,
     busy: refreshing.value,
     select: choice => emit('encoding', choice),
   }
@@ -93,11 +111,11 @@ const refreshError = computed(() => {
   return t('reader.stale', { reason: t(key) })
 })
 const tabBar = useTemplateRef('tabBar')
-const reader = useTemplateRef<InstanceType<typeof SourceView>>('reader')
+const reader = useTemplateRef<InstanceType<typeof SourceView> | InstanceType<typeof SegmentView>>('reader')
 const comparison = useTemplateRef('comparison')
 // The previous reader may still be mounted while the new toolbar is rendering.
 const activeReader = computed(() => {
-  if (content.value && 'text' in content.value && reader.value?.tabId === props.group.active?.id) return reader.value
+  if (content.value && !('error' in content.value) && reader.value?.tabId === props.group.active?.id) return reader.value
 })
 const mode = computed(() => diff.value && comparison.value?.tabId === props.group.active?.id
   ? comparison.value?.mode : activeReader.value?.mode)
@@ -108,6 +126,25 @@ defineExpose({
   },
   comparison: () => comparison.value,
 })
+watchEffect(cleanup => {
+  const tab = props.group.active
+  const view = activeReader.value
+  if (!tab || !view || !('interacting' in view)) return
+  tab.interacting = view.interacting
+  cleanup(() => { tab.interacting = false })
+})
+
+// Crossing the size limit replaces the editor element. Keep keyboard
+// focus only when this pane's editor had it before the swap.
+const body = useTemplateRef('body')
+watch(content, (next, previous) => {
+  if (!next || !previous || ('window' in previous) === ('window' in next)) return
+  if (reader.value?.tabId !== props.group.active?.id || !body.value?.querySelector('.source-editor :focus')) return
+  nextTick(() => {
+    if (document.activeElement === document.body) reader.value?.focus()
+  })
+})
+
 const menu = shallowRef<{ tab: ReadingTab; anchor?: DOMRect }>()
 
 function showMenu(tab: ReadingTab, event: MouseEvent | KeyboardEvent) {
@@ -163,7 +200,7 @@ watch(() => props.group.tabs, tabs => {
       </div>
       <slot name="end" :open="openInOtherPane" />
     </header>
-    <section v-if="page" :key="group.active!.id" class="pane-content"
+    <section v-if="page" :key="group.active!.id" ref="body" class="pane-content"
              @pointerdown="emit('activate')" @focusin="emit('activate')">
       <div v-if="file?.version" class="source-version">
         <span class="diff-scope">{{ versionLabel(file.version, t) }}</span>
@@ -178,19 +215,38 @@ watch(() => props.group.tabs, tabs => {
                  @expand="range => emit('expand', diff!, range)" />
       <UnsupportedView v-else-if="content && 'error' in content" :location="{ root: page.root ?? root, path: page.path }"
                        :file="content" :target="target" :wide :encoding />
-      <component v-else-if="file && content && views" :is="views.SourceView" ref="reader"
+      <component v-else-if="file && content && 'window' in content && views" :is="views.SegmentView" ref="reader"
+                 :tab-id="group.active!.id" :location="{ root: file.root ?? root, path: file.path }"
+                 :source="file" :file="content" :target :hide-status="refreshing || fullStatus || file.refreshError === 'scanLimitExceeded'"
+                 @refresh="emit('refresh', group.active!)"
+                 @jump="(before, after) => emit('jump', before, after)" />
+      <component v-else-if="file && content && 'text' in content && views" :is="views.SourceView" ref="reader"
                  :tab-id="group.active!.id" :full-path="fullPath" :source="file" :file="content" :target="target"
                  @jump="(before, after) => emit('jump', before, after)" />
       <ReaderLoading v-else-if="loading || page.content" :failed="!!page.content && views === null" />
+      <ScanNotice v-else-if="group.active?.loadError === 'reader.segment.scan.open'" class="m-auto"
+                  :message="group.active.loadError" @proceed="emit('resume', page, 'allowLongScan')"
+                  @cancel="group.active!.loadError = 'reader.segment.stopped'" />
       <div v-else class="folder-error m-auto justify-center text-center">
         <span v-if="group.active?.loadError" role="alert">{{ t(group.active.loadError) }}</span>
         <button @click="emit('resume', page)">
           {{ t(session.state === 'expired' ? 'auth.signInAgain' : 'common.retry') }}
         </button>
       </div>
-      <div v-if="page.content && refreshError" class="refresh-status" role="status">
+      <FullReadStatus v-if="file && fullStatus"
+                      :progress="fullProgress" :error="file.refreshError" @cancel="emit('cancelRefresh', group.active!)"
+                      @retry="emit('retry', group.active!)" @segments="emit('refresh', group.active!, 'normal')"
+                      @close="setReadError(file)" />
+      <div v-else-if="readingDisk" class="reading-status notice-card" role="status">
+        <LoaderCircle class="animate-spin" :size="16" />
+        <span>{{ t('reader.segment.open') }}</span>
+        <button class="retry" @click="emit('cancelRefresh', group.active!)">{{ t('common.cancel') }}</button>
+      </div>
+      <ScanNotice v-else-if="file?.refreshError === 'scanLimitExceeded'" message="reader.segment.scan.open" class="scan"
+                  @proceed="emit('retry', group.active!)" @cancel="setReadError(file)" />
+      <div v-else-if="page.content && refreshError" class="refresh-status" role="status">
         <span>{{ refreshError }}</span>
-        <button v-if="page.refreshError !== 'gone'" class="retry" :disabled="refreshing" @click="emit('refresh', group.active!)">
+        <button v-if="page.refreshError !== 'gone'" class="retry" :disabled="refreshing" @click="emit('retry', group.active!)">
           {{ t(diff?.refreshError === 'originalUnavailable' ? 'common.refresh' : 'common.retry') }}
         </button>
       </div>
@@ -199,7 +255,8 @@ watch(() => props.group.tabs, tabs => {
 
       <Teleport v-if="current && tools" :to="tools">
         <ReaderBar :root="root" :actual-folder="actualFolder" :source="page" :wide="wide" :position="activeReader?.cursor" :mode="mode" :encoding
-                   :access="access" :refreshing="refreshing" :refreshed="refreshed"
+                   :access="access" :refreshing="refreshing" :refreshed="refreshed" :full-progress
+                   @read-full="emit('refresh', group.active!, 'full')" @cancel-full="emit('cancelRefresh', group.active!)"
                    @refresh="emit('refresh', group.active!)" @toggle-pause="page.paused = !page.paused"
                    @locate="emit('locate', $event)" @open="emit('open', diff!, $event)"
                    @split="openInOtherPane(group.active!)">
@@ -210,12 +267,15 @@ watch(() => props.group.tabs, tabs => {
           <template v-else-if="activeReader" #default="{ filename }">
             <TextTools :wide="wide" :reader="activeReader" :name="filename" :encoding />
           </template>
-          <template v-if="activeReader" #info>
+          <template v-if="activeReader" #info="{ close }">
             <template v-if="!encoding">
               <dt>{{ t('reader.info.encoding') }}</dt><dd>{{ activeReader.encoding }}</dd>
             </template>
-            <dt>{{ t('reader.info.lineEnding') }}</dt><dd>{{ activeReader.lineEnding || t('reader.info.noLineEnding') }}</dd>
-            <dt>{{ t('reader.info.lineCount') }}</dt><dd>{{ activeReader.lineCount }}</dd>
+            <SegmentInfo v-if="'segment' in activeReader" :reader="activeReader" @close="close" />
+            <template v-else>
+              <dt>{{ t('reader.info.lineEnding') }}</dt><dd>{{ activeReader.lineEnding || t('reader.info.noLineEnding') }}</dd>
+              <dt>{{ t('reader.info.lineCount') }}</dt><dd>{{ activeReader.lineCount }}</dd>
+            </template>
           </template>
         </ReaderBar>
       </Teleport>
@@ -270,7 +330,20 @@ watch(() => props.group.tabs, tabs => {
   color: var(--warning);
 }
 
+.scan, .reading-status {
+  position: absolute;
+  bottom: 12px;
+  inset-inline: 12px;
+  margin: auto;
+}
+.reading-status {
+  width: fit-content;
+  animation: appear .15s step-end;
+}
+@keyframes appear { from { visibility: hidden; } }
+
 .pane-content {
+  position: relative;
   flex: 1;
   min-height: 0;
   display: flex;

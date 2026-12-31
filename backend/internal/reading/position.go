@@ -82,10 +82,7 @@ func (idx *lineIndex) jump(ctx context.Context, file *files.RegularFile, enc tex
 		n := min(segmentSize, len(data))
 		n -= enc.splitCRLF(data, n)
 		text, used := enc.decodePrefix(data[:n], off, size-off <= segmentSize)
-		next, found, err := start.find(target, text, off+int64(used) == size)
-		if err != nil {
-			return byteWindow{}, textPosition{}, err
-		}
+		next, found := start.find(target, text, off+int64(used) == size)
 		if found {
 			return byteWindow{start: off, data: data[:used], startsMidLine: start.Column != 1}, start, nil
 		}
@@ -173,8 +170,9 @@ func (req locateRequest) relativeLine(ctx context.Context, file *files.RegularFi
 }
 
 // Columns count Unicode code points. At a segment cut prefer the next
-// segment so the character under the caret is visible.
-func (p textPosition) find(target textPosition, text string, eof bool) (next textPosition, found bool, err error) {
+// segment so the character under the caret is visible. Return the nearest
+// window for stale coordinates. The caller decides whether to clamp.
+func (p textPosition) find(target textPosition, text string, eof bool) (next textPosition, found bool) {
 	for {
 		row, rest, newline := strings.Cut(text, "\n")
 		if newline {
@@ -183,12 +181,9 @@ func (p textPosition) find(target textPosition, text string, eof bool) (next tex
 		if p.Line == target.Line || !newline {
 			p.Column += int64(utf8.RuneCountInString(row))
 			if !newline && !eof && (p.Line < target.Line || p.Column <= target.Column) {
-				return p, false, nil
+				return p, false
 			}
-			if p.Line == target.Line && target.Column <= p.Column {
-				return textPosition{}, true, nil
-			}
-			return textPosition{}, false, errOutOfRange
+			return textPosition{}, true
 		}
 		p.Line++
 		p.Column = 1

@@ -55,7 +55,7 @@ function toggle(event: MouseEvent) {
         </div>
         <BusyButton v-if="toast.data.retry" class="retry" :busy="toast.status === 'loading'"
                     @click="retry(toast.id, toast.data.retry)">
-          {{ t('common.retry') }}
+          {{ t(toast.data.retryLabel ?? 'common.retry') }}
         </BusyButton>
         <button v-if="open.length > 1 && toast.id === open[0]?.id" class="count"
                 :aria-label="t('notices.toggle', { count: open.length })"

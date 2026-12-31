@@ -23,7 +23,7 @@ function select(encoding?: TextEncoding) {
       <button v-if="fromInfo" class="toolbar-button back" :aria-label="t('common.back')" @click="emit('back')">
         <ArrowLeft :size="19" />
       </button>
-      <component :is="popover ? 'h2' : DialogTitle">{{ t('reader.encoding.reopen') }}</component>
+      <component :is="popover ? 'h2' : DialogTitle">{{ t(control.opensLatest ? 'reader.encoding.latest' : 'reader.encoding.reopen') }}</component>
       <button class="toolbar-button" :aria-label="t('common.close')" @click="emit('close')"><X :size="19" /></button>
     </header>
     <p class="filename"><FileText :size="15" /><bdi>{{ displayPath(control.name) }}</bdi></p>
