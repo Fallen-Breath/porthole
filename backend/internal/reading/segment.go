@@ -59,7 +59,7 @@ func (e textEncoding) checkBoundary(offset, size int64) error {
 
 func (w byteWindow) segment(file *files.RegularFile, signature textEncoding) *segment {
 	return &segment{
-		fileMetadata: fileMetadata{file.Size(), file.ModifiedMillis()},
+		fileMetadata: metadataOf(file),
 		Start:        w.start, End: w.start + int64(len(w.data)),
 		Signature:     signature,
 		StartsMidLine: w.startsMidLine,

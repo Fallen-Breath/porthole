@@ -1,7 +1,7 @@
 import { computed, ref, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
 
-import { checkDiskFile } from '../api/download'
+import { checkDownload } from '../api/download'
 import { onLoginDismissed, session } from '../auth/session'
 import type { Location } from './directory'
 
@@ -30,7 +30,7 @@ export function useDownload(location: Location, onDownload?: () => void) {
     onCleanup(() => controller.abort())
     const { signal } = controller
     try {
-      const result = await checkDiskFile(location, signal)
+      const result = await checkDownload(location, signal)
       if (signal.aborted) return
       if (result === 'unauthenticated') return session.expire()
       downloading.value = false

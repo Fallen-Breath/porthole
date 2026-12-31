@@ -14,12 +14,12 @@ import (
 	"github.com/Fallen-Breath/porthole/backend/internal/reading"
 )
 
-func request(handler http.HandlerFunc, root, path, version string) *httptest.ResponseRecorder {
+func request(handler http.HandlerFunc, root, path, knownState string) *httptest.ResponseRecorder {
 	query := url.Values{"root": {root}, "path": {path}}
-	r := httptest.NewRequest("GET", "/?"+query.Encode(), nil)
-	if version != "" {
-		r.Header.Set("If-None-Match", version)
+	if knownState != "" {
+		query.Set("knownFileState", knownState)
 	}
+	r := httptest.NewRequest("GET", "/?"+query.Encode(), nil)
 	w := httptest.NewRecorder()
 	handler(w, r)
 	return w

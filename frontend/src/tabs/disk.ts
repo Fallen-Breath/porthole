@@ -1,5 +1,5 @@
 import {
-  decodeFile, readFile, type FileContent, type ReadProgress, type TextEncoding, type UnsupportedFile,
+  decodeFile, readFile, type FileContent, type FileObservation, type ReadProgress, type TextEncoding, type UnsupportedFile,
 } from '../api/file'
 import { openingSample, type SegmentError } from '../api/segment'
 import type { Location } from '../files/directory'
@@ -13,7 +13,7 @@ export type TabPosition = (tab: ReadingTab) => ViewPosition | undefined
 
 export function diskContent(file?: Source) {
   const content = file?.content
-  return content && ('etag' in content || 'window' in content) ? content : undefined
+  return content && ('fileId' in content || 'window' in content) ? content : undefined
 }
 
 type DiskContent = NonNullable<ReturnType<typeof diskContent>>
@@ -22,7 +22,24 @@ type DiskInfo = FileContent | UnsupportedFile | TextWindow['info']
 
 export function diskInfo(file?: Source): DiskInfo | undefined {
   const info = fileInfo(file)
-  return info && 'etag' in info ? info : undefined
+  return info && 'fileId' in info ? info : undefined
+}
+
+function reusableState(content: DiskContent) {
+  if (!('window' in content)) return content.fileState
+  // The opening sample determined both the encoding and the reading mode.
+  // A later segment or line lookup can observe a change without replacing the page.
+  const { info, parts } = content.window
+  const state = info.fileState
+  return content.openedState === state && parts.every(part => part.fileState === state) ? state : null
+}
+
+export function diskChanged(content: DiskContent, current: FileObservation) {
+  // A length change during a whole-file read leaves no comparable state.
+  if (!('window' in content) && content.fileState === null) {
+    return content.fileId !== current.fileId || content.size !== current.size
+  }
+  return reusableState(content) !== current.fileState
 }
 
 export function setReadError(file: Source, error?: Source['refreshError'], action?: DiskAction) {
@@ -31,7 +48,8 @@ export function setReadError(file: Source, error?: Source['refreshError'], actio
   if (error === 'tooLarge' || error === 'notFound') file.changed = true
 }
 
-function manualEncoding(info: DiskInfo) {
+function manualEncoding(content: DiskContent) {
+  const info = 'window' in content ? content.window.info : content
   if ('manual' in info && info.manual) return info.encoding
 }
 
@@ -40,16 +58,16 @@ function manualEncoding(info: DiskInfo) {
 export async function readDisk(
   location: Location, signal: AbortSignal, getEncoding: () => TextEncoding | undefined,
   position: () => ReadingTarget['position'],
-  options: { cached?: DiskInfo; allowLongScan?: boolean; progress?: ReadProgress } = {},
-): Promise<DiskContent | SegmentError | 'changed' | 'tooLarge' | 'notModified'> {
+  options: { cached?: DiskContent; allowLongScan?: boolean; progress?: ReadProgress } = {},
+): Promise<DiskContent | SegmentError | 'changed' | 'tooLarge' | 'unchanged'> {
   const { cached, allowLongScan = false, progress } = options
   const boundary = getEncoding()
   const reusable = cached && (manualEncoding(cached) === boundary || 'bytes' in cached)
   const result = await readFile(location, signal, progress ? { full: true, progress }
-    : { encoding: boundary, etag: reusable ? cached.etag : undefined })
+    : { encoding: boundary, knownFileState: reusable ? reusableState(cached) : undefined })
   signal.throwIfAborted()
   const choice = getEncoding()
-  if (result === 'notModified' && cached && manualEncoding(cached) !== choice) {
+  if (result === 'unchanged' && cached && manualEncoding(cached) !== choice) {
     if ('bytes' in cached) return decodeFile(cached, choice)
     return readDisk(location, signal, getEncoding, position, { allowLongScan })
   }

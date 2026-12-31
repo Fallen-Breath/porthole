@@ -1,7 +1,6 @@
 import type { DirectoryRequest } from './directory'
 
-// The download endpoint checks the same file as the reader without reading its bytes.
-export async function checkDiskFile({ root, path }: Required<DirectoryRequest>, signal: AbortSignal) {
+export async function checkDownload({ root, path }: Required<DirectoryRequest>, signal: AbortSignal) {
   const url = `/api/download?root=${encodeURIComponent(root)}&path=${encodeURIComponent(path)}`
   try {
     const result = await fetch(url, { method: 'HEAD', signal, cache: 'no-store', redirect: 'manual' })
@@ -10,7 +9,7 @@ export async function checkDiskFile({ root, path }: Required<DirectoryRequest>, 
     if (result.status === 404) return 'notFound'
     if (result.status === 400 || result.status === 409) return 'invalidPath'
     if (!result.ok || !result.headers.get('Content-Disposition')?.startsWith('attachment')) return 'unavailable'
-    return { url, etag: result.headers.get('ETag') }
+    return { url }
   } catch {
     signal.throwIfAborted()
     return 'connection'

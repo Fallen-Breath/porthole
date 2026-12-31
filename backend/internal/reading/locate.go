@@ -60,16 +60,17 @@ func (req locateRequest) locate(ctx context.Context, rd *reader) (locateResult, 
 	if req.Mode == "lineStart" || req.Mode == "nextLine" {
 		result, err = req.relativeLine(ctx, file)
 	} else {
-		result, err = req.indexed(ctx, rd, file, indexKey{file.WeakETag(), req.Encoding})
+		result, err = req.indexed(ctx, rd, file, indexKey{file.State(), req.Encoding})
 	}
 	if result.Segment == nil && err == nil {
-		result.File = &fileMetadata{file.Size(), file.ModifiedMillis()}
+		info := metadataOf(file)
+		result.File = &info
 	}
 	return result, err
 }
 
 func (req locateRequest) indexed(ctx context.Context, rd *reader, file *files.RegularFile, key indexKey) (locateResult, error) {
-	tag, enc := key.tag, key.encoding
+	enc := key.encoding
 	idx, generation := rd.indexes.get(key)
 	if len(idx.marks) > 0 {
 		// An index may have been built by another reader. A stale sample
@@ -79,7 +80,7 @@ func (req locateRequest) indexed(ctx context.Context, rd *reader, file *files.Re
 			return locateResult{}, err
 		}
 		if files.ContentDigest(head) != idx.head {
-			generation = rd.indexes.discard(tag)
+			generation = rd.indexes.discard(key.fileState)
 			idx = lineIndex{}
 		}
 	}

@@ -14,8 +14,8 @@ const (
 )
 
 type indexKey struct {
-	tag      string
-	encoding textEncoding
+	fileState string
+	encoding  textEncoding
 }
 
 type cachedIndex struct {
@@ -99,14 +99,14 @@ func (c *indexCache) remove(el *list.Element) {
 	c.weight -= entry.weight()
 }
 
-func (c *indexCache) discard(tag string) uint64 {
+func (c *indexCache) discard(fileState string) uint64 {
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	// A concurrent scan may have read the stale bytes even on a cache
 	// miss. Skip publishing overlapping scans without tracking each one.
 	c.generation++
 	for key, el := range c.entries {
-		if key.tag == tag {
+		if key.fileState == fileState {
 			c.remove(el)
 		}
 	}

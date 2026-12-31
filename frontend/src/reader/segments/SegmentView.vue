@@ -287,7 +287,7 @@ function jumpFromEdge(mode: 'lineStart' | 'nextLine') {
     }
     const part = result.segment!
     // At EOF the returned line break belongs to the preceding line.
-    const line = window.start && part.size === window.info.size && part.modified === window.info.modified
+    const line = window.start && part.fileState === window.info.fileState
       ? window.start.line + (next ? window.source.doc.lines : 0) : undefined
     const start = line ? (result.atEnd ? { line: line - 1 } : { line, column: 1 }) : undefined
     const opened = openWindow(part, manual, { start, from: window, previous: result.previous })

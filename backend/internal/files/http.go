@@ -80,7 +80,6 @@ func Download(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("Content-Type", "application/octet-stream")
 	w.Header().Set("Content-Disposition", "attachment; filename*=UTF-8''"+name)
 	w.Header().Set("Content-Length", strconv.FormatInt(file.metadata.size, 10))
-	w.Header().Set("ETag", file.WeakETag())
 	if r.Method == http.MethodHead {
 		return
 	}

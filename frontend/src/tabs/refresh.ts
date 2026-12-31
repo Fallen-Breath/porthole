@@ -1,6 +1,6 @@
 import { computed, onScopeDispose, watch, type Ref } from 'vue'
 
-import { checkDiskFile } from '../api/download'
+import { readFileState } from '../api/file'
 import { readBlob, readDiff, readIndex } from '../api/git'
 import { lastStatus, onLoginDismissed, session } from '../auth/session'
 import { foreground, reportConnectionFailure } from '../connection'
@@ -14,7 +14,7 @@ import {
   type ReadingPage, type Source,
 } from '../reader/reader'
 import { waitForIdle, watchTarget } from '../updates'
-import { diskInfo, readDisk, setReadError, type TabPosition } from './disk'
+import { diskChanged, diskContent, readDisk, setReadError, type TabPosition } from './disk'
 import type { useReadingPanes } from './panes'
 import { tabKey, type ReadingTab } from './tabs'
 
@@ -43,11 +43,11 @@ function watchFile(
       // Revalidate on subscribe and reconnect. A write notification can be
       // the only evidence of an equal-length edit within one timestamp tick.
       if (event.type === 'changed') file.changed = true
-      const content = diskInfo(file)
+      const content = diskContent(file)
       let superseded = false
       const stop = watch(busy, () => { superseded = true }, { once: true })
       const result = await (file.paused
-        ? checkDiskFile(target, signal)
+        ? readFileState(target, signal)
         : readDisk(target, signal, () => encodingFor(target), position, { cached: file.changed ? undefined : content })).finally(stop)
       if (signal.aborted) return
       if (result === 'unauthenticated') return session.expire()
@@ -59,9 +59,9 @@ function watchFile(
         await new Promise(resolve => setTimeout(resolve, 2000))
         continue
       }
-      if (typeof result === 'object' && 'url' in result) {
-        if (content && result.etag !== content.etag) file.changed = true
-        // A successful HEAD resolves a missing path but cannot prove
+      if (typeof result === 'object' && 'current' in result) {
+        if (content && diskChanged(content, result.current)) file.changed = true
+        // A successful check resolves a missing path but cannot prove
         // a previously rejected version can now be read in full.
         const ordinary = !file.retryRead || file.retryRead === 'normal'
         if (file.refreshError === 'notFound' ||
@@ -192,7 +192,7 @@ export function useTabRefresh(
   const notices = useNotices()
 
   function applyFileRefresh(file: Source, result: DiskResult, action?: DiskAction) {
-    if (result === 'notModified') return setReadError(file)
+    if (result === 'unchanged') return setReadError(file)
     if (typeof result === 'string') return setReadError(file, result, action)
     const previous = file.content
     // Keep the readable version if its replacement cannot be displayed.

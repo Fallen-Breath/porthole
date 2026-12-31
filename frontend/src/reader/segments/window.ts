@@ -1,4 +1,4 @@
-import type { FileContent, FileMetadata } from '../../api/file'
+import type { FileContent, FileObservation } from '../../api/file'
 import type { FileSegment, LocateResult, TextPosition } from '../../api/segment'
 import { columnOffset, sourceDocument } from '../editor'
 
@@ -23,11 +23,12 @@ type Range = { from: number; to: number }
 
 export interface SegmentedFile {
   window: TextWindow
+  openedState: string
   shebang: string
 }
 
 export interface TextWindow {
-  info: Pick<FileContent, 'size' | 'modified' | 'encoding' | 'manual' | 'bom' | 'etag'>
+  info: FileObservation & Pick<FileContent, 'encoding' | 'manual' | 'bom'>
   parts: Piece[]
   source: ReturnType<typeof sourceDocument>
   // Relative to the first segment of a jump. A slow lookup may finish
@@ -77,10 +78,9 @@ export function longLineEdges(window: TextWindow) {
   return { above, below }
 }
 
-// A later read can observe an append. Keep the loaded text, but don't
-// use a previous EOF or a cached GET validator for the new extent.
-function updatedInfo({ info }: TextWindow, { size, modified }: FileMetadata) {
-  return size === info.size && modified === info.modified ? info : { ...info, size, modified, etag: null }
+// The latest observation determines whether earlier EOF and line counts still apply.
+function updatedInfo({ info }: TextWindow, { fileId, fileState, size, modified }: FileObservation) {
+  return fileState === info.fileState ? info : { ...info, fileId, fileState, size, modified }
 }
 
 function createWindow(
@@ -98,11 +98,11 @@ function createWindow(
 }
 
 export function openWindow(part: FileSegment, manual: boolean, context: {
-  start?: Origin; previous?: FileSegment; following?: FileSegment[]; from?: TextWindow; etag?: string | null
+  start?: Origin; previous?: FileSegment; following?: FileSegment[]; from?: TextWindow
 } = {}) {
-  const { previous, following = [], from, etag = null } = context
-  const { size, modified, encoding, bom } = following.at(-1) ?? part
-  const info = from ? updatedInfo(from, part) : { size, modified, encoding, bom, manual, etag }
+  const { previous, following = [], from } = context
+  const { fileId, fileState, size, modified, encoding, bom } = following.at(-1) ?? part
+  const info = { fileId, fileState, size, modified, encoding, bom, manual }
   let { start } = context
   const parts = [piece(part), ...following.map(piece)]
   if (previous) {
@@ -110,7 +110,7 @@ export function openWindow(part: FileSegment, manual: boolean, context: {
     parts.unshift(prefix)
     if (start) start = beforeStart(prefix, start)
   }
-  return createWindow(parts, info, 0, start, info === from?.info ? from.total : undefined)
+  return createWindow(parts, info, 0, start, fileState === from?.info.fileState ? from.total : undefined)
 }
 
 function beforeStart(part: Piece, start: Origin): Origin | undefined {

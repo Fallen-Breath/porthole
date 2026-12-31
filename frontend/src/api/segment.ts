@@ -1,6 +1,6 @@
 import { fileErrors, type DirectoryRequest } from './directory.ts'
 import { decodeText, guessEncoding, isTextEncoding, type DecodedText, type TextEncoding } from './encoding.ts'
-import { contentMetadata, type FileHead, type FileMetadata, type UnsupportedFile } from './file.ts'
+import { contentMetadata, validMetadata, type FileHead, type FileObservation, type UnsupportedFile } from './file.ts'
 
 export type { TextEncoding } from './encoding.ts'
 
@@ -13,7 +13,7 @@ export type SegmentRequest = Required<DirectoryRequest> & {
   | { mode: 'end' }
 )
 
-export interface SegmentMetadata extends FileMetadata {
+export interface SegmentMetadata extends FileObservation {
   // Half-open range in the original file, including any BOM or CRLF.
   start: number
   end: number
@@ -38,7 +38,7 @@ export type LocateRequest = Required<DirectoryRequest> & { encoding: TextEncodin
 )
 
 export interface LocateResult<T = FileSegment> {
-  file?: FileMetadata // Position-only response
+  file?: FileObservation // Position-only response
   start?: TextPosition // Start of the requested or returned segment.
   segment?: T
   previous?: T // Context immediately before the nextLine target.
@@ -59,7 +59,7 @@ export type SegmentError = ReadFailure['error'] | 'unauthenticated' | 'unavailab
 
 function matchesRequest(part: SegmentMetadata, request?: SegmentRequest | LocateRequest) {
   const { start, end, size } = part
-  if (!Number.isSafeInteger(size) || size < 0 || !Number.isInteger(part.modified) ||
+  if (!validMetadata(part) || part.fileState === null ||
     typeof part.startsMidLine !== 'boolean' || (part.signature !== undefined && !isTextEncoding(part.signature)) ||
     !Number.isSafeInteger(start) || !Number.isSafeInteger(end) ||
     start < 0 || end > size || (size ? start >= end : start !== end)) return false
@@ -98,19 +98,19 @@ export function readSegment(request: SegmentRequest, signal: AbortSignal) {
 }
 
 export interface OpeningSample {
-  etag: string | null
+  openedState: string
   encoding: TextEncoding
   first?: FileSegment
 }
 
 export function openingSample(
-  { head: part, bytes, etag }: FileHead, boundary: TextEncoding, choice?: TextEncoding,
+  { head: part, bytes }: FileHead, boundary: TextEncoding, choice?: TextEncoding,
 ): OpeningSample | UnsupportedFile | 'unavailable' {
   if (!matchesRequest(part) || bytes.length !== part.end) return 'unavailable'
   const encoding = choice ?? guessEncoding(bytes, false)
-  if (!encoding) return { error: 'binary', etag, size: part.size, modified: part.modified }
+  if (!encoding) return { error: 'binary', fileId: part.fileId, fileState: part.fileState, size: part.size, modified: part.modified }
   // The server aligned the cut before we knew the actual encoding.
-  return { encoding, etag, first: encoding === boundary ? decodeSegment(part, bytes, encoding) : undefined }
+  return { encoding, openedState: part.fileState, first: encoding === boundary ? decodeSegment(part, bytes, encoding) : undefined }
 }
 
 function validStart(start?: TextPosition): start is TextPosition {
@@ -122,8 +122,7 @@ export function locate(request: LocateRequest, signal: AbortSignal) {
   return read<LocateResult>('locate', request, signal, async response => {
     if (response.headers.get('Content-Type')?.startsWith('application/json')) {
       const result: LocateResult = await response.json()
-      if (!result?.file || !Number.isSafeInteger(result.file.size) || result.file.size < 0 ||
-        !Number.isInteger(result.file.modified)) return
+      if (!result?.file || !validMetadata(result.file) || result.file.fileState === null) return
       if (request.mode === 'count' && Number.isSafeInteger(result.lines) && result.lines! > 0) return result
       if (request.mode === 'start' && validStart(result.start)) return result
       if (request.mode === 'nextLine' && result.lastLine) return result

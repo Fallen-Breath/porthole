@@ -1,6 +1,7 @@
 package files_test
 
 import (
+	"encoding/json/v2"
 	"mime"
 	"net/http"
 	"net/http/httptest"
@@ -18,35 +19,48 @@ import (
 func TestReopenSource(t *testing.T) {
 	root := t.TempDir()
 	path := root + "/source"
-	read := func(previousTag, want string) string {
+	mux := http.NewServeMux()
+	reading.Register(mux)
+	type metadata struct {
+		FileID    string `json:"fileId"`
+		FileState string `json:"fileState"`
+	}
+	read := func(previousState, want string) string {
 		t.Helper()
-		w := request(reading.ReadFile, root, "source", previousTag)
-		tag := w.Result().Header.Get("ETag")
-		if w.Code != http.StatusOK || w.Body.String() != want || tag == "" || tag == previousTag {
-			t.Fatalf("got HTTP %d, body=%q, ETag=%q, want %q with a tag different from %q", w.Code, w.Body, tag, want, previousTag)
+		w := request(reading.ReadFile, root, "source", previousState)
+		var info metadata
+		if err := json.Unmarshal([]byte(w.Header().Get("X-Porthole-Metadata")), &info); err != nil {
+			t.Fatal(err)
+		}
+		if w.Code != http.StatusOK || w.Body.String() != want || info.FileID == "" || info.FileState == "" || info.FileState == previousState {
+			t.Fatalf("got HTTP %d, body=%q, info=%+v, want %q with a state different from %q", w.Code, w.Body, info, want, previousState)
 		}
 
-		// Paused tabs compare this HEAD tag to the reader's ETag to detect changes without fetching the body.
-		req := httptest.NewRequest(http.MethodHead, "/api/download?path=source&root="+url.QueryEscape(root), nil)
+		// Paused tabs check the same state without fetching the file contents.
+		req := httptest.NewRequest(http.MethodGet, "/api/file/state?path=source&root="+url.QueryEscape(root), nil)
 		probe := httptest.NewRecorder()
-		files.Download(probe, req)
-		if got := probe.Result().Header.Get("ETag"); probe.Code != http.StatusOK || got != tag {
-			t.Fatalf("HEAD /api/download returned HTTP %d, ETag=%q, want the reader's ETag %q", probe.Code, got, tag)
+		mux.ServeHTTP(probe, req)
+		var got metadata
+		if err := json.Unmarshal(probe.Body.Bytes(), &got); err != nil || probe.Code != http.StatusOK || got != info {
+			t.Fatalf("state check returned HTTP %d, body=%q, want %+v", probe.Code, probe.Body, info)
 		}
-		return tag
+		return info.FileState
 	}
 
 	writeFile(t, path, "first")
-	tag := read("", "first")
-	w := request(reading.ReadFile, root, "source", tag)
-	if w.Code != http.StatusNotModified || w.Body.Len() != 0 {
+	state := read("", "first")
+	w := request(reading.ReadFile, root, "source", state)
+	var result struct {
+		Unchanged bool `json:"unchanged"`
+	}
+	if err := json.Unmarshal(w.Body.Bytes(), &result); err != nil || w.Code != http.StatusOK || !result.Unchanged {
 		t.Fatalf("unchanged source returned HTTP %d, body=%q", w.Code, w.Body)
 	}
 
 	writeFile(t, path, "one")
-	read(tag, "one")
+	read(state, "one")
 
-	// An unconditional refresh must see an equal-length edit even if the weak ETag matches.
+	// An unconditional refresh must see an equal-length edit even if the file state matches.
 	info, err := os.Stat(path)
 	if err != nil {
 		t.Fatal(err)
@@ -55,21 +69,21 @@ func TestReopenSource(t *testing.T) {
 	if err := os.Chtimes(path, time.Time{}, info.ModTime()); err != nil {
 		t.Fatal(err)
 	}
-	tag = read("", "two")
+	state = read("", "two")
 
 	writeFile(t, root+"/new", "six")
 	if err := os.Rename(root+"/new", path); err != nil {
 		t.Fatal(err)
 	}
-	tag = read(tag, "six")
+	state = read(state, "six")
 	if err := os.Remove(path); err != nil {
 		t.Fatal(err)
 	}
-	checkFailure(t, request(reading.ReadFile, root, "source", tag), "notFound")
+	checkFailure(t, request(reading.ReadFile, root, "source", state), "notFound")
 	if err := os.Mkdir(path, 0700); err != nil {
 		t.Fatal(err)
 	}
-	if w := request(reading.ReadFile, root, "source", tag); w.Code < 400 {
+	if w := request(reading.ReadFile, root, "source", state); w.Code < 400 {
 		t.Fatalf("source replaced with a directory returned HTTP %d", w.Code)
 	}
 }

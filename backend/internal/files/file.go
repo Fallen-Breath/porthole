@@ -77,11 +77,17 @@ func (f *RegularFile) ModifiedMillis() int64 {
 	return time.Unix(f.metadata.modified.Unix()).UnixMilli()
 }
 
-// Equal-length edits within one filesystem timestamp tick can share this tag.
-func (f *RegularFile) WeakETag() string {
+func (f *RegularFile) ID() string {
+	id := f.metadata.id
+	return fmt.Sprintf("%x-%x", id.device, id.inode)
+}
+
+// State describes the file at open. Equal-length edits within one
+// filesystem timestamp tick can have the same state.
+func (f *RegularFile) State() string {
 	hash := sha256.New()
 	fmt.Fprint(hash, f.Name(), "\x00", f.metadata)
-	return fmt.Sprintf(`W/"%x"`, hash.Sum(nil))
+	return fmt.Sprintf("%x", hash.Sum(nil))
 }
 
 func (f *RegularFile) CheckMetadata() error {

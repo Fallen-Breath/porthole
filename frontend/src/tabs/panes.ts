@@ -14,7 +14,7 @@ import {
   fileError, ignoreWhitespace, tabLabel, type DiffBookmark, type DiffPage, type DiffTarget, type Expansion,
   type ReadingPage, type ReadingTarget, type Source, type SourceVersion,
 } from '../reader/reader'
-import { diskContent, diskInfo, readDisk, setReadError, type TabPosition } from './disk'
+import { diskContent, readDisk, setReadError, type TabPosition } from './disk'
 import { tabKey, useTabGroups, type CloseTabs, type ReadingTab, type SavedTab, type TabGroup } from './tabs'
 
 export const tabLimit = preference('porthole.reader.tabLimit', saved => {
@@ -366,7 +366,7 @@ export function useReadingPanes(
         const tab = group.find(key)
         const previous = tab && !tab.source.scope ? tab.source : undefined
         if (tab && from === 'resume') tab.loadError = undefined
-        const cached = diskInfo(previous)
+        const cached = diskContent(previous)
         const reuse = (from === 'files' || from === 'recent') && !previous?.changed
         const accessPath = { root: request.root ?? root, path }
         const location = from === 'conflict' || from === 'diff' ? request.location : accessPath
@@ -391,13 +391,13 @@ export function useReadingPanes(
           return
         }
         const destination = group.find(key)?.source
-        const content = result === 'notModified' ? diskContent(previous)! : result
+        const content = result === 'unchanged' ? cached! : result
         if (typeof content !== 'string') {
           if (from === 'navigation' && request.encoding && !('error' in content)) rememberEncoding(accessPath, request.encoding)
           if (from === 'resume') return group.restore({ root: request.root, path, content })
           const position = 'error' in content || destination?.scope ? undefined : destination?.position
           group.show({
-            content: result === 'notModified' && destination !== previous ? copyContent(content) : content,
+            content: result === 'unchanged' && destination !== previous ? copyContent(content) : content,
             root: request.root, path, item: request.item, position,
           })
           request.opened(target.value.group === group)

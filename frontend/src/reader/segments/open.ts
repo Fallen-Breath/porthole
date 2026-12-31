@@ -46,19 +46,19 @@ export async function openSegments(
   location: Location, sample: OpeningSample, manual: boolean, position: () => ReadingTarget['position'],
   signal: AbortSignal, allowLongScan: boolean,
 ): Promise<SegmentedFile | SegmentError> {
-  const { first, encoding, etag } = sample
+  const { first, encoding, openedState } = sample
   let target = destination(position(), encoding)
   const request = { ...location, encoding }
-  let window = first && (!('offset' in target) || target.offset < first.end) ? openWindow(first, manual, { etag }) : undefined
+  let window = first && (!('offset' in target) || target.offset < first.end) ? openWindow(first, manual) : undefined
   while (!window || destinationOffset(window, target) === undefined) {
     if ('offset' in target) {
       const part = await readAt(location, encoding, target.offset, signal, allowLongScan)
       if (typeof part === 'string') return part
-      window = openWindow(part, manual, { etag })
+      window = openWindow(part, manual)
     } else {
       const result = await locate({ ...request, mode: 'line', line: target.line, column: target.column }, signal)
       if (typeof result === 'string') return result
-      window = openWindow(result.segment!, manual, { start: result.start, etag })
+      window = openWindow(result.segment!, manual, { start: result.start })
     }
     // Only a live viewport can move during the read. If the user has
     // left this window, fetch the new location before replacing the text.
@@ -76,7 +76,7 @@ export async function openSegments(
   }
   const part = firstPart(window)
   const head = part.start === 0 ? part : first
-  return shallowReactive({ window, shebang: head ? shebang(head.text) : '' })
+  return shallowReactive({ window, openedState, shebang: head ? shebang(head.text) : '' })
 }
 
 // A directory match can straddle the cut. Stop at the original line end
@@ -100,5 +100,5 @@ async function completeMatch(
     part = next
   }
   if (!rest.length) return window
-  return openWindow(firstPart(window), !!window.source.manualEncoding, { start: window.start, following: rest, etag: window.info.etag })
+  return openWindow(firstPart(window), !!window.source.manualEncoding, { start: window.start, following: rest })
 }
