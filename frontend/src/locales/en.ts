@@ -633,6 +633,7 @@ export default {
       approximate: '≈{percent}%',
       jumpTitle: 'Go to',
       calculate: 'Get line numbers',
+      lineNumbersHidden: 'File refreshed. Line numbers need to be recalculated.',
       countLines: 'Count lines',
       percent: 'File position',
       goPercent: 'Go to {percent}%',

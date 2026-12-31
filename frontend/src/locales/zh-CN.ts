@@ -633,6 +633,7 @@ export default {
       approximate: '约 {percent}%',
       jumpTitle: '跳转到位置',
       calculate: '计算当前行号',
+      lineNumbersHidden: '文件已刷新，行号需重新计算',
       countLines: '统计总行数',
       percent: '文件位置',
       goPercent: '跳到 {percent}%',

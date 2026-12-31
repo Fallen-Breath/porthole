@@ -5,11 +5,13 @@ import { readBlob, readDiff, readIndex } from '../api/git'
 import { lastStatus, onLoginDismissed, session } from '../auth/session'
 import { foreground, reportConnectionFailure } from '../connection'
 import { pollGit } from '../git/refresh'
+import { useNotices } from '../notices'
 import { autoRefreshEnabled } from '../preferences'
 import { encodingFor, rememberEncoding } from '../preferences/encodings'
 import { contextSide, refreshDiff, updateOriginal } from '../reader/context'
 import {
-  canRefresh, isIndexPage, readsFull, type DiffPage, type DiskAction, type IndexPage, type ReadingPage, type Source,
+  canRefresh, isIndexPage, readsFull, showLineNumbers, type DiffPage, type DiskAction, type IndexPage,
+  type ReadingPage, type Source,
 } from '../reader/reader'
 import { waitForIdle, watchTarget } from '../updates'
 import { diskInfo, readDisk, setReadError, type TabPosition } from './disk'
@@ -17,21 +19,11 @@ import type { useReadingPanes } from './panes'
 import { tabKey, type ReadingTab } from './tabs'
 
 type Pane = ReturnType<typeof useReadingPanes>['panes'][number]
+type DiskResult = Awaited<ReturnType<typeof readDisk>>
 
-function applyFileRefresh(file: Source, result: Awaited<ReturnType<typeof readDisk>>, action?: DiskAction) {
-  if (result === 'notModified') return setReadError(file)
-  if (typeof result === 'string') return setReadError(file, result, action)
-  // Keep the readable version if its replacement cannot be displayed.
-  if (typeof action !== 'object' && 'error' in result && file.content && !('error' in file.content)) {
-    return setReadError(file, result.error, action)
-  }
-  if ('error' in result) file.position = undefined
-  file.content = result
-  file.changed = false
-  setReadError(file)
-}
-
-function watchFile(root: string, pane: Pane, file: Source, positionOf: TabPosition) {
+function watchFile(
+  root: string, pane: Pane, file: Source, positionOf: TabPosition, apply: (file: Source, result: DiskResult) => void,
+) {
   const target = { kind: 'file' as const, root: file.root ?? root, path: file.path }
   const key = tabKey(file)
   const busy = () => !!pane.group.active?.refreshing || (!!pane.pending && tabKey(pane.pending) === key) ||
@@ -76,7 +68,7 @@ function watchFile(root: string, pane: Pane, file: Source, positionOf: TabPositi
           (ordinary && file.refreshError !== 'scanLimitExceeded' && file.refreshError !== 'binary')) setReadError(file)
         return
       }
-      return applyFileRefresh(file, result)
+      return apply(file, result)
     }
   })
 }
@@ -197,6 +189,29 @@ export function useTabRefresh(
   root: string, panes: Pane[], visible: (pane: Pane) => boolean,
   positionOf: TabPosition, gitReady: Ref<boolean>, trusted: (page: GitPage) => boolean, failed: ReadFailed,
 ) {
+  const notices = useNotices()
+
+  function applyFileRefresh(file: Source, result: DiskResult, action?: DiskAction) {
+    if (result === 'notModified') return setReadError(file)
+    if (typeof result === 'string') return setReadError(file, result, action)
+    const previous = file.content
+    // Keep the readable version if its replacement cannot be displayed.
+    if (typeof action !== 'object' && 'error' in result && previous && !('error' in previous)) {
+      return setReadError(file, result.error, action)
+    }
+    if ('error' in result) file.position = undefined
+    file.content = result
+    file.changed = false
+    setReadError(file)
+
+    if (action && action !== 'normal') return
+    if (!showLineNumbers.value || !('window' in result) || result.window.start) return
+    const hadLineNumbers = previous && ('window' in previous ? !!previous.window.start : 'text' in previous)
+    if (hadLineNumbers && panes.some(pane => pane.group.active?.source === file && visible(pane))) {
+      notices.show('lineNumbersHidden', { message: 'reader.segment.lineNumbersHidden' })
+    }
+  }
+
   // A manual refresh belongs to its tab, even when another tab becomes visible.
   const requests = new Map<ReadingTab, {
     page: Source | DiffPage
@@ -283,7 +298,7 @@ export function useTabRefresh(
       if (page?.content && !page.scope && !page.version) return page
     })
     watch([watched, () => watched.value?.paused], ([file], _, cleanup) => {
-      if (file) cleanup(watchFile(root, pane, file, positionOf))
+      if (file) cleanup(watchFile(root, pane, file, positionOf, applyFileRefresh))
     }, { immediate: true })
 
     followGitPage(pane, page => autoRefreshEnabled('git') && visible(pane) && gitReady.value && trusted(page), failed)
