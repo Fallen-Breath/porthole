@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { LoaderCircle } from '@lucide/vue'
-import { computed, nextTick, shallowRef, useTemplateRef, watch, watchEffect } from 'vue'
+import { computed, nextTick, shallowRef, useTemplateRef, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
 
 import type { TextEncoding } from '../api/file'
@@ -125,17 +125,8 @@ const mode = computed(() => diff.value && comparison.value?.tabId === props.grou
   ? comparison.value?.mode : activeReader.value?.mode)
 defineExpose({
   index: props.index,
-  position(id?: symbol) {
-    if (reader.value && reader.value.tabId === id) return reader.value.position()
-  },
+  reader,
   comparison: () => comparison.value,
-})
-watchEffect(cleanup => {
-  const tab = props.group.active
-  const view = activeReader.value
-  if (!tab || !view || !('interacting' in view)) return
-  tab.interacting = view.interacting
-  cleanup(() => { tab.interacting = false })
 })
 
 // Crossing the size limit replaces the editor element. Keep keyboard

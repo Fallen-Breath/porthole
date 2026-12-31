@@ -172,7 +172,8 @@ function gitAccess(file?: ReadingPage) {
 }
 
 const { refresh: refreshTab, retry: retryTab, cancel: cancelRefresh } = useTabRefresh(
-  root, panes, paneVisible, tabPosition, git.ready, page => gitAccess(page) === 'trusted', git.readFailed,
+  root, panes, paneVisible, { reader: readerOf, position: tabPosition },
+  git.ready, page => gitAccess(page) === 'trusted', git.readFailed,
 )
 
 function readingPath(file: Pick<Source, 'root' | 'path'>): string {
@@ -309,11 +310,15 @@ function tabPosition({ id, source }: ReadingTab): ViewPosition | undefined {
   return positionOf(id, source.position)
 }
 
-function positionOf(key: symbol | undefined, stored?: Source['position']): ViewPosition | undefined {
+function readerOf(key: symbol) {
   for (const pane of readers.value ?? []) {
-    const position = pane?.position(key)
-    if (position) return position
+    if (pane?.reader?.tabId === key) return pane.reader
   }
+}
+
+function positionOf(key: symbol | undefined, stored?: Source['position']): ViewPosition | undefined {
+  const position = key && readerOf(key)?.position()
+  if (position) return position
   return stored && 'viewport' in stored ? stored.viewport : stored
 }
 

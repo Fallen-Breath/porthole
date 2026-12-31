@@ -24,7 +24,7 @@ function tailRequest({ root, path }: Location, content: TailContent, changed: bo
     const part = lastPart(content.window)
     return {
       root, path, encoding: info.encoding, allowLongScan,
-      knownFileState: tail && !changed ? part.fileState : undefined,
+      knownFileState: changed ? undefined : part.fileState,
       previous: tail && { fileId: part.fileId, start: part.start, end: part.end, tailDigest: tail.tailDigest },
     }
   }
@@ -48,7 +48,7 @@ export async function readLatest(
   if (typeof result === 'string') return result
   const { tailDigest } = result
   if (result.unchanged) {
-    if ('window' in content || content.tailDigest) return 'unchanged'
+    if ('window' in content || content.fullRead || content.tailDigest) return 'unchanged'
     return { ...content, tailDigest }
   }
 

@@ -83,6 +83,26 @@ export function restoreHorizontal(view: EditorView, center: number, left: number
   view.scrollDOM.scrollLeft = left
 }
 
+// A document that fits without scrolling shows both edges. Keep its start.
+export function atBottom(view: EditorView) {
+  const { clientHeight, scrollHeight, scrollTop } = view.scrollDOM
+  // Keyboard navigation can leave the padding below the last line offscreen.
+  return clientHeight > 0 && scrollHeight > clientHeight + 1 && scrollTop > 0 &&
+    scrollHeight - clientHeight - scrollTop <= view.documentPadding.bottom + 1
+}
+
+export function restoreBottom(view: EditorView, left: number) {
+  view.dispatch({ effects: EditorView.scrollIntoView(view.state.doc.length, { y: 'end' }) })
+  alignBottom(view, left)
+}
+
+export function alignBottom(view: EditorView, left: number) {
+  // Finish measuring wrapped lines before aligning the bottom of the line box.
+  view.coordsAtPos(view.state.doc.length)
+  view.scrollDOM.scrollTop = view.scrollDOM.scrollHeight
+  if (!view.lineWrapping && view.state.doc.lines > 1) view.scrollDOM.scrollLeft = left
+}
+
 export function focusSource(view: EditorView) {
   // Before the jump's scroll event fires, CodeMirror can mistake reaching
   // the top for a focus-induced scroll and restore both previous offsets.
@@ -105,15 +125,18 @@ export function updateDocument(view: EditorView, doc: Text, effects: StateEffect
     return false
   }
   const { changes, selection, center, scrollLeft } = mapped
-  const y = diskText ? readingY(view, oldCenter) : undefined
-  const scroll = EditorView.scrollIntoView(center, y === undefined ? { y: 'center' } : { y: 'start', yMargin: y })
+  const bottom = diskText && atBottom(view)
+  const y = diskText && !bottom ? readingY(view, oldCenter) : undefined
+  const scroll = bottom ? EditorView.scrollIntoView(doc.length, { y: 'end' })
+    : EditorView.scrollIntoView(center, y === undefined ? { y: 'center' } : { y: 'start', yMargin: y })
   view.dispatch({
     changes,
     // Explicitly setting the cursor inside a fold would open it, even for unrelated edits.
     selection: selection.eq(view.state.selection.map(changes)) ? undefined : selection,
     effects: [...effects, scroll],
   })
-  restoreHorizontal(view, center, scrollLeft)
+  if (bottom) alignBottom(view, scrollLeft)
+  else restoreHorizontal(view, center, scrollLeft)
   return true
 }
 
@@ -124,6 +147,7 @@ export function readingPosition(view: EditorView, source: ReturnType<typeof sour
     text: source.text,
     manualEncoding: source.manualEncoding,
     viewport: viewport ?? viewPosition(view, source, snapshot.firstVisible),
+    atEnd: atBottom(view),
     folds: foldedRanges(view.state),
     center: readingCenter(view),
     scrollLeft: view.scrollDOM.scrollLeft,

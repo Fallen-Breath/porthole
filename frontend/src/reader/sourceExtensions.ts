@@ -3,7 +3,7 @@ import { bracketMatching, foldGutter, foldKeymap, type LanguageDescription } fro
 import { highlightSelectionMatches } from '@codemirror/search'
 import { Compartment, EditorState, type Extension } from '@codemirror/state'
 import { EditorView, highlightActiveLine, highlightActiveLineGutter, keymap } from '@codemirror/view'
-import { watch } from 'vue'
+import { onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
 
 import { useNotices } from '../notices'
@@ -12,6 +12,26 @@ import { useSyntax } from './syntax'
 import { useCodeTheme } from './theme'
 import { useTypography } from './typography'
 import { useWhitespace } from './whitespace'
+
+// A refresh can replace the editor, including when a whole file grows
+// past the automatic read limit. Let an active drag finish first.
+export function useReaderPress() {
+  const holding = ref(false)
+  function release() {
+    holding.value = false
+  }
+  onMounted(() => {
+    window.addEventListener('pointerup', release, true)
+    window.addEventListener('pointercancel', release, true)
+    window.addEventListener('blur', release)
+  })
+  onBeforeUnmount(() => {
+    window.removeEventListener('pointerup', release, true)
+    window.removeEventListener('pointercancel', release, true)
+    window.removeEventListener('blur', release)
+  })
+  return holding
+}
 
 // On a very wide line CodeMirror can hit an offscreen spacer instead
 // of the text under the pointer. Check only when the drag ends.

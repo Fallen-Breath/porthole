@@ -48,7 +48,7 @@ export function setReadError(file: Source, error?: Source['refreshError'], actio
   if (error === 'tooLarge' || error === 'notFound') file.changed = true
 }
 
-function manualEncoding(content: DiskContent) {
+export function manualEncoding(content: DiskContent) {
   const info = 'window' in content ? content.window.info : content
   if ('manual' in info && info.manual) return info.encoding
 }

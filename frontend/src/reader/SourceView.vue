@@ -8,6 +8,7 @@ import { associations, temporaryLanguages } from '../preferences/associations'
 import SourceEditor from './SourceEditor.vue'
 import { restorePosition, sourceDocument, type ViewPosition } from './editor'
 import { encodingLabel, wrap, type ReadingTarget, type Source } from './reader'
+import { useReaderPress } from './sourceExtensions'
 import { languageMode } from './syntax'
 
 const props = defineProps<{
@@ -21,6 +22,7 @@ const emit = defineEmits<{ jump: [before: ViewPosition, after: ViewPosition] }>(
 const { t } = useI18n()
 const notices = useNotices()
 const editor = useTemplateRef('editor')
+const holding = useReaderPress()
 const cursor = reactive({ line: 1, column: 1 })
 const selected = ref(0)
 const text = computed(() => props.file.text)
@@ -42,6 +44,8 @@ const near = snapshot && 'offset' in snapshot.viewport
   ? Math.round(Math.min(1, snapshot.viewport.offset / (props.file.size || 1)) * content.value.doc.length) : undefined
 const initial = redecoded ? undefined : restorePosition(snapshot, content.value, near, !props.source.version)
 const viewport = saved && 'left' in saved ? saved : !initial ? snapshot?.viewport : undefined
+const endScrollLeft = snapshot?.atEnd && !props.source.version && !redecoded && !props.target?.position
+  ? snapshot.scrollLeft : undefined
 props.source.position = undefined
 
 watch(content, document => {
@@ -71,6 +75,8 @@ defineExpose({
   encoding: computed(() => encodingLabel({ encoding: content.value.encoding, bom: props.file.bom ?? text.value.startsWith('\uFEFF') })),
   lineCount: computed(() => content.value.doc.lines),
   jump,
+  interacting: holding,
+  atEnd: () => !!editor.value?.atEnd(),
   focus: () => editor.value?.focus(),
   snapshot: () => editor.value?.snapshot(),
   position: () => editor.value?.position(),
@@ -80,6 +86,8 @@ defineExpose({
 <template>
   <SourceEditor ref="editor" :source="content" :disk-size="source.version ? undefined : file.size"
                 :initial="initial" :viewport="viewport" :syntax="mode.syntax" :wrap="wrap" :target="target"
+                :end-scroll-left="endScrollLeft"
+                @pointerdown.left="holding = true"
                 @position="position"
                 @syntax-error="notices.show('syntax', { message: 'reader.error.syntax' })" />
 </template>

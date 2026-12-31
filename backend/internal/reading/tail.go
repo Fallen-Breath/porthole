@@ -109,8 +109,9 @@ func (req tailRequest) read(ctx context.Context) (tailResult, error) {
 	result := tailResult{fileMetadata: metadataOf(file)}
 	size := file.Size()
 	p := req.Previous
-	if req.KnownFileState == *result.FileState && (size <= maxSourceSize || p != nil) {
-		// A whole file may already be in the browser before following starts.
+	if req.KnownFileState == *result.FileState {
+		// The reader can already have the last segment or a manually
+		// loaded whole file before it has a digest for the next append.
 		data := make([]byte, min(size, tailCheckSize))
 		if _, err := file.ReadAt(data, size-int64(len(data))); err != nil {
 			return tailResult{}, err

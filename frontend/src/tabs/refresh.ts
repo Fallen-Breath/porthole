@@ -1,39 +1,88 @@
-import { computed, onScopeDispose, watch, type Ref } from 'vue'
+import { computed, nextTick, onScopeDispose, watch, type Ref } from 'vue'
 
 import { readFileState } from '../api/file'
 import { readBlob, readDiff, readIndex } from '../api/git'
 import { lastStatus, onLoginDismissed, session } from '../auth/session'
 import { foreground, reportConnectionFailure } from '../connection'
+import type { Location } from '../files/directory'
 import { pollGit } from '../git/refresh'
 import { useNotices } from '../notices'
 import { autoRefreshEnabled } from '../preferences'
 import { encodingFor, rememberEncoding } from '../preferences/encodings'
 import { contextSide, refreshDiff, updateOriginal } from '../reader/context'
+import { views } from '../reader/loadViews'
 import {
   canRefresh, isIndexPage, readsFull, showLineNumbers, type DiffPage, type DiskAction, type IndexPage,
   type ReadingPage, type Source,
 } from '../reader/reader'
+import type { SegmentAppend } from '../reader/segments/window'
 import { waitForIdle, watchTarget } from '../updates'
-import { diskChanged, diskContent, readDisk, setReadError, type TabPosition } from './disk'
+import { diskChanged, diskContent, manualEncoding, readDisk, setReadError, type TabPosition } from './disk'
 import type { useReadingPanes } from './panes'
 import { tabKey, type ReadingTab } from './tabs'
 
 type Pane = ReturnType<typeof useReadingPanes>['panes'][number]
-type DiskResult = Awaited<ReturnType<typeof readDisk>>
+type DiskResult = Awaited<ReturnType<typeof readUpdate>>
+
+interface TabViews {
+  position: TabPosition
+  reader: (id: symbol) => {
+    interacting: boolean
+    atEnd(): boolean
+    appendTail?(update: SegmentAppend): boolean
+  } | undefined
+}
+
+async function readUpdate(
+  location: Location, tab: ReadingTab, file: Source, tabs: TabViews, signal: AbortSignal,
+  action?: DiskAction, allowLongScan = false,
+) {
+  const content = diskContent(file)
+  const encoding = () => typeof action === 'object' ? action.encoding : encodingFor(location)
+  const changed = !!action || !!file.changed
+  const position = () => tabs.position(tab)
+  const progress = readsFull(action) ? (percent: number) => {
+    if (!signal.aborted) tab.fullProgress = percent
+  } : undefined
+
+  const reader = () => tabs.reader(tab.id)
+  const busy = () => !!reader()?.interacting
+  function tailContent() {
+    if (!content || 'error' in content || (action && action !== 'normal')) return
+    if (manualEncoding(content) === encoding() && reader()?.atEnd()) return content
+  }
+  for (;;) {
+    const tail = tailContent()
+    const result = tail
+      ? await views.value!.readLatest(location, tail, signal, { changed, allowLongScan })
+      : await readDisk(location, signal, encoding, position, { cached: changed ? undefined : content, allowLongScan, progress })
+    if (result === 'unauthenticated') return result
+    if (action && !signal.aborted && busy()) await waitForIdle(busy, signal)
+    signal.throwIfAborted()
+    // The other pane can change the encoding while a tail read is in flight.
+    if (tail && manualEncoding(tail) !== encoding()) continue
+    // Whole files cover both positions. For a window, use the location
+    // the reader needs now, even if the user scrolled during the request.
+    if (typeof result === 'string' || 'bytes' in result || 'error' in result || tail === tailContent()) return result
+  }
+}
 
 function watchFile(
-  root: string, pane: Pane, file: Source, positionOf: TabPosition, apply: (file: Source, result: DiskResult) => void,
+  root: string, pane: Pane, file: Source, tabs: TabViews,
+  apply: (tab: ReadingTab, file: Source, result: DiskResult) => void | 'retry',
 ) {
   const target = { kind: 'file' as const, root: file.root ?? root, path: file.path }
   const key = tabKey(file)
-  const busy = () => !!pane.group.active?.refreshing || (!!pane.pending && tabKey(pane.pending) === key) ||
-    !!pane.group.active?.interacting
-  const position = () => positionOf(pane.group.active!)
+  const tab = pane.group.active!
+  const busy = () => !!tab.refreshing || (!!pane.pending && tabKey(pane.pending) === key) ||
+    !!tabs.reader(tab.id)?.interacting
   return watchTarget(target, async (event, signal) => {
     if (event.type === 'error') {
       setReadError(file, 'invalidPath')
       return
     }
+    // A shared subscription may already be ready while the second pane is mounting.
+    if (event.type === 'ready') await nextTick()
     let retried = false
     while (!signal.aborted) {
       if (busy()) {
@@ -43,12 +92,11 @@ function watchFile(
       // Revalidate on subscribe and reconnect. A write notification can be
       // the only evidence of an equal-length edit within one timestamp tick.
       if (event.type === 'changed') file.changed = true
-      const content = diskContent(file)
       let superseded = false
       const stop = watch(busy, () => { superseded = true }, { once: true })
       const result = await (file.paused
         ? readFileState(target, signal)
-        : readDisk(target, signal, () => encodingFor(target), position, { cached: file.changed ? undefined : content })).finally(stop)
+        : readUpdate(target, tab, file, tabs, signal)).finally(stop)
       if (signal.aborted) return
       if (result === 'unauthenticated') return session.expire()
       // The user read can itself be cancelled without leaving this tab.
@@ -60,6 +108,7 @@ function watchFile(
         continue
       }
       if (typeof result === 'object' && 'current' in result) {
+        const content = diskContent(file)
         if (content && diskChanged(content, result.current)) file.changed = true
         // A successful check resolves a missing path but cannot prove
         // a previously rejected version can now be read in full.
@@ -68,7 +117,7 @@ function watchFile(
           (ordinary && file.refreshError !== 'scanLimitExceeded' && file.refreshError !== 'binary')) setReadError(file)
         return
       }
-      return apply(file, result)
+      if (apply(tab, file, result) !== 'retry') return
     }
   })
 }
@@ -187,11 +236,11 @@ function followGitPage(pane: Pane, enabled: (page: GitPage) => boolean, failed: 
 
 export function useTabRefresh(
   root: string, panes: Pane[], visible: (pane: Pane) => boolean,
-  positionOf: TabPosition, gitReady: Ref<boolean>, trusted: (page: GitPage) => boolean, failed: ReadFailed,
+  readers: TabViews, gitReady: Ref<boolean>, trusted: (page: GitPage) => boolean, failed: ReadFailed,
 ) {
   const notices = useNotices()
 
-  function applyFileRefresh(file: Source, result: DiskResult, action?: DiskAction) {
+  function applyFileRefresh(tab: ReadingTab, file: Source, result: DiskResult, action?: DiskAction): void | 'retry' {
     if (result === 'unchanged') return setReadError(file)
     if (typeof result === 'string') return setReadError(file, result, action)
     const previous = file.content
@@ -200,7 +249,10 @@ export function useTabRefresh(
       return setReadError(file, result.error, action)
     }
     if ('error' in result) file.position = undefined
-    file.content = result
+    if ('previous' in result) {
+      // A jump or a window change may have replaced the last piece in flight.
+      if (!readers.reader(tab.id)?.appendTail?.(result)) return 'retry'
+    } else file.content = result
     file.changed = false
     setReadError(file)
 
@@ -245,16 +297,10 @@ export function useTabRefresh(
         if (error === 'unauthenticated') return session.expire()
       } else {
         const location = { root: page.root ?? root, path: page.path }
-        const encoding = () => typeof action === 'object' ? action.encoding : encodingFor(location)
-        const result = await readDisk(location, signal, encoding, () => positionOf(tab), {
-          allowLongScan,
-          progress: readsFull(action) ? percent => {
-            if (!signal.aborted) tab.fullProgress = percent
-          } : undefined,
-        })
+        const result = await readUpdate(location, tab, page, readers, signal, action, allowLongScan)
         if (signal.aborted || tab.source !== page) return
         if (result === 'unauthenticated') return session.expire()
-        applyFileRefresh(page, result, action)
+        if (applyFileRefresh(tab, page, result, action) === 'retry') return void run(tab, page, action, allowLongScan)
         if (typeof action === 'object' && typeof result !== 'string') rememberEncoding(location, action.encoding)
         if (action === 'fullAndPause' && !page.refreshError) page.paused = true
       }
@@ -298,7 +344,7 @@ export function useTabRefresh(
       if (page?.content && !page.scope && !page.version) return page
     })
     watch([watched, () => watched.value?.paused], ([file], _, cleanup) => {
-      if (file) cleanup(watchFile(root, pane, file, positionOf, applyFileRefresh))
+      if (file) cleanup(watchFile(root, pane, file, readers, applyFileRefresh))
     }, { immediate: true })
 
     followGitPage(pane, page => autoRefreshEnabled('git') && visible(pane) && gitReady.value && trusted(page), failed)

@@ -11,9 +11,9 @@ import { session } from '../../auth/session'
 import { absolutePath, type Location } from '../../files/directory'
 import { useNotices } from '../../notices'
 import { associations, temporaryLanguages } from '../../preferences/associations'
-import { focusSource, readingY, restorePosition, snapshotScroll, type ViewPosition } from '../editor'
+import { focusSource, readingY, restoreBottom, restorePosition, snapshotScroll, type ViewPosition } from '../editor'
 import { encodingLabel, wrap, type ReadingTarget, type Source } from '../reader'
-import { useSourceExtensions } from '../sourceExtensions'
+import { useReaderPress, useSourceExtensions } from '../sourceExtensions'
 import { languageMode } from '../syntax'
 import { editorClasses, editorFont } from '../typography'
 import LineActions from './LineActions.vue'
@@ -25,7 +25,7 @@ import { readAt, shebang, viewportTarget } from './open'
 import { restoreViewport, scrollToAnchor, segmentPosition, selectPosition, snapshotWindow } from './position'
 import { messageFor, readDirection, useReadOperation, type AdjacentRead } from './requests'
 import {
-  approachingEdge, layoutViewport, measureViewport, readingTarget, reveal, wrapPosition,
+  approachingEdge, atFileEnd, layoutViewport, measureViewport, readingTarget, reveal, wrapPosition,
 } from './viewport'
 import {
   canJoin, destinationOffset, firstPart, includesLastLine, isPartialLine, lastPart, loadedRange, openWindow,
@@ -49,9 +49,7 @@ const path = absolutePath(location)
 const current = computed(() => props.file.window)
 const action = useReadOperation()
 const adjacent = useReadOperation()
-// Replacing CodeMirror's state ends an active drag. Let the subscription
-// wait just as it does when the user is opening or refreshing this tab.
-const holding = ref(false)
+const holding = useReaderPress()
 const interacting = computed(() => holding.value || !!action.state.value?.controller)
 const operation = computed(() => action.state.value ? action : adjacent)
 const status = computed(() => action.state.value ?? (adjacent.state.value?.cancelled ? undefined : adjacent.state.value))
@@ -135,10 +133,10 @@ function adopt(window: TextWindow) {
 function install(window: TextWindow, saved?: Source['position']) {
   adjacent.clear()
   const previous = saved && 'viewport' in saved ? saved : undefined
-  const near = previous && destinationOffset(window, viewportTarget(previous.viewport))
+  const near = previous && destinationOffset(window, previous.atEnd ? 'end' : viewportTarget(previous.viewport))
   const snapshot = previous && previous.manualEncoding === window.source.manualEncoding && near !== undefined
     ? restorePosition(previous, window.source, near) : undefined
-  const y = view && previous && snapshot && !snapshot.scroll ? readingY(view, previous.center) : undefined
+  const y = view && previous && !previous.atEnd && snapshot && !snapshot.scroll ? readingY(view, previous.center) : undefined
   adopt(window)
   const state = EditorState.create({
     doc: window.source.doc, selection: snapshot?.selection,
@@ -158,7 +156,9 @@ function install(window: TextWindow, saved?: Source['position']) {
   })
   if (view) view.setState(state)
   else view = new EditorView({ parent: host.value!, state })
-  if (snapshot?.scroll) {
+  if (previous?.atEnd && near !== undefined) {
+    restoreBottom(view, previous.scrollLeft)
+  } else if (snapshot?.scroll) {
     view.dispatch({ effects: snapshotScroll(snapshot, wrap.value ? host.value!.clientWidth : 0, editorFont.value) })
   } else if (snapshot) {
     scrollToAnchor(view, snapshot.center, snapshot.scrollLeft, y)
@@ -354,10 +354,6 @@ function schedule() {
   })
 }
 
-function release() {
-  holding.value = false
-}
-
 function cancel() {
   if (action.state.value) {
     action.clear()
@@ -366,9 +362,6 @@ function cancel() {
 }
 
 onMounted(() => {
-  window.addEventListener('pointerup', release, true)
-  window.addEventListener('pointercancel', release, true)
-  window.addEventListener('blur', release)
   install(props.file.window, props.target?.position ? undefined : props.source.position)
   props.source.position = undefined
   showTarget(props.target)
@@ -382,9 +375,6 @@ onMounted(() => {
   })
 })
 onBeforeUnmount(() => {
-  window.removeEventListener('pointerup', release, true)
-  window.removeEventListener('pointercancel', release, true)
-  window.removeEventListener('blur', release)
   if (frame !== undefined) cancelAnimationFrame(frame)
   if (view && props.source.content && !('error' in props.source.content)) props.source.position = snapshot()
   view?.destroy()
@@ -392,6 +382,7 @@ onBeforeUnmount(() => {
 
 defineExpose({
   tabId: props.tabId, path: location.path, interacting, mode, cursor, selected, lineEnding, jump, position, snapshot, appendTail,
+  atEnd: () => !!view && atFileEnd(view, current.value),
   focus: () => view && focusSource(view),
   encoding: computed(() => encodingLabel(firstPart(current.value))),
   lineCount: computed(() => current.value.total),

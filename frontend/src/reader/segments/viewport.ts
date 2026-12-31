@@ -1,7 +1,7 @@
 import type { ChangeSet } from '@codemirror/state'
 import { EditorView } from '@codemirror/view'
 
-import { readingCenter, restoreHorizontal } from '../editor'
+import { atBottom, readingCenter, restoreBottom, restoreHorizontal } from '../editor'
 import type { AdjacentRead } from './requests'
 import {
   byteOffsetAt, firstPart, lastPart, longLineEdges, prefetchEdges, type Destination, type Direction, type TextWindow,
@@ -44,11 +44,12 @@ function nearLineEnd(viewport: Viewport, margin: number) {
   return end !== null && end.right >= left - margin && end.right <= right + margin
 }
 
-function atEnd(viewport: Viewport) {
-  const { view } = viewport
-  const { scrollHeight, scrollTop, clientHeight } = view.scrollDOM
-  return scrollHeight - clientHeight - scrollTop <= view.documentPadding.bottom + view.defaultLineHeight / 2 &&
-    nearLineEnd(viewport, 1)
+export function atFileEnd(view: EditorView, window: TextWindow) {
+  if (lastPart(window).end !== window.info.size) return false
+  // Follow columns of an unwrapped log even when its last character is offscreen.
+  if (atBottom(view)) return true
+  return firstPart(window).start > 0 && view.scrollDOM.scrollHeight <= view.scrollDOM.clientHeight &&
+    nearLineEnd(measureViewport(view), 1)
 }
 
 export function layoutViewport(view: EditorView, edgeHost?: HTMLElement) {
@@ -137,9 +138,8 @@ function visibleText(view: EditorView, { left, right, top, bottom }: ReturnType<
 }
 
 export function readingTarget(viewport: Viewport, window: TextWindow) {
+  if (atFileEnd(viewport.view, window)) return 'end' as const
   if (!firstPart(window).start && atStart(viewport.view)) return { offset: 0 }
-  const last = lastPart(window)
-  if (last.end === window.info.size && atEnd(viewport)) return 'end' as const
   return { offset: byteOffsetAt(window, segmentCenter(viewport)) }
 }
 
@@ -170,9 +170,17 @@ export function captureAnchor(view: EditorView, window: TextWindow, kind?: Adjac
   const row = window.source.doc.lineAt(pos)
   const horizontal = kind === 'readingLeft' ? 'readingLeft'
     : left > 0 && view.posAtCoords({ x: right - 1, y: bottom - 1 }, false) <= row.to ? 'text' : 'scroll'
-  const last = lastPart(window)
-  const pinned = last.end === window.info.size && atEnd(viewport)
+  const pinned = atFileEnd(view, window)
   return { pos, column: pos - row.from, rect, top: box.top, gutter, left, horizontal, pinned } as const
+}
+
+// Wrapped-line spacers are estimates until CodeMirror has drawn the new window.
+export function restoreWrappedLine(view: EditorView, pos: number, y: number) {
+  view.dispatch({ effects: EditorView.scrollIntoView(pos, {
+    y: 'start', yMargin: Math.max(0, y), x: 'nearest', xMargin: 0,
+  }) })
+  const actual = view.coordsAtPos(pos)
+  if (actual) view.scrollDOM.scrollTop += actual.top - view.scrollDOM.getBoundingClientRect().top - y
 }
 
 export function restoreAnchor(view: EditorView, anchor: ReturnType<typeof captureAnchor>, changes?: ChangeSet) {
@@ -182,17 +190,11 @@ export function restoreAnchor(view: EditorView, anchor: ReturnType<typeof captur
   const start = view.state.doc.lineAt(mapped).from
   const shifted = !view.lineWrapping && mapped - start !== column
   const followText = shifted && horizontal !== 'scroll'
-  if (pinned && !shifted) {
-    view.dispatch({ effects: EditorView.scrollIntoView(view.state.doc.length, { y: 'end' }) })
-    alignEdge(view, true)
-  } else if (rect) {
+  if (pinned && !shifted) return restoreBottom(view, left)
+  if (rect) {
     const yMargin = Math.max(0, rect.top - top)
-    if (view.lineWrapping) {
-      view.dispatch({ effects: EditorView.scrollIntoView(mapped, { y: 'start', yMargin, x: 'nearest', xMargin: 0 }) })
-      // Wrapped-line spacers are estimates until the target is drawn.
-      const actual = view.coordsAtPos(mapped)
-      if (actual) view.scrollDOM.scrollTop += actual.top - rect.top
-    } else if (followText) {
+    if (view.lineWrapping) return restoreWrappedLine(view, mapped, rect.top - top)
+    if (followText) {
       view.dispatch({ effects: EditorView.scrollIntoView(mapped, {
         y: 'start', yMargin, x: 'start', xMargin: Math.max(0, rect.left - gutter),
       }) })

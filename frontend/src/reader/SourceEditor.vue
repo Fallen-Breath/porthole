@@ -5,7 +5,7 @@ import { EditorView } from '@codemirror/view'
 import { onBeforeUnmount, onMounted, useTemplateRef, watch } from 'vue'
 
 import {
-  focusSource, jumpTo, jumpToMatch, numberGutter, readingPosition, restoreHorizontal, revisit,
+  alignBottom, atBottom, focusSource, jumpTo, jumpToMatch, numberGutter, readingPosition, restoreHorizontal, revisit,
   snapshotScroll, updateDocument, viewPosition, type InitialPosition, type sourceDocument, type ViewPosition,
 } from './editor'
 import { matchPosition, type ReadingTarget } from './reader'
@@ -15,6 +15,7 @@ import { editorClasses, editorFont } from './typography'
 const props = defineProps<{
   source: ReturnType<typeof sourceDocument>
   initial?: InitialPosition
+  endScrollLeft?: number
   viewport?: ViewPosition
   diskSize?: number
   target?: ReadingTarget
@@ -44,7 +45,10 @@ function snapshot() {
   return readingPosition(view, props.source)
 }
 
-defineExpose({ jump, focus: () => focusSource(view), snapshot, position: () => viewPosition(view, props.source) })
+defineExpose({
+  jump, focus: () => focusSource(view), snapshot, position: () => viewPosition(view, props.source),
+  atEnd: () => atBottom(view),
+})
 
 function restore(position: ViewPosition) {
   if ('top' in position) return revisit(view, position)
@@ -90,7 +94,9 @@ onMounted(() => {
   const parent = host.value!
   const wrapWidth = props.wrap ? parent.clientWidth : 0
   let scrollTo
-  if (initial?.scroll) {
+  if (props.endScrollLeft !== undefined) {
+    scrollTo = EditorView.scrollIntoView(props.source.doc.length, { y: 'end' })
+  } else if (initial?.scroll) {
     scrollTo = snapshotScroll(initial, wrapWidth, editorFont.value)
   } else if (initial) {
     scrollTo = EditorView.scrollIntoView(initial.center, { y: 'center' })
@@ -109,8 +115,9 @@ onMounted(() => {
       }),
     ],
   })
-  if (props.viewport && !props.target?.position) restore(props.viewport)
-  if (initial && !initial.scroll) restoreHorizontal(view, initial.center, initial.scrollLeft)
+  if (props.endScrollLeft !== undefined) alignBottom(view, props.endScrollLeft)
+  else if (props.viewport && !props.target?.position) restore(props.viewport)
+  else if (initial && !initial.scroll) restoreHorizontal(view, initial.center, initial.scrollLeft)
   emit('position', ...props.source.cursorPosition(view.state))
   watch(() => props.source, refresh)
   watch(() => props.target, navigate, { immediate: true })

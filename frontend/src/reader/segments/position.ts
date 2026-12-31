@@ -5,7 +5,7 @@ import {
 } from '../editor'
 import { matchPosition, type SourcePosition } from '../reader'
 import { viewportTarget } from './open'
-import { measureViewport, reveal, segmentCenter } from './viewport'
+import { atFileEnd, measureViewport, restoreWrappedLine, reveal, segmentCenter } from './viewport'
 import { destinationOffset, localPosition, byteOffsetAt, originalPosition, type TextWindow } from './window'
 
 export function segmentPosition(
@@ -23,7 +23,7 @@ export function segmentPosition(
 export function snapshotWindow(view: EditorView, window: TextWindow) {
   const center = segmentCenter(measureViewport(view))
   const position = segmentPosition(view, window, center)
-  return { ...readingPosition(view, window.source, position), center }
+  return { ...readingPosition(view, window.source, position), center, atEnd: atFileEnd(view, window) }
 }
 
 // Only a viewport bookmark can outlive the text. Keep it separate from
@@ -44,6 +44,7 @@ export function restoreViewport(view: EditorView, window: TextWindow, saved: Vie
 // The first row may start at a different column after reading a new
 // window. Its horizontal scroll offset belongs to the old cut.
 export function scrollToAnchor(view: EditorView, anchor: number, left: number, y?: number | 'top') {
+  if (view.lineWrapping && typeof y === 'number') return restoreWrappedLine(view, anchor, y)
   const shifted = y !== 'top' && left > 0 && !view.lineWrapping && view.state.doc.lineAt(anchor).number === 1
   view.dispatch({ effects: EditorView.scrollIntoView(anchor, {
     y: y === undefined ? 'center' : 'start', yMargin: typeof y === 'number' ? y : 0,
